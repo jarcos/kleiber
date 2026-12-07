@@ -1,8 +1,8 @@
 use crate::domain::gate::GateEvaluation;
 use crate::domain::memory::WorkspaceSnapshot;
 use crate::domain::project::{Project, ProjectKind};
-use crate::domain::quota::QuotaState;
-use crate::domain::routing::{ModelRecommendation, ProviderKind};
+use crate::domain::quota::{QuotaReading, QuotaState};
+use crate::domain::routing::{ModelRecommendation, ProviderKind, ProviderProfile};
 use crate::domain::session::{ExecutionMode, SessionLogEntry, SessionRecord, SessionStatus};
 use crate::domain::task::{NewTaskInput, Task};
 use crate::domain::telemetry::{ImprovementProposal, TelemetryRecord};
@@ -120,6 +120,16 @@ pub trait QuotaRepository: Send + Sync {
     fn list(&self) -> Result<Vec<QuotaState>, String>;
     fn find_by_provider(&self, provider_id: &str) -> Result<Option<QuotaState>, String>;
     fn save(&self, state: &QuotaState) -> Result<(), String>;
+}
+
+/// Narrow port querying real-time subscription quotas from documented provider CLIs.
+pub trait QuotaProbe: Send + Sync {
+    fn probe_provider(
+        &self,
+        profile: &ProviderProfile,
+        binary: Option<&str>,
+        config_dir: Option<&str>,
+    ) -> Result<Option<QuotaReading>, String>;
 }
 
 /// Narrow port for detecting and running deterministic project verification gates (`.gate` / `.puerta`).

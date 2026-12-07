@@ -173,6 +173,21 @@ export function App({ system }: AppProps) {
   }, [reloadAll]);
 
   useEffect(() => {
+    let active = true;
+    system
+      .syncLiveQuotas()
+      .then((synced) => {
+        if (active) setQuotas(synced);
+      })
+      .catch(() => {
+        // Non-blocking startup probe; persisted quotas remain visible.
+      });
+    return () => {
+      active = false;
+    };
+  }, [system]);
+
+  useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
@@ -483,6 +498,15 @@ export function App({ system }: AppProps) {
     });
   }
 
+  async function syncQuotas() {
+    await runAction(async () => {
+      const synced = await system.syncLiveQuotas();
+      setQuotas(synced);
+      setHealth(await system.getHealth());
+      setNotice("Live quotas synced from connected CLIs.");
+    });
+  }
+
   async function resetQuota(providerId: string) {
     await runAction(async () => {
       await system.setProviderQuota(providerId, 100, 100);
@@ -674,6 +698,7 @@ export function App({ system }: AppProps) {
         onOpenCommandPalette={() => setPaletteOpen(true)}
         onOpenRegisterProject={() => setRegisterModalOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
+        onSyncQuotas={() => void syncQuotas()}
         onResetQuota={resetQuota}
       />
 

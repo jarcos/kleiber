@@ -333,7 +333,7 @@ export function SettingsModal({
                     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2">
                       <div className="flex flex-wrap items-center gap-3 text-[11px] text-[var(--ink-muted)]">
                         <label className="flex items-center gap-1.5">
-                          <span>5h %</span>
+                          <span>5h left (%)</span>
                           <input
                             type="number"
                             min={0}
@@ -357,7 +357,7 @@ export function SettingsModal({
                           />
                         </label>
                         <label className="flex items-center gap-1.5">
-                          <span>Weekly %</span>
+                          <span>Weekly left (%)</span>
                           <input
                             type="number"
                             min={0}

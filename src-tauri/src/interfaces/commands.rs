@@ -18,12 +18,12 @@ use crate::application::portfolio::{
     change_project_phase, list_projects, register_project, RegisterProjectCommand,
 };
 use crate::application::ports::{
-    GateRunner, MemoryStore, RunnerResolver, SessionLogStore, SessionRepository, SkillSyncStore,
-    TaskImporter, TaskRepository, TriageRunner, WorkspaceInspector,
+    GateRunner, MemoryStore, QuotaProbe, RunnerResolver, SessionLogStore, SessionRepository,
+    SkillSyncStore, TaskImporter, TaskRepository, TriageRunner, WorkspaceInspector,
 };
 use crate::application::quota::{
     failover_session, list_provider_quotas, profiles_with_live_quotas, record_launch_quota,
-    set_provider_quota, FailoverResult,
+    set_provider_quota, sync_live_quotas, FailoverResult,
 };
 use crate::application::sessions::{
     launch_task_session, list_sessions, prepare_task_launch, read_session_logs, LaunchPlan,
@@ -44,6 +44,7 @@ use crate::domain::session::{SessionLogEntry, SessionRecord, SessionStatus};
 use crate::domain::task::{KanbanStatus, NewTaskInput, Task};
 use crate::domain::telemetry::ImprovementProposal;
 use crate::infrastructure::agents::executor::SystemProcessExecutor;
+use crate::infrastructure::agents::quota_probe::CliQuotaProbe;
 use crate::infrastructure::agents::registry::AgentRunnerRegistry;
 use crate::infrastructure::agents::tmux::{
     capture_tmux_pane, open_tmux_in_terminal, send_tmux_keys,
@@ -75,6 +76,7 @@ pub struct AppState {
     pub logs: Arc<dyn SessionLogStore>,
     pub runners: Arc<dyn RunnerResolver>,
     pub triage_runner: Arc<dyn TriageRunner>,
+    pub quota_probe: Arc<dyn QuotaProbe>,
     pub gate_runner: Arc<dyn GateRunner>,
     pub skills: Arc<dyn SkillSyncStore>,
     pub config: Mutex<LocalConfig>,
@@ -95,6 +97,7 @@ impl AppState {
             logs,
             runners,
             triage_runner: Arc::new(CliTriageRunner::system(cfg.ephemeral_mcp_dir())),
+            quota_probe: Arc::new(CliQuotaProbe::system()),
             gate_runner: Arc::new(ShellGateRunner::system()),
             skills: Arc::new(FsSkillSyncStore),
             config: Mutex::new(cfg.clone()),
@@ -115,6 +118,7 @@ impl AppState {
                 temp.join("mcp"),
             )),
             triage_runner: Arc::new(CliTriageRunner::system(temp.join("mcp"))),
+            quota_probe: Arc::new(CliQuotaProbe::system()),
             gate_runner: Arc::new(ShellGateRunner::system()),
             skills: Arc::new(FsSkillSyncStore),
             config: Mutex::new(cfg),
@@ -432,6 +436,17 @@ pub fn cmd_save_settings(
 pub fn cmd_list_quotas(state: State<'_, AppState>) -> Result<Vec<QuotaState>, String> {
     let cfg = state.current_config();
     list_provider_quotas(state.sqlite.as_ref(), &cfg.providers)
+}
+
+#[tauri::command]
+pub async fn cmd_sync_live_quotas(state: State<'_, AppState>) -> Result<Vec<QuotaState>, String> {
+    let cfg = state.current_config();
+    sync_live_quotas(
+        state.sqlite.as_ref(),
+        state.quota_probe.as_ref(),
+        &cfg.providers,
+        &cfg.provider_runtime,
+    )
 }
 
 #[tauri::command]

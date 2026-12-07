@@ -105,6 +105,7 @@ describe("TauriSystemAdapter", () => {
       ntfyServer: "https://ntfy.sh",
     });
     await adapter.listQuotas();
+    await adapter.syncLiveQuotas();
     await adapter.setProviderQuota("antigravity", 100);
     await adapter.failoverSession("sess-1");
     await adapter.verifySessionGate("sess-1");
@@ -139,6 +140,7 @@ describe("TauriSystemAdapter", () => {
       "cmd_get_settings",
       "cmd_save_settings",
       "cmd_list_quotas",
+      "cmd_sync_live_quotas",
       "cmd_set_provider_quota",
       "cmd_failover_session",
       "cmd_verify_session_gate",

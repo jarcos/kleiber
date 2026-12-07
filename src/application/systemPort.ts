@@ -84,6 +84,7 @@ export interface SystemPort {
   getSettings(): Promise<AppSettings>;
   saveSettings(settings: AppSettings): Promise<AppSettings>;
   listQuotas(): Promise<QuotaState[]>;
+  syncLiveQuotas(): Promise<QuotaState[]>;
   setProviderQuota(
     providerId: string,
     availablePct: number,

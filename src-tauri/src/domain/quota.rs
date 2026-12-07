@@ -29,6 +29,117 @@ pub struct QuotaState {
     pub last_updated_unix: u64,
 }
 
+/// Live quota snapshot returned by a provider CLI probe (e.g. `agy usage --json`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuotaReading {
+    pub window_5h_pct: u8,
+    pub window_5h_reset_unix: u64,
+    pub weekly_pct: u8,
+    pub weekly_reset_unix: u64,
+}
+
+/// Parses an RFC-3339 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`) into Unix epoch seconds.
+pub fn parse_utc_rfc3339_to_unix(iso: &str) -> Option<u64> {
+    let trimmed = iso.trim().strip_suffix('Z')?;
+    let (date_part, time_part) = trimmed.split_once('T')?;
+    let mut d = date_part.split('-');
+    let year: i64 = d.next()?.parse().ok()?;
+    let month: u32 = d.next()?.parse().ok()?;
+    let day: u32 = d.next()?.parse().ok()?;
+    if d.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+
+    let time_clean = time_part.split('.').next().unwrap_or(time_part);
+    let mut t = time_clean.split(':');
+    let hour: u64 = t.next()?.parse().ok()?;
+    let minute: u64 = t.next()?.parse().ok()?;
+    let second: u64 = t.next()?.parse().ok()?;
+    if t.next().is_some() || hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+
+    // Howard Hinnant civil-from-days inverse algorithm (UTC days since 1970-01-01).
+    let y = year - i64::from(month <= 2);
+    let era = y.div_euclid(400);
+    let yoe = (y - era * 400) as u64;
+    let m = u64::from(month);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + u64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + (doe as i64) - 719_468;
+    if days < 0 {
+        return None;
+    }
+    Some((days as u64) * 86_400 + hour * 3_600 + minute * 60 + second)
+}
+
+/// Parses structured JSON output from `agy usage --json` into a dual-window `QuotaReading`.
+pub fn parse_agy_usage_json(raw: &str) -> Result<QuotaReading, String> {
+    let parsed: serde_json::Value =
+        serde_json::from_str(raw.trim()).map_err(|e| format!("invalid agy usage JSON: {e}"))?;
+    let groups = parsed
+        .pointer("/command/data/groups")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| "agy usage JSON missing command.data.groups".to_string())?;
+
+    let group = groups
+        .iter()
+        .find(|g| {
+            g.get("name")
+                .and_then(|n| n.as_str())
+                .is_some_and(|n| n.to_ascii_lowercase().contains("gemini"))
+        })
+        .or_else(|| groups.first())
+        .ok_or_else(|| "agy usage JSON contains no quota groups".to_string())?;
+
+    let buckets = group
+        .get("buckets")
+        .and_then(|b| b.as_array())
+        .ok_or_else(|| "agy usage group missing buckets".to_string())?;
+
+    let mut reading = QuotaReading {
+        window_5h_pct: 100,
+        window_5h_reset_unix: 0,
+        weekly_pct: 100,
+        weekly_reset_unix: 0,
+    };
+    let mut found_any = false;
+
+    for bucket in buckets {
+        let window = bucket.get("window").and_then(|w| w.as_str()).unwrap_or("");
+        let fraction = bucket
+            .get("remaining_fraction")
+            .and_then(|f| f.as_f64())
+            .unwrap_or(1.0)
+            .clamp(0.0, 1.0);
+        let pct = (fraction * 100.0).round() as u8;
+        let reset_unix = bucket
+            .get("reset_time")
+            .and_then(|r| r.as_str())
+            .and_then(parse_utc_rfc3339_to_unix)
+            .unwrap_or(0);
+
+        match window {
+            "5h" => {
+                reading.window_5h_pct = pct;
+                reading.window_5h_reset_unix = reset_unix;
+                found_any = true;
+            }
+            "weekly" => {
+                reading.weekly_pct = pct;
+                reading.weekly_reset_unix = reset_unix;
+                found_any = true;
+            }
+            _ => {}
+        }
+    }
+
+    if !found_any {
+        return Err("agy usage group had no recognized 5h/weekly buckets".to_string());
+    }
+    Ok(reading)
+}
+
 /// Pure domain service managing dual-window quota accounting across any number of providers.
 pub struct QuotaBalancer;
 
@@ -137,6 +248,22 @@ impl QuotaBalancer {
             next.weekly_reset_unix = now_unix.saturating_add(WINDOW_WEEKLY_SECS);
         }
 
+        next.available_pct = next.window_5h_pct.min(next.weekly_pct);
+        next.last_updated_unix = now_unix;
+        next
+    }
+
+    /// Applies an authoritative live quota reading from a provider CLI probe.
+    pub fn apply_live_reading(
+        state: &QuotaState,
+        reading: &QuotaReading,
+        now_unix: u64,
+    ) -> QuotaState {
+        let mut next = state.clone();
+        next.window_5h_pct = reading.window_5h_pct.min(100);
+        next.window_5h_reset_unix = reading.window_5h_reset_unix;
+        next.weekly_pct = reading.weekly_pct.min(100);
+        next.weekly_reset_unix = reading.weekly_reset_unix;
         next.available_pct = next.window_5h_pct.min(next.weekly_pct);
         next.last_updated_unix = now_unix;
         next
@@ -260,5 +387,63 @@ mod tests {
         let merged = QuotaBalancer::apply_to_profiles(&profiles, &quotas);
         assert_eq!(merged[0].available_quota_pct, 12);
         assert_eq!(merged[1].available_quota_pct, 100);
+    }
+
+    #[test]
+    fn parses_agy_usage_json_and_utc_timestamps_accurately() {
+        assert_eq!(parse_utc_rfc3339_to_unix("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(
+            parse_utc_rfc3339_to_unix("2026-12-08T01:02:55Z"),
+            Some(1_796_691_775)
+        );
+        assert_eq!(parse_utc_rfc3339_to_unix("not-a-date"), None);
+        assert_eq!(parse_utc_rfc3339_to_unix("2026-13-01T00:00:00Z"), None);
+        assert_eq!(parse_utc_rfc3339_to_unix("2026-12-01T25:00:00Z"), None);
+
+        let sample = r#"{
+          "status": "SUCCESS",
+          "command": {
+            "name": "usage",
+            "data": {
+              "groups": [
+                {
+                  "name": "Gemini Models",
+                  "buckets": [
+                    {
+                      "window": "weekly",
+                      "remaining_fraction": 0.5638,
+                      "reset_time": "2026-12-13T10:59:28Z"
+                    },
+                    {
+                      "window": "5h",
+                      "remaining_fraction": 0.4553,
+                      "reset_time": "2026-12-08T01:02:55Z"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }"#;
+
+        let reading = parse_agy_usage_json(sample).unwrap();
+        assert_eq!(reading.window_5h_pct, 46);
+        assert_eq!(reading.weekly_pct, 56);
+        assert_eq!(reading.window_5h_reset_unix, 1_796_691_775);
+        assert!(reading.weekly_reset_unix > reading.window_5h_reset_unix);
+
+        let profiles = ProviderProfile::default_reference_profiles();
+        let initial = QuotaBalancer::initial_for(&profiles[0], 100);
+        let synced = QuotaBalancer::apply_live_reading(&initial, &reading, 200);
+        assert_eq!(synced.window_5h_pct, 46);
+        assert_eq!(synced.weekly_pct, 56);
+        assert_eq!(synced.available_pct, 46);
+
+        assert!(parse_agy_usage_json("{").is_err());
+        assert!(parse_agy_usage_json(r#"{"command":{"data":{"groups":[]}}}"#).is_err());
+        assert!(parse_agy_usage_json(
+            r#"{"command":{"data":{"groups":[{"name":"Gemini","buckets":[{"window":"other"}]}]}}}"#
+        )
+        .is_err());
     }
 }

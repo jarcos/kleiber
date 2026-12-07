@@ -83,6 +83,7 @@ pub fn run() {
             interfaces::commands::cmd_get_settings,
             interfaces::commands::cmd_save_settings,
             interfaces::commands::cmd_list_quotas,
+            interfaces::commands::cmd_sync_live_quotas,
             interfaces::commands::cmd_set_provider_quota,
             interfaces::commands::cmd_failover_session,
             interfaces::commands::cmd_verify_session_gate,

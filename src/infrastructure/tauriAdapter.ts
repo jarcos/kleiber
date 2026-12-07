@@ -194,6 +194,10 @@ export class TauriSystemAdapter implements SystemPort {
     return this.call<QuotaState[]>("cmd_list_quotas");
   }
 
+  syncLiveQuotas(): Promise<QuotaState[]> {
+    return this.call<QuotaState[]>("cmd_sync_live_quotas");
+  }
+
   setProviderQuota(
     providerId: string,
     availablePct: number,

@@ -345,6 +345,30 @@ function createInMemorySystem(): SystemPort {
         last_updated_unix: 1000,
       },
     ]),
+    syncLiveQuotas: vi.fn().mockResolvedValue([
+      {
+        provider_id: "antigravity",
+        available_pct: 91,
+        window_5h_pct: 91,
+        window_5h_reset_unix: 0,
+        weekly_pct: 96,
+        weekly_reset_unix: 0,
+        sessions_launched: 2,
+        rate_limit_hits: 0,
+        last_updated_unix: 1000,
+      },
+      {
+        provider_id: "claude-personal",
+        available_pct: 18,
+        window_5h_pct: 18,
+        window_5h_reset_unix: Math.floor(Date.now() / 1000) + 7200,
+        weekly_pct: 74,
+        weekly_reset_unix: Math.floor(Date.now() / 1000) + 432000,
+        sessions_launched: 5,
+        rate_limit_hits: 1,
+        last_updated_unix: 1000,
+      },
+    ]),
     setProviderQuota: vi
       .fn()
       .mockImplementation(async (providerId, pct, weeklyPct) => ({
@@ -480,8 +504,8 @@ describe("Kleiber 3-Pane Conductor App", () => {
       await screen.findByText("Choose weak ref or teardown"),
     ).toBeInTheDocument();
     expect(screen.queryByText("k1")).not.toBeInTheDocument();
-    expect(await screen.findByText("91%")).toBeInTheDocument();
-    expect(await screen.findByText("96%")).toBeInTheDocument();
+    expect(await screen.findByText("91% left")).toBeInTheDocument();
+    expect(await screen.findByText("96% left")).toBeInTheDocument();
     expect(await screen.findByText(/0 MCP \(-48k tok\)/)).toBeInTheDocument();
 
     await user.click(
@@ -677,6 +701,13 @@ describe("Kleiber 3-Pane Conductor App", () => {
 
     render(<App system={system} />);
     await screen.findByText("Choose weak ref or teardown");
+
+    await user.click(
+      screen.getByRole("button", { name: "Sync live quotas" }),
+    );
+    expect(
+      await screen.findByText(/Live quotas synced from connected CLIs/),
+    ).toBeInTheDocument();
 
     await user.click(
       screen.getByRole("button", {

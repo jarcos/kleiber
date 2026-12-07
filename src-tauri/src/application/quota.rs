@@ -2,8 +2,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::application::ports::QuotaRepository;
-use crate::application::sessions::{launch_task_session, LaunchTaskInput, SessionUseCaseContext};
+use crate::application::ports::{QuotaProbe, QuotaRepository};
+use crate::application::sessions::{
+    launch_task_session, LaunchTaskInput, ProviderRuntimeSettings, SessionUseCaseContext,
+};
 use crate::domain::handoff::{render_handoff_markdown, HandoffDraft};
 use crate::domain::quota::{QuotaBalancer, QuotaState};
 use crate::domain::routing::{ProviderProfile, RoutingPolicy, TaskComplexity};
@@ -96,6 +98,49 @@ pub fn record_launch_quota(
     let updated = QuotaBalancer::record_launch(&current, complexity, rate_limited, now);
     repo.save(&updated)?;
     Ok(updated)
+}
+
+/// Probes every enabled provider with a documented CLI quota API and persists live readings.
+pub fn sync_live_quotas(
+    repo: &dyn QuotaRepository,
+    probe: &dyn QuotaProbe,
+    profiles: &[ProviderProfile],
+    runtime_settings: &[ProviderRuntimeSettings],
+) -> Result<Vec<QuotaState>, String> {
+    let now = now_unix();
+    let mut results = Vec::with_capacity(profiles.len());
+    for profile in profiles {
+        let existing = repo
+            .find_by_provider(&profile.id)?
+            .map(|s| QuotaBalancer::refresh_windows(&s, now))
+            .unwrap_or_else(|| QuotaBalancer::initial_for(profile, now));
+
+        if !profile.enabled {
+            results.push(existing);
+            continue;
+        }
+
+        let runtime = runtime_settings
+            .iter()
+            .find(|r| r.provider_id == profile.id);
+        let probed = probe
+            .probe_provider(
+                profile,
+                runtime.and_then(|r| r.binary.as_deref()),
+                runtime.and_then(|r| r.config_dir.as_deref()),
+            )
+            .ok()
+            .flatten();
+
+        if let Some(reading) = probed {
+            let updated = QuotaBalancer::apply_live_reading(&existing, &reading, now);
+            repo.save(&updated)?;
+            results.push(updated);
+        } else {
+            results.push(existing);
+        }
+    }
+    Ok(results)
 }
 
 /// Returns provider profiles enriched with live persisted quota percentages.
@@ -483,5 +528,43 @@ mod tests {
                 .weekly_pct,
             97
         );
+    }
+
+    #[test]
+    fn syncs_live_quotas_from_probe_preserving_non_probed_providers() {
+        use crate::domain::quota::QuotaReading;
+
+        struct FakeProbe;
+        impl QuotaProbe for FakeProbe {
+            fn probe_provider(
+                &self,
+                profile: &ProviderProfile,
+                _: Option<&str>,
+                _: Option<&str>,
+            ) -> Result<Option<QuotaReading>, String> {
+                if profile.kind == ProviderKind::AgyCli {
+                    Ok(Some(QuotaReading {
+                        window_5h_pct: 46,
+                        window_5h_reset_unix: 1_900_000_000,
+                        weekly_pct: 56,
+                        weekly_reset_unix: 1_900_500_000,
+                    }))
+                } else {
+                    Ok(None)
+                }
+            }
+        }
+
+        let profiles = ProviderProfile::default_reference_profiles();
+        let quota_repo = FakeQuotaRepo(Mutex::new(HashMap::new()));
+        set_provider_quota(&quota_repo, &profiles, "claude-personal", 8, Some(45)).unwrap();
+
+        let synced = sync_live_quotas(&quota_repo, &FakeProbe, &profiles, &[]).unwrap();
+        assert_eq!(synced[0].provider_id, "antigravity");
+        assert_eq!(synced[0].window_5h_pct, 46);
+        assert_eq!(synced[0].weekly_pct, 56);
+        assert_eq!(synced[1].provider_id, "claude-personal");
+        assert_eq!(synced[1].window_5h_pct, 8);
+        assert_eq!(synced[1].weekly_pct, 45);
     }
 }

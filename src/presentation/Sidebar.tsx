@@ -21,6 +21,7 @@ interface SidebarProps {
   onOpenCommandPalette: () => void;
   onOpenRegisterProject: () => void;
   onOpenSettings: () => void;
+  onSyncQuotas: () => void;
   onResetQuota: (providerId: string) => void;
 }
 
@@ -46,6 +47,7 @@ export function Sidebar({
   onOpenCommandPalette,
   onOpenRegisterProject,
   onOpenSettings,
+  onSyncQuotas,
   onResetQuota,
 }: SidebarProps) {
   const [showParked, setShowParked] = useState(false);
@@ -260,9 +262,15 @@ export function Sidebar({
       <div className="mt-auto border-t border-[var(--border-subtle)] pt-3">
         <div className="flex items-center justify-between px-2 pb-1 text-[10.5px] font-medium uppercase tracking-[0.4px] text-[var(--ink-muted)]">
           <span>Live Quotas</span>
-          <span className="kleiber-mono text-[9.5px] normal-case text-[var(--ink-ghost)]">
-            5h · Weekly
-          </span>
+          <button
+            type="button"
+            aria-label="Sync live quotas"
+            title="Fetch live quotas from connected CLIs"
+            onClick={onSyncQuotas}
+            className="kleiber-mono text-[10px] normal-case text-[var(--ink-muted)] transition hover:text-[var(--ink-primary)]"
+          >
+            ↻ Sync
+          </button>
         </div>
         {providers
           .filter((p) => p.enabled)
@@ -324,7 +332,7 @@ export function Sidebar({
                           : "text-[var(--ink-body)]"
                       }`}
                     >
-                      {pct5h}%
+                      {pct5h}% left
                     </span>
                   </div>
                   <div className="h-[3px] overflow-hidden rounded-[2px] bg-[var(--bg-btn)]">
@@ -347,7 +355,7 @@ export function Sidebar({
                           : "text-[var(--ink-body)]"
                       }`}
                     >
-                      {pctWeekly}%
+                      {pctWeekly}% left
                     </span>
                   </div>
                   <div className="h-[3px] overflow-hidden rounded-[2px] bg-[var(--bg-btn)]">
