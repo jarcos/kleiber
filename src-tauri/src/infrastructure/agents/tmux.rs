@@ -205,6 +205,43 @@ pub fn send_tmux_special_key(
     Ok(())
 }
 
+/// Resizes a detached Conductor `tmux` window to match Kleiber's embedded terminal viewport.
+pub fn resize_tmux_window(
+    executor: &dyn ProcessExecutor,
+    tmux_session: &str,
+    cols: u16,
+    rows: u16,
+) -> Result<(), String> {
+    let safe_cols = cols.clamp(40, 240);
+    let safe_rows = rows.clamp(12, 120);
+    let spec = AgentCommandSpec {
+        program: "tmux".into(),
+        args: vec![
+            "resize-window".into(),
+            "-t".into(),
+            tmux_session.to_string(),
+            "-x".into(),
+            safe_cols.to_string(),
+            "-y".into(),
+            safe_rows.to_string(),
+        ],
+        env: vec![],
+        working_dir: ".".into(),
+        command_preview: format!(
+            "tmux resize-window -t {tmux_session} -x {safe_cols} -y {safe_rows}"
+        ),
+    };
+    let out = executor.execute(&spec)?;
+    if out.exit_code != 0 {
+        return Err(format!(
+            "tmux resize-window failed ({}): {}",
+            out.exit_code,
+            out.stderr.trim()
+        ));
+    }
+    Ok(())
+}
+
 /// Resolves `PreferredTerminal::Auto` by detecting installed macOS terminal emulators.
 pub fn resolve_terminal_app(preferred: PreferredTerminal) -> PreferredTerminal {
     if preferred != PreferredTerminal::Auto {
@@ -373,6 +410,7 @@ mod tests {
         assert!(send_tmux_literal(&ok_exec, "kleiber-s1", "").is_ok());
         assert!(send_tmux_special_key(&ok_exec, "kleiber-s1", "Down").is_ok());
         assert!(send_tmux_special_key(&ok_exec, "kleiber-s1", "InvalidKey").is_err());
+        assert!(resize_tmux_window(&ok_exec, "kleiber-s1", 92, 30).is_ok());
         assert!(open_tmux_in_terminal(&ok_exec, "kleiber-s1", PreferredTerminal::Auto).is_ok());
 
         let err_exec = FakeExec {
@@ -384,6 +422,7 @@ mod tests {
         assert!(send_tmux_keys(&err_exec, "kleiber-missing", "hi").is_err());
         assert!(send_tmux_literal(&err_exec, "kleiber-missing", "hi").is_err());
         assert!(send_tmux_special_key(&err_exec, "kleiber-missing", "Enter").is_err());
+        assert!(resize_tmux_window(&err_exec, "kleiber-missing", 92, 30).is_err());
         assert!(
             open_tmux_in_terminal(&err_exec, "kleiber-missing", PreferredTerminal::Iterm).is_err()
         );

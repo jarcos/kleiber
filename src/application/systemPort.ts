@@ -83,6 +83,12 @@ export interface SystemPort {
   tmuxSendLiteral(tmuxSession: string, text: string): Promise<void>;
   tmuxSendSpecialKey(tmuxSession: string, key: string): Promise<void>;
   tmuxOpenInTerminal(tmuxSession: string): Promise<void>;
+  ptyAttach(tmuxSession: string, cols: number, rows: number): Promise<void>;
+  ptyWrite(tmuxSession: string, data: string): Promise<void>;
+  ptyResize(tmuxSession: string, cols: number, rows: number): Promise<void>;
+  ptyDetach(tmuxSession: string): Promise<void>;
+  onPtyData(handler: (session: string, data: string) => void): Promise<() => void>;
+  onPtyExit(handler: (session: string) => void): Promise<() => void>;
   getSettings(): Promise<AppSettings>;
   saveSettings(settings: AppSettings): Promise<AppSettings>;
   listQuotas(): Promise<QuotaState[]>;

@@ -56,7 +56,7 @@ export function Sidebar({
     scope.kind === "project" && scope.projectId === id;
 
   return (
-    <aside className="flex h-full flex-col border-r border-[var(--border)] bg-[var(--bg-sidebar)] px-3 py-3.5 select-none overflow-hidden">
+    <aside className="flex h-full min-h-0 flex-col border-r border-[var(--border)] bg-[var(--bg-sidebar)] px-3 py-3.5 select-none overflow-hidden">
       <div className="flex items-center justify-between px-1.5 pb-3.5 pt-0.5">
         <div className="flex items-center gap-2.5">
           <div

@@ -79,7 +79,6 @@ export function App({ system }: AppProps) {
   const [launchPlan, setLaunchPlan] = useState<LaunchPlan | null>(null);
   const [launching, setLaunching] = useState(false);
   const [sessionLogs, setSessionLogs] = useState<SessionLogEntry[]>([]);
-  const [tmuxOutput, setTmuxOutput] = useState<string | null>(null);
   const [lastVerification, setLastVerification] =
     useState<VerificationOutcome | null>(null);
   const [lastBatch, setLastBatch] = useState<BatchRunReport | null>(null);
@@ -88,6 +87,9 @@ export function App({ system }: AppProps) {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [effectiveTheme, setEffectiveTheme] = useState<"dark" | "light">(
+    "dark",
+  );
   const [registerModalOpen, setRegisterModalOpen] = useState(false);
   const [newTaskModalOpen, setNewTaskModalOpen] = useState(false);
   const [drawerProjectId, setDrawerProjectId] = useState<string | null>(null);
@@ -154,6 +156,7 @@ export function App({ system }: AppProps) {
     const apply = () => {
       const effective = resolveEffectiveTheme(mode, mq?.matches ?? true);
       document.documentElement.dataset.theme = effective;
+      setEffectiveTheme(effective);
     };
     apply();
     mq?.addEventListener?.("change", apply);
@@ -238,8 +241,6 @@ export function App({ system }: AppProps) {
     null;
   const selectedTaskId = activeRow?.task.id ?? null;
   const latestSessionId = activeRow?.latestSession?.id ?? null;
-  const activeTmuxSession = activeRow?.latestSession?.tmux_session ?? null;
-  const activeSessionRunning = activeRow?.latestSession?.status === "running";
 
   const parseCapabilities = useCallback(
     () =>
@@ -284,7 +285,6 @@ export function App({ system }: AppProps) {
   useEffect(() => {
     if (!latestSessionId) {
       setSessionLogs([]);
-      setTmuxOutput(null);
       return;
     }
     let active = true;
@@ -300,31 +300,6 @@ export function App({ system }: AppProps) {
       active = false;
     };
   }, [latestSessionId, system]);
-
-  useEffect(() => {
-    if (!activeTmuxSession || !activeSessionRunning || scope.kind === "insights") {
-      return;
-    }
-    let active = true;
-    const poll = () => {
-      system
-        .tmuxCapturePane(activeTmuxSession)
-        .then((out) => {
-          if (active && out.trim()) {
-            setTmuxOutput(out);
-          }
-        })
-        .catch(() => {
-          // Keep last known pane output when tmux is momentarily busy or closed.
-        });
-    };
-    poll();
-    const timer = window.setInterval(poll, 900);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
-  }, [activeSessionRunning, activeTmuxSession, scope.kind, system]);
 
   async function runAction(action: () => Promise<void>) {
     try {
@@ -403,14 +378,6 @@ export function App({ system }: AppProps) {
         );
         await reloadAll();
         setSessionLogs(await system.readSessionLogs(record.id, 100));
-        if (record.tmux_session) {
-          const captured = await system
-            .tmuxCapturePane(record.tmux_session)
-            .catch(() => "");
-          setTmuxOutput(captured.trim() ? captured : null);
-        } else {
-          setTmuxOutput(null);
-        }
       } finally {
         setLaunching(false);
       }
@@ -457,14 +424,6 @@ export function App({ system }: AppProps) {
         );
         await reloadAll();
         setSessionLogs(await system.readSessionLogs(record.id, 100));
-        if (record.tmux_session) {
-          const captured = await system
-            .tmuxCapturePane(record.tmux_session)
-            .catch(() => "");
-          setTmuxOutput(captured.trim() ? captured : null);
-        } else {
-          setTmuxOutput(null);
-        }
       } finally {
         setLaunching(false);
       }
@@ -495,32 +454,33 @@ export function App({ system }: AppProps) {
     });
   }
 
-  async function refreshTmux(tmuxSession: string) {
-    await runAction(async () => {
-      setTmuxOutput(await system.tmuxCapturePane(tmuxSession));
-    });
-  }
-
-  async function sendTmuxInput(tmuxSession: string, input: string) {
-    await runAction(async () => {
-      await system.tmuxSendKeys(tmuxSession, input);
-      setTmuxOutput(await system.tmuxCapturePane(tmuxSession));
-    });
-  }
-
-  async function sendTmuxLiteral(tmuxSession: string, text: string) {
-    await runAction(async () => {
-      await system.tmuxSendLiteral(tmuxSession, text);
-      setTmuxOutput(await system.tmuxCapturePane(tmuxSession));
-    });
-  }
-
-  async function sendTmuxSpecialKey(tmuxSession: string, key: string) {
-    await runAction(async () => {
-      await system.tmuxSendSpecialKey(tmuxSession, key);
-      setTmuxOutput(await system.tmuxCapturePane(tmuxSession));
-    });
-  }
+  const ptyAttach = useCallback(
+    (tmuxSession: string, cols: number, rows: number) =>
+      system.ptyAttach(tmuxSession, cols, rows),
+    [system],
+  );
+  const ptyWrite = useCallback(
+    (tmuxSession: string, data: string) => system.ptyWrite(tmuxSession, data),
+    [system],
+  );
+  const ptyResize = useCallback(
+    (tmuxSession: string, cols: number, rows: number) =>
+      system.ptyResize(tmuxSession, cols, rows),
+    [system],
+  );
+  const ptyDetach = useCallback(
+    (tmuxSession: string) => system.ptyDetach(tmuxSession),
+    [system],
+  );
+  const ptySubscribeData = useCallback(
+    (handler: (session: string, data: string) => void) =>
+      system.onPtyData(handler),
+    [system],
+  );
+  const ptySubscribeExit = useCallback(
+    (handler: (session: string) => void) => system.onPtyExit(handler),
+    [system],
+  );
 
   async function openTmuxTerminal(tmuxSession: string) {
     await runAction(async () => {
@@ -767,7 +727,6 @@ export function App({ system }: AppProps) {
             onChangeTab={setListTab}
             onSelectTask={(id) => {
               setActiveTaskId(id);
-              setTmuxOutput(null);
             }}
             onOpenNewTask={() => setNewTaskModalOpen(true)}
             onOpenWorkspaceDrawer={() => {
@@ -782,12 +741,12 @@ export function App({ system }: AppProps) {
             launchPlan={launchPlan}
             providers={health?.configured_providers ?? []}
             preferredTerminal={settings?.preferredTerminal ?? "auto"}
+            effectiveTheme={effectiveTheme}
             rhythm={rhythm}
             providerOverride={providerOverride}
             capabilitiesText={capabilitiesText}
             launching={launching}
             sessionLogs={sessionLogs}
-            tmuxOutput={tmuxOutput}
             lastVerification={lastVerification}
             onChangeProviderOverride={setProviderOverride}
             onChangeCapabilities={setCapabilitiesText}
@@ -797,11 +756,13 @@ export function App({ system }: AppProps) {
             onMarkDone={markDone}
             onVerifyGate={verifySessionGate}
             onFailoverSession={failoverSession}
-            onRefreshTmux={refreshTmux}
             onOpenTmuxTerminal={openTmuxTerminal}
-            onSendTmuxInput={sendTmuxInput}
-            onSendTmuxLiteral={sendTmuxLiteral}
-            onSendTmuxSpecialKey={sendTmuxSpecialKey}
+            onPtyAttach={ptyAttach}
+            onPtyWrite={ptyWrite}
+            onPtyResize={ptyResize}
+            onPtyDetach={ptyDetach}
+            onPtySubscribeData={ptySubscribeData}
+            onPtySubscribeExit={ptySubscribeExit}
             onOpenWorkspaceMemory={() => {
               if (activeScopeProjectId) {
                 void openWorkspaceDrawer(activeScopeProjectId);

@@ -1,0 +1,204 @@
+import { useEffect, useRef, useState } from "react";
+import { FitAddon } from "@xterm/addon-fit";
+import { WebLinksAddon } from "@xterm/addon-web-links";
+import { Terminal, type ITheme } from "@xterm/xterm";
+
+export interface EmbeddedTerminalProps {
+  tmuxSession: string;
+  effectiveTheme: "dark" | "light";
+  onAttach: (tmuxSession: string, cols: number, rows: number) => Promise<void>;
+  onWrite: (tmuxSession: string, data: string) => Promise<void>;
+  onResize: (tmuxSession: string, cols: number, rows: number) => Promise<void>;
+  onDetach: (tmuxSession: string) => Promise<void>;
+  onSubscribeData: (
+    handler: (session: string, data: string) => void,
+  ) => Promise<() => void>;
+  onSubscribeExit: (handler: (session: string) => void) => Promise<() => void>;
+}
+
+const DARK_XTERM_THEME: ITheme = {
+  background: "#151515",
+  foreground: "#f5f5f5",
+  cursor: "#f5f5f5",
+  selectionBackground: "#388bfd55",
+  black: "#1c1c1c",
+  red: "#f85149",
+  green: "#3fb950",
+  yellow: "#d29922",
+  blue: "#388bfd",
+  magenta: "#a371f7",
+  cyan: "#39c5cf",
+  white: "#e5e5e5",
+};
+
+const LIGHT_XTERM_THEME: ITheme = {
+  background: "#ffffff",
+  foreground: "#141416",
+  cursor: "#141416",
+  selectionBackground: "#2563eb33",
+  black: "#18181b",
+  red: "#dc2626",
+  green: "#16a34a",
+  yellow: "#b45309",
+  blue: "#2563eb",
+  magenta: "#7c3aed",
+  cyan: "#0891b2",
+  white: "#f4f4f5",
+};
+
+export function EmbeddedTerminal({
+  tmuxSession,
+  effectiveTheme,
+  onAttach,
+  onWrite,
+  onResize,
+  onDetach,
+  onSubscribeData,
+  onSubscribeExit,
+}: EmbeddedTerminalProps) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const termRef = useRef<Terminal | null>(null);
+  const [status, setStatus] = useState<"connecting" | "live" | "exited">(
+    "connecting",
+  );
+  const [attachError, setAttachError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (termRef.current) {
+      termRef.current.options.theme =
+        effectiveTheme === "light" ? LIGHT_XTERM_THEME : DARK_XTERM_THEME;
+    }
+  }, [effectiveTheme]);
+
+  useEffect(() => {
+    const container = hostRef.current;
+    if (!container) return;
+
+    let disposed = false;
+    let unlistenData: (() => void) | null = null;
+    let unlistenExit: (() => void) | null = null;
+    let observer: ResizeObserver | null = null;
+
+    const term = new Terminal({
+      cursorBlink: true,
+      scrollback: 5000,
+      fontSize: 12,
+      lineHeight: 1.32,
+      fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace',
+      theme: effectiveTheme === "light" ? LIGHT_XTERM_THEME : DARK_XTERM_THEME,
+      allowProposedApi: false,
+    });
+    const fitAddon = new FitAddon();
+    term.loadAddon(fitAddon);
+    term.loadAddon(new WebLinksAddon());
+    termRef.current = term;
+
+    try {
+      term.open(container);
+      fitAddon.fit();
+      term.focus();
+    } catch {
+      // Fallback safely in headless test DOMs without a 2D canvas.
+    }
+
+    const dataDisposable = term.onData((chunk) => {
+      void onWrite(tmuxSession, chunk).catch(() => {});
+    });
+
+    const cols = Math.max(40, term.cols || 96);
+    const rows = Math.max(12, term.rows || 28);
+
+    setStatus("connecting");
+    setAttachError(null);
+
+    void Promise.all([
+      onSubscribeData((session, data) => {
+        if (!disposed && session === tmuxSession) {
+          term.write(data);
+        }
+      }),
+      onSubscribeExit((session) => {
+        if (!disposed && session === tmuxSession) {
+          setStatus("exited");
+        }
+      }),
+    ])
+      .then(([stopData, stopExit]) => {
+        if (disposed) {
+          stopData();
+          stopExit();
+          return;
+        }
+        unlistenData = stopData;
+        unlistenExit = stopExit;
+        return onAttach(tmuxSession, cols, rows);
+      })
+      .then(() => {
+        if (!disposed) {
+          setStatus("live");
+        }
+      })
+      .catch((err: unknown) => {
+        if (!disposed) {
+          setAttachError(
+            typeof err === "string"
+              ? err
+              : err instanceof Error
+                ? err.message
+                : "Failed to attach PTY",
+          );
+          setStatus("exited");
+        }
+      });
+
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(() => {
+        if (disposed) return;
+        try {
+          fitAddon.fit();
+          if (term.cols > 0 && term.rows > 0) {
+            void onResize(tmuxSession, term.cols, term.rows).catch(() => {});
+          }
+        } catch {
+          // Ignore transient layout measurements while hidden.
+        }
+      });
+      observer.observe(container);
+    }
+
+    return () => {
+      disposed = true;
+      observer?.disconnect();
+      dataDisposable.dispose();
+      unlistenData?.();
+      unlistenExit?.();
+      termRef.current = null;
+      term.dispose();
+      void onDetach(tmuxSession).catch(() => {});
+    };
+  }, [
+    tmuxSession,
+    onAttach,
+    onDetach,
+    onResize,
+    onSubscribeData,
+    onSubscribeExit,
+    onWrite,
+  ]);
+
+  return (
+    <div
+      data-testid="embedded-pty-terminal"
+      data-status={status}
+      className="relative flex flex-1 min-h-0 flex-col overflow-hidden"
+      onClick={() => termRef.current?.focus()}
+    >
+      {attachError && (
+        <div className="border-b border-[var(--amber)]/30 bg-[var(--bg-emblem)] px-3.5 py-2 text-[11.5px] text-[var(--amber)]">
+          {attachError}
+        </div>
+      )}
+      <div ref={hostRef} className="kleiber-xterm-host flex-1 min-h-0" />
+    </div>
+  );
+}

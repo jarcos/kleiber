@@ -321,6 +321,15 @@ function createInMemorySystem(): SystemPort {
     tmuxSendLiteral: vi.fn().mockResolvedValue(undefined),
     tmuxSendSpecialKey: vi.fn().mockResolvedValue(undefined),
     tmuxOpenInTerminal: vi.fn().mockResolvedValue(undefined),
+    ptyAttach: vi.fn().mockResolvedValue(undefined),
+    ptyWrite: vi.fn().mockResolvedValue(undefined),
+    ptyResize: vi.fn().mockResolvedValue(undefined),
+    ptyDetach: vi.fn().mockResolvedValue(undefined),
+    onPtyData: vi.fn().mockImplementation(async (cb) => {
+      cb("kleiber-sess-1", "claude> live PTY ready\r\n");
+      return () => {};
+    }),
+    onPtyExit: vi.fn().mockImplementation(async () => () => {}),
     getSettings: vi.fn().mockImplementation(async () => currentSettings),
     saveSettings: vi.fn().mockImplementation(async (next: AppSettings) => {
       currentSettings = next;
@@ -542,48 +551,15 @@ describe("Kleiber 3-Pane Conductor App", () => {
     expect(
       await screen.findByText(/Session launched on Claude Code/),
     ).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Refresh" }));
-    expect(await screen.findByText(/Ready for input/)).toBeInTheDocument();
     expect(
-      screen.getByRole("link", { name: "https://claude.ai/login" }),
+      await screen.findByTestId("embedded-pty-terminal"),
     ).toBeInTheDocument();
-
-    const terminal = screen.getByRole("application", {
-      name: "Interactive agent terminal",
+    await waitFor(() => {
+      expect(system.ptyAttach).toHaveBeenCalled();
     });
-    await user.click(terminal);
-    await user.keyboard("{ArrowDown}{Enter}a");
-    expect(system.tmuxSendSpecialKey).toHaveBeenCalledWith(
-      "kleiber-sess-1",
-      "Down",
-    );
-    expect(system.tmuxSendSpecialKey).toHaveBeenCalledWith(
-      "kleiber-sess-1",
-      "Enter",
-    );
-    expect(system.tmuxSendLiteral).toHaveBeenCalledWith("kleiber-sess-1", "a");
-
-    await user.click(screen.getByRole("button", { name: "Send Up Arrow" }));
-    expect(system.tmuxSendSpecialKey).toHaveBeenCalledWith(
-      "kleiber-sess-1",
-      "Up",
-    );
 
     await user.click(screen.getByRole("button", { name: "Open External" }));
     expect(system.tmuxOpenInTerminal).toHaveBeenCalledWith("kleiber-sess-1");
-
-    await user.type(
-      screen.getByLabelText("Guide Conductor"),
-      "run unit tests",
-    );
-    await user.click(
-      screen.getByRole("button", { name: "Send to Conductor" }),
-    );
-    expect(system.tmuxSendKeys).toHaveBeenCalledWith(
-      "kleiber-sess-1",
-      "run unit tests",
-    );
 
     await user.click(screen.getByRole("button", { name: "Run .gate" }));
     expect(

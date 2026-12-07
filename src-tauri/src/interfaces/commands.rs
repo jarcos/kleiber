@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{Emitter, State};
 
 use crate::application::improvement::{
     decide_proposal, evaluate_improvement_proposals, get_telemetry_overview,
@@ -44,11 +44,12 @@ use crate::domain::session::{SessionLogEntry, SessionRecord, SessionStatus};
 use crate::domain::task::{KanbanStatus, NewTaskInput, Task};
 use crate::domain::telemetry::ImprovementProposal;
 use crate::infrastructure::agents::executor::SystemProcessExecutor;
+use crate::infrastructure::agents::pty::{PtyDataEvent, PtyExitEvent, PtySessionManager};
 use crate::infrastructure::agents::quota_probe::CliQuotaProbe;
 use crate::infrastructure::agents::registry::AgentRunnerRegistry;
 use crate::infrastructure::agents::tmux::{
-    capture_tmux_pane, open_tmux_in_terminal, send_tmux_keys, send_tmux_literal,
-    send_tmux_special_key,
+    capture_tmux_pane, open_tmux_in_terminal, resize_tmux_window, send_tmux_keys,
+    send_tmux_literal, send_tmux_special_key,
 };
 use crate::infrastructure::agents::triage_runner::CliTriageRunner;
 use crate::infrastructure::config::LocalConfig;
@@ -78,6 +79,7 @@ pub struct AppState {
     pub runners: Arc<dyn RunnerResolver>,
     pub triage_runner: Arc<dyn TriageRunner>,
     pub quota_probe: Arc<dyn QuotaProbe>,
+    pub pty: Arc<PtySessionManager>,
     pub gate_runner: Arc<dyn GateRunner>,
     pub skills: Arc<dyn SkillSyncStore>,
     pub config: Mutex<LocalConfig>,
@@ -99,6 +101,7 @@ impl AppState {
             runners,
             triage_runner: Arc::new(CliTriageRunner::system(cfg.ephemeral_mcp_dir())),
             quota_probe: Arc::new(CliQuotaProbe::system()),
+            pty: Arc::new(PtySessionManager::new()),
             gate_runner: Arc::new(ShellGateRunner::system()),
             skills: Arc::new(FsSkillSyncStore),
             config: Mutex::new(cfg.clone()),
@@ -120,6 +123,7 @@ impl AppState {
             )),
             triage_runner: Arc::new(CliTriageRunner::system(temp.join("mcp"))),
             quota_probe: Arc::new(CliQuotaProbe::system()),
+            pty: Arc::new(PtySessionManager::new()),
             gate_runner: Arc::new(ShellGateRunner::system()),
             skills: Arc::new(FsSkillSyncStore),
             config: Mutex::new(cfg),
@@ -423,6 +427,75 @@ pub async fn cmd_tmux_send_literal(tmux_session: String, text: String) -> Result
 #[tauri::command]
 pub async fn cmd_tmux_send_special_key(tmux_session: String, key: String) -> Result<(), String> {
     send_tmux_special_key(&SystemProcessExecutor, &tmux_session, &key)
+}
+
+#[tauri::command]
+pub async fn cmd_tmux_resize(tmux_session: String, cols: u16, rows: u16) -> Result<(), String> {
+    resize_tmux_window(&SystemProcessExecutor, &tmux_session, cols, rows)
+}
+
+#[tauri::command]
+pub async fn cmd_pty_attach(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    tmux_session: String,
+    cols: u16,
+    rows: u16,
+) -> Result<(), String> {
+    let app_data = app.clone();
+    let sess_data = tmux_session.clone();
+    let app_exit = app.clone();
+    let sess_exit = tmux_session.clone();
+    state.pty.attach_tmux(
+        &tmux_session,
+        cols,
+        rows,
+        Arc::new(move |data| {
+            let _ = app_data.emit(
+                "pty-data",
+                PtyDataEvent {
+                    session: sess_data.clone(),
+                    data,
+                },
+            );
+        }),
+        Arc::new(move || {
+            let _ = app_exit.emit(
+                "pty-exit",
+                PtyExitEvent {
+                    session: sess_exit.clone(),
+                },
+            );
+        }),
+    )
+}
+
+#[tauri::command]
+pub async fn cmd_pty_write(
+    state: State<'_, AppState>,
+    tmux_session: String,
+    data: String,
+) -> Result<(), String> {
+    state.pty.write(&tmux_session, &data)
+}
+
+#[tauri::command]
+pub async fn cmd_pty_resize(
+    state: State<'_, AppState>,
+    tmux_session: String,
+    cols: u16,
+    rows: u16,
+) -> Result<(), String> {
+    state.pty.resize(&tmux_session, cols, rows)
+}
+
+#[tauri::command]
+pub async fn cmd_pty_detach(
+    state: State<'_, AppState>,
+    tmux_session: String,
+) -> Result<(), String> {
+    state.pty.detach(&tmux_session);
+    Ok(())
 }
 
 #[tauri::command]

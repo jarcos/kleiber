@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type { SystemPort } from "../application/systemPort";
 import type {
   HealthSummary,
@@ -45,11 +46,24 @@ export type IpcInvoker = <T>(
   args?: Record<string, unknown>,
 ) => Promise<T>;
 
+export type EventSubscriber = <T>(
+  event: string,
+  handler: (payload: T) => void,
+) => Promise<() => void>;
+
+const defaultEventSubscriber: EventSubscriber = (event, handler) =>
+  listen(event, (ev) => handler(ev.payload as never));
+
 export class TauriSystemAdapter implements SystemPort {
   private readonly call: IpcInvoker;
+  private readonly subscribe: EventSubscriber;
 
-  constructor(call: IpcInvoker = invoke) {
+  constructor(
+    call: IpcInvoker = invoke,
+    subscribe: EventSubscriber = defaultEventSubscriber,
+  ) {
     this.call = call;
+    this.subscribe = subscribe;
   }
 
   getHealth(): Promise<HealthSummary> {
@@ -188,6 +202,37 @@ export class TauriSystemAdapter implements SystemPort {
 
   tmuxOpenInTerminal(tmuxSession: string): Promise<void> {
     return this.call<void>("cmd_tmux_open_in_terminal", { tmuxSession });
+  }
+
+  ptyAttach(tmuxSession: string, cols: number, rows: number): Promise<void> {
+    return this.call<void>("cmd_pty_attach", { tmuxSession, cols, rows });
+  }
+
+  ptyWrite(tmuxSession: string, data: string): Promise<void> {
+    return this.call<void>("cmd_pty_write", { tmuxSession, data });
+  }
+
+  ptyResize(tmuxSession: string, cols: number, rows: number): Promise<void> {
+    return this.call<void>("cmd_pty_resize", { tmuxSession, cols, rows });
+  }
+
+  ptyDetach(tmuxSession: string): Promise<void> {
+    return this.call<void>("cmd_pty_detach", { tmuxSession });
+  }
+
+  onPtyData(
+    handler: (session: string, data: string) => void,
+  ): Promise<() => void> {
+    return this.subscribe<{ session: string; data: string }>(
+      "pty-data",
+      (payload) => handler(payload.session, payload.data),
+    );
+  }
+
+  onPtyExit(handler: (session: string) => void): Promise<() => void> {
+    return this.subscribe<{ session: string }>("pty-exit", (payload) =>
+      handler(payload.session),
+    );
   }
 
   getSettings(): Promise<AppSettings> {

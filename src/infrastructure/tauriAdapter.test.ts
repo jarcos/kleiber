@@ -30,7 +30,12 @@ describe("TauriSystemAdapter", () => {
 
   it("invokes all portfolio, Kanban, and memory IPC commands", async () => {
     const call = vi.fn().mockResolvedValue({});
-    const adapter = new TauriSystemAdapter(call);
+    const unlisten = vi.fn();
+    const subscribe = vi.fn().mockImplementation(async (_event, cb) => {
+      cb({ session: "kleiber-s1", data: "hi" });
+      return unlisten;
+    });
+    const adapter = new TauriSystemAdapter(call, subscribe);
 
     await adapter.listProjects();
     await adapter.registerProject({
@@ -94,6 +99,16 @@ describe("TauriSystemAdapter", () => {
     await adapter.tmuxSendLiteral("kleiber-s1", "code#123");
     await adapter.tmuxSendSpecialKey("kleiber-s1", "Down");
     await adapter.tmuxOpenInTerminal("kleiber-s1");
+    await adapter.ptyAttach("kleiber-s1", 100, 30);
+    await adapter.ptyWrite("kleiber-s1", "ls\n");
+    await adapter.ptyResize("kleiber-s1", 120, 36);
+    await adapter.ptyDetach("kleiber-s1");
+    const onData = vi.fn();
+    const onExit = vi.fn();
+    await adapter.onPtyData(onData);
+    await adapter.onPtyExit(onExit);
+    expect(onData).toHaveBeenCalledWith("kleiber-s1", "hi");
+    expect(onExit).toHaveBeenCalledWith("kleiber-s1");
     await adapter.getSettings();
     await adapter.saveSettings({
       dataDir: "~/.kleiber",
@@ -142,6 +157,10 @@ describe("TauriSystemAdapter", () => {
       "cmd_tmux_send_literal",
       "cmd_tmux_send_special_key",
       "cmd_tmux_open_in_terminal",
+      "cmd_pty_attach",
+      "cmd_pty_write",
+      "cmd_pty_resize",
+      "cmd_pty_detach",
       "cmd_get_settings",
       "cmd_save_settings",
       "cmd_list_quotas",

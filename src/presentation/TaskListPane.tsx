@@ -50,7 +50,7 @@ export function TaskListPane({
   const rows = tab === "now" ? nowRows : doneRows;
 
   return (
-    <section className="flex h-full min-w-0 flex-col border-r border-[var(--border)] bg-[var(--bg-window)]">
+    <section className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden border-r border-[var(--border)] bg-[var(--bg-window)]">
       <div className="flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] px-4">
         <div className="flex min-w-0 items-center gap-2">
           <h2 className="truncate text-[13.5px] font-semibold text-[var(--ink-primary)]">
