@@ -6,4 +6,5 @@ pub mod ports;
 pub mod quota;
 pub mod sessions;
 pub mod system_health;
+pub mod triage;
 pub mod verification;

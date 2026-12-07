@@ -39,6 +39,10 @@ import {
   resolveEffectiveTheme,
   type AppSettings,
 } from "../domain/settings";
+import type {
+  TriageSessionRequest,
+  TriageSessionResponse,
+} from "../domain/triage";
 import { CommandPalette } from "./CommandPalette";
 import { ConductorStage } from "./ConductorStage";
 import { OrchestratorView } from "./OrchestratorView";
@@ -324,6 +328,48 @@ export function App({ system }: AppProps) {
       setListTab("now");
       setActiveTaskId(created.id);
       await reloadAll();
+    });
+  }
+
+  async function triageTaskTurn(
+    request: TriageSessionRequest,
+  ): Promise<TriageSessionResponse | null> {
+    let result: TriageSessionResponse | null = null;
+    await runAction(async () => {
+      result = await system.triageTaskTurn(request);
+      setScope({ kind: "project", projectId: result.task.project_id });
+      setListTab("now");
+      setActiveTaskId(result.task.id);
+      setNotice(
+        result.created
+          ? `Task "${result.task.title}" scoped and added to board.`
+          : `Task "${result.task.title}" refined on board.`,
+      );
+      await reloadAll();
+    });
+    return result;
+  }
+
+  async function startSpecificTask(taskId: string) {
+    await runAction(async () => {
+      setLaunching(true);
+      try {
+        const record = await system.launchTaskSession({
+          task_id: taskId,
+          mode: rhythm,
+          required_capabilities: parseCapabilities(),
+          provider_override: providerOverride || null,
+        });
+        setActiveTaskId(taskId);
+        setNotice(
+          `Session launched on ${record.provider_name} (${record.model}).`,
+        );
+        await reloadAll();
+        setSessionLogs(await system.readSessionLogs(record.id, 100));
+        setTmuxOutput(null);
+      } finally {
+        setLaunching(false);
+      }
     });
   }
 
@@ -711,8 +757,11 @@ export function App({ system }: AppProps) {
       {newTaskModalOpen && (
         <NewTaskModal
           projects={projects}
+          providers={health?.configured_providers ?? []}
           defaultProjectId={activeScopeProjectId ?? ""}
           onCreate={createTask}
+          onTriageTurn={triageTaskTurn}
+          onStartScopedTask={startSpecificTask}
           onClose={() => setNewTaskModalOpen(false)}
         />
       )}

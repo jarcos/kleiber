@@ -156,3 +156,15 @@ pub trait SkillSyncStore: Send + Sync {
 pub trait WorkspaceInspector: Send + Sync {
     fn inspect(&self, project_path: &str, kind: ProjectKind) -> WorkspaceSnapshot;
 }
+
+/// Narrow port running a single fast, zero-MCP scoping turn against a configured provider CLI.
+pub trait TriageRunner: Send + Sync {
+    fn run_scoping_prompt(
+        &self,
+        working_dir: &str,
+        recommendation: &ModelRecommendation,
+        binary: Option<&str>,
+        config_dir: Option<&str>,
+        prompt: &str,
+    ) -> Result<String, String>;
+}

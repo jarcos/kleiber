@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
-import type { TaskComplexity } from "../domain/health";
+import type { ProviderProfile, TaskComplexity } from "../domain/health";
 import {
+  KANBAN_COLUMNS,
   phaseLabel,
   PROJECT_PHASES,
   projectKindLabel,
@@ -13,6 +14,11 @@ import {
   type RegisterProjectCommand,
   type TaskPriority,
 } from "../domain/portfolio";
+import type {
+  TriageSessionRequest,
+  TriageSessionResponse,
+  TriageTurn,
+} from "../domain/triage";
 
 interface RegisterProjectModalProps {
   onRegister: (command: RegisterProjectCommand) => Promise<void>;
@@ -129,26 +135,64 @@ export function RegisterProjectModal({
 
 interface NewTaskModalProps {
   projects: Project[];
+  providers: ProviderProfile[];
   defaultProjectId: string;
   onCreate: (input: NewTaskInput) => Promise<void>;
+  onTriageTurn: (
+    request: TriageSessionRequest,
+  ) => Promise<TriageSessionResponse | null>;
+  onStartScopedTask: (taskId: string) => Promise<void>;
   onClose: () => void;
 }
 
 export function NewTaskModal({
   projects,
+  providers,
   defaultProjectId,
   onCreate,
+  onTriageTurn,
+  onStartScopedTask,
   onClose,
 }: NewTaskModalProps) {
+  const [entryMode, setEntryMode] = useState<"agent" | "manual">("agent");
   const [projectId, setProjectId] = useState(
     defaultProjectId || projects[0]?.id || "",
   );
+  const [providerOverride, setProviderOverride] = useState("");
+  const [prompt, setPrompt] = useState("");
+  const [history, setHistory] = useState<TriageTurn[]>([]);
+  const [scopedResult, setScopedResult] =
+    useState<TriageSessionResponse | null>(null);
+  const [scoping, setScoping] = useState(false);
+
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [priority, setPriority] = useState<TaskPriority>("medium");
   const [complexity, setComplexity] = useState<TaskComplexity>("standard");
 
-  async function handleSubmit(event: FormEvent) {
+  async function handleAgentSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (!prompt.trim() || !projectId || scoping) return;
+    setScoping(true);
+    try {
+      const res = await onTriageTurn({
+        project_id: projectId,
+        existing_task_id: scopedResult?.task.id ?? null,
+        user_prompt: prompt.trim(),
+        history,
+        provider_override: providerOverride || null,
+      });
+      if (res) {
+        setScopedResult(res);
+        setHistory(res.history);
+        setPrompt("");
+      }
+    } finally {
+      setScoping(false);
+    }
+  }
+
+  async function handleManualSubmit(event: FormEvent) {
     event.preventDefault();
     if (!title.trim() || !projectId) return;
     await onCreate({
@@ -171,93 +215,249 @@ export function NewTaskModal({
     <div
       role="dialog"
       aria-label="New Fresh-Context Task"
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 px-4 pt-28"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 px-4 pt-16 overflow-y-auto"
     >
-      <form
-        onSubmit={handleSubmit}
-        className="w-full max-w-md space-y-3 rounded-[10px] border border-[var(--border-hover)] bg-[var(--bg-emblem)] p-5 shadow-2xl"
-      >
-        <div className="flex items-center justify-between">
-          <h2 className="text-[13.5px] font-semibold text-[var(--ink-primary)]">
-            New Fresh-Context Task
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2 py-0.5 text-[11px] text-[var(--ink-body)] hover:text-[var(--ink-primary)]"
-          >
-            Esc
-          </button>
+      <div className="mb-12 w-full max-w-xl space-y-4 rounded-[10px] border border-[var(--border-hover)] bg-[var(--bg-emblem)] p-5 shadow-2xl">
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] pb-3">
+          <div>
+            <h2 className="text-[14px] font-semibold text-[var(--ink-primary)]">
+              Task Scoping Session
+            </h2>
+            <p className="text-[11px] text-[var(--ink-muted)]">
+              Purpose: scope &amp; register a task with project context — does
+              not start coding unless you ask.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <div
+              role="group"
+              aria-label="Task creation mode"
+              className="inline-flex rounded-[5px] border border-[var(--border)] bg-[var(--bg-sidebar)] p-0.5"
+            >
+              <button
+                type="button"
+                onClick={() => setEntryMode("agent")}
+                className={`rounded-[3px] px-2 py-0.5 text-[11px] font-medium ${
+                  entryMode === "agent"
+                    ? "bg-[var(--bg-active-row)] text-[var(--ink-primary)]"
+                    : "text-[var(--ink-muted)]"
+                }`}
+              >
+                Ask Agent
+              </button>
+              <button
+                type="button"
+                onClick={() => setEntryMode("manual")}
+                className={`rounded-[3px] px-2 py-0.5 text-[11px] font-medium ${
+                  entryMode === "manual"
+                    ? "bg-[var(--bg-active-row)] text-[var(--ink-primary)]"
+                    : "text-[var(--ink-muted)]"
+                }`}
+              >
+                Manual
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2 py-0.5 text-[11px] text-[var(--ink-body)] hover:text-[var(--ink-primary)]"
+            >
+              Esc
+            </button>
+          </div>
         </div>
 
-        <select
-          aria-label="Task project"
-          value={projectId}
-          onChange={(e) => setProjectId(e.target.value)}
-          className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-2 text-[12px] text-[var(--ink-secondary)]"
-        >
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-
-        <input
-          type="text"
-          placeholder="Task title..."
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-3 py-2 text-[13px] text-[var(--ink-primary)] placeholder-[var(--ink-ghost)] focus:border-[var(--border-hover)] focus:outline-none"
-        />
-
-        <textarea
-          rows={3}
-          placeholder="Optional specification or acceptance criteria..."
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-3 py-2 text-[12px] text-[var(--ink-secondary)] placeholder-[var(--ink-ghost)] focus:border-[var(--border-hover)] focus:outline-none"
-        />
-
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid gap-2 sm:grid-cols-2">
           <select
-            aria-label="Task priority"
-            value={priority}
-            onChange={(e) => setPriority(e.target.value as TaskPriority)}
-            className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-2 text-[12px] text-[var(--ink-secondary)]"
+            aria-label="Task project"
+            value={projectId}
+            disabled={Boolean(scopedResult)}
+            onChange={(e) => setProjectId(e.target.value)}
+            className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-2 text-[12px] text-[var(--ink-secondary)] disabled:opacity-60"
           >
-            <option value="high">High priority</option>
-            <option value="medium">Medium priority</option>
-            <option value="low">Low priority</option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
           </select>
-          <select
-            aria-label="Task complexity"
-            value={complexity}
-            onChange={(e) => setComplexity(e.target.value as TaskComplexity)}
-            className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-2 text-[12px] text-[var(--ink-secondary)]"
-          >
-            <option value="light">Light tier</option>
-            <option value="standard">Standard tier</option>
-            <option value="deep">Deep tier</option>
-          </select>
+
+          {entryMode === "agent" && (
+            <select
+              aria-label="Scoping provider"
+              value={providerOverride}
+              onChange={(e) => setProviderOverride(e.target.value)}
+              className="kleiber-mono rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-2 text-[11.5px] text-[var(--ink-secondary)]"
+            >
+              <option value="">Auto: fastest available provider</option>
+              {providers
+                .filter((p) => p.enabled)
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.display_name}
+                  </option>
+                ))}
+            </select>
+          )}
         </div>
 
-        <div className="flex justify-end gap-2 pt-1">
-          <button
-            type="button"
-            onClick={onClose}
-            className="h-[30px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-[12px] text-[var(--ink-secondary)]"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            className="h-[30px] rounded-[5px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-ink)] hover:bg-[var(--btn-primary-hover)]"
-          >
-            Create task
-          </button>
-        </div>
-      </form>
+        {entryMode === "agent" ? (
+          <div className="space-y-3">
+            {scopedResult && (
+              <div className="space-y-2.5 rounded-[8px] border border-[var(--border)] border-l-2 border-l-[var(--green)] bg-[var(--bg-window)] p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-[var(--green)]">
+                    {scopedResult.created
+                      ? "Task created on board"
+                      : "Task refined on board"}{" "}
+                    ·{" "}
+                    {KANBAN_COLUMNS.find(
+                      (c) => c.status === scopedResult.task.status,
+                    )?.title ?? scopedResult.task.status}
+                  </span>
+                  <span className="kleiber-mono text-[10px] text-[var(--ink-muted)]">
+                    {scopedResult.provider_name.split(" (")[0]} ·{" "}
+                    {scopedResult.model}
+                  </span>
+                </div>
+                <p className="text-[13px] font-semibold text-[var(--ink-primary)]">
+                  {scopedResult.task.title}
+                </p>
+                <p className="text-[12px] leading-relaxed text-[var(--ink-secondary)]">
+                  {scopedResult.assistant_reply}
+                </p>
+                {scopedResult.follow_up_questions.length > 0 && (
+                  <ul className="space-y-1 border-t border-[var(--border-subtle)] pt-2 text-[11.5px] text-[var(--ink-body)]">
+                    {scopedResult.follow_up_questions.map((q, idx) => (
+                      <li key={idx}>• {q}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+
+            <form onSubmit={handleAgentSubmit} className="space-y-2.5">
+              <textarea
+                rows={scopedResult ? 2 : 4}
+                aria-label="Semantic task prompt"
+                placeholder={
+                  scopedResult
+                    ? "Add more details, answer questions, or adjust scope..."
+                    : "Describe what you want in natural language (e.g. 'Prepare a signed macOS .dmg release and GitHub download workflow')..."
+                }
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-3 py-2 text-[13px] text-[var(--ink-primary)] placeholder-[var(--ink-ghost)] focus:border-[var(--border-hover)] focus:outline-none"
+              />
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {scopedResult ? (
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="h-[30px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-[12px] text-[var(--ink-primary)]"
+                    >
+                      Close Session
+                    </button>
+                    {scopedResult.task.status !== "in_progress" && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          onClose();
+                          await onStartScopedTask(scopedResult.task.id);
+                        }}
+                        className="h-[30px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-3 text-[12px] text-[var(--blue)] hover:border-[var(--border-hover)]"
+                      >
+                        Start Implementing Now
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="h-[30px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-[12px] text-[var(--ink-secondary)]"
+                  >
+                    Cancel
+                  </button>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={scoping || !prompt.trim()}
+                  className="h-[30px] rounded-[5px] bg-[var(--btn-primary-bg)] px-3.5 text-[12px] font-medium text-[var(--btn-primary-ink)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-40"
+                >
+                  {scoping
+                    ? "Scoping with agent..."
+                    : scopedResult
+                      ? "Refine Task"
+                      : "Scope with Agent"}
+                </button>
+              </div>
+            </form>
+          </div>
+        ) : (
+          <form onSubmit={handleManualSubmit} className="space-y-3">
+            <input
+              type="text"
+              placeholder="Task title..."
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-3 py-2 text-[13px] text-[var(--ink-primary)] placeholder-[var(--ink-ghost)] focus:border-[var(--border-hover)] focus:outline-none"
+            />
+
+            <textarea
+              rows={3}
+              placeholder="Optional specification or acceptance criteria..."
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-3 py-2 text-[12px] text-[var(--ink-secondary)] placeholder-[var(--ink-ghost)] focus:border-[var(--border-hover)] focus:outline-none"
+            />
+
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                aria-label="Task priority"
+                value={priority}
+                onChange={(e) => setPriority(e.target.value as TaskPriority)}
+                className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-2 text-[12px] text-[var(--ink-secondary)]"
+              >
+                <option value="high">High priority</option>
+                <option value="medium">Medium priority</option>
+                <option value="low">Low priority</option>
+              </select>
+              <select
+                aria-label="Task complexity"
+                value={complexity}
+                onChange={(e) =>
+                  setComplexity(e.target.value as TaskComplexity)
+                }
+                className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-2 text-[12px] text-[var(--ink-secondary)]"
+              >
+                <option value="light">Light tier</option>
+                <option value="standard">Standard tier</option>
+                <option value="deep">Deep tier</option>
+              </select>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={onClose}
+                className="h-[30px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-[12px] text-[var(--ink-secondary)]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="h-[30px] rounded-[5px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-ink)] hover:bg-[var(--btn-primary-hover)]"
+              >
+                Create task
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
     </div>
   );
 }

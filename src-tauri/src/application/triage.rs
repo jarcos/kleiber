@@ -1,0 +1,390 @@
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+use crate::application::kanban::read_project_memory;
+use crate::application::ports::{
+    MemoryStore, ProjectRepository, QuotaRepository, TaskRepository, TriageRunner,
+};
+use crate::application::quota::{profiles_with_live_quotas, record_launch_quota};
+use crate::application::sessions::ProviderRuntimeSettings;
+use crate::domain::routing::{
+    ModelEffort, ModelRecommendation, ProviderProfile, RoutingPolicy, TaskComplexity,
+};
+use crate::domain::task::{NewTaskInput, Task};
+use crate::domain::triage::{TriagePromptBuilder, TriageTurn};
+
+/// Request for a semantic task-scoping (triage) turn inside a project's fresh context.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TriageSessionRequest {
+    pub project_id: String,
+    pub existing_task_id: Option<String>,
+    pub user_prompt: String,
+    pub history: Vec<TriageTurn>,
+    pub provider_override: Option<String>,
+}
+
+/// Result of a semantic task-scoping turn: the persisted board task plus conversational follow-up.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TriageSessionResponse {
+    pub task: Task,
+    pub created: bool,
+    pub provider_name: String,
+    pub model: String,
+    pub assistant_reply: String,
+    pub follow_up_questions: Vec<String>,
+    pub history: Vec<TriageTurn>,
+}
+
+pub struct TriageUseCaseContext<'a> {
+    pub projects: &'a dyn ProjectRepository,
+    pub tasks: &'a dyn TaskRepository,
+    pub memory: &'a dyn MemoryStore,
+    pub quotas: &'a dyn QuotaRepository,
+    pub triage_runner: &'a dyn TriageRunner,
+    pub providers: &'a [ProviderProfile],
+    pub runtime_settings: &'a [ProviderRuntimeSettings],
+}
+
+fn now_unix_millis() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0)
+}
+
+fn select_scoping_recommendation(
+    profiles: &[ProviderProfile],
+    provider_override: Option<&str>,
+) -> Result<ModelRecommendation, String> {
+    if let Some(pid) = provider_override.map(str::trim).filter(|s| !s.is_empty()) {
+        let profile = profiles
+            .iter()
+            .find(|p| p.id == pid && p.enabled)
+            .ok_or_else(|| format!("provider '{pid}' is not enabled"))?;
+        return Ok(ModelRecommendation {
+            provider_id: profile.id.clone(),
+            provider_name: profile.display_name.clone(),
+            provider_kind: profile.kind.clone(),
+            model: profile.models.light.clone(),
+            effort: ModelEffort::Low,
+            reason: "Manual provider selection for task scoping".to_string(),
+        });
+    }
+    RoutingPolicy::recommend(TaskComplexity::Light, profiles).map_err(|e| e.to_string())
+}
+
+/// Runs a semantic task-creation or task-refinement turn with a project-aware agent.
+/// Persists the resulting task directly into SQLite (in `Todo`, `AwaitingDecision`, or `InProgress`
+/// if execution was explicitly started) so the board always reflects reality.
+pub fn run_triage_turn(
+    ctx: &TriageUseCaseContext<'_>,
+    request: &TriageSessionRequest,
+) -> Result<TriageSessionResponse, String> {
+    let prompt_clean = request.user_prompt.trim();
+    if prompt_clean.is_empty() {
+        return Err("prompt cannot be empty".to_string());
+    }
+
+    let project = ctx
+        .projects
+        .find_by_id(&request.project_id)?
+        .ok_or_else(|| format!("project '{}' does not exist", request.project_id))?;
+
+    let existing_task = match &request.existing_task_id {
+        Some(tid) => ctx.tasks.find_by_id(tid)?,
+        None => None,
+    };
+
+    let memory_doc = read_project_memory(ctx.projects, ctx.memory, project.id())?;
+    let has_agents = ctx.memory.has_agents_md(project.relative_path());
+
+    let mut history = request.history.clone();
+    history.push(TriageTurn {
+        role: "user".to_string(),
+        content: prompt_clean.to_string(),
+    });
+
+    let live_profiles = profiles_with_live_quotas(ctx.quotas, ctx.providers)?;
+    let recommendation =
+        select_scoping_recommendation(&live_profiles, request.provider_override.as_deref())?;
+    let runtime = ctx
+        .runtime_settings
+        .iter()
+        .find(|r| r.provider_id == recommendation.provider_id);
+
+    let full_prompt = TriagePromptBuilder::build_scoping_prompt(
+        &project,
+        &memory_doc.content,
+        has_agents,
+        &history,
+        existing_task.as_ref(),
+    );
+
+    let raw_output = ctx.triage_runner.run_scoping_prompt(
+        project.relative_path(),
+        &recommendation,
+        runtime.and_then(|r| r.binary.as_deref()),
+        runtime.and_then(|r| r.config_dir.as_deref()),
+        &full_prompt,
+    )?;
+
+    let draft = TriagePromptBuilder::parse_agent_draft(&raw_output, prompt_clean);
+    let status = TriagePromptBuilder::target_status(&draft);
+
+    let created = existing_task.is_none();
+    let task_id = existing_task
+        .as_ref()
+        .map(|t| t.id().to_string())
+        .unwrap_or_else(|| format!("{}-t{}", project.id(), now_unix_millis()));
+    let external_code = existing_task
+        .as_ref()
+        .and_then(|t| t.external_code().map(str::to_string));
+    let depends_on = existing_task
+        .as_ref()
+        .map(|t| t.depends_on().to_vec())
+        .unwrap_or_default();
+
+    let task = Task::new(NewTaskInput {
+        id: task_id,
+        project_id: project.id().to_string(),
+        external_code,
+        title: draft.title,
+        description: draft.description,
+        status,
+        priority: draft.priority,
+        complexity: draft.complexity,
+        verification_command: draft.verification_command,
+        depends_on,
+        blocked_by: draft.blocked_by,
+    })
+    .map_err(|e| e.to_string())?;
+
+    ctx.tasks.save(&task)?;
+    let _ = record_launch_quota(
+        ctx.quotas,
+        ctx.providers,
+        &recommendation.provider_id,
+        TaskComplexity::Light,
+        false,
+    );
+
+    history.push(TriageTurn {
+        role: "assistant".to_string(),
+        content: draft.assistant_reply.clone(),
+    });
+
+    Ok(TriageSessionResponse {
+        task,
+        created,
+        provider_name: recommendation.provider_name,
+        model: recommendation.model,
+        assistant_reply: draft.assistant_reply,
+        follow_up_questions: draft.follow_up_questions,
+        history,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::domain::project::{Project, ProjectKind, ProjectPhase};
+    use crate::domain::quota::QuotaState;
+    use crate::domain::task::KanbanStatus;
+
+    struct FakeProjects(Vec<Project>);
+    impl ProjectRepository for FakeProjects {
+        fn list(&self) -> Result<Vec<Project>, String> {
+            Ok(self.0.clone())
+        }
+        fn find_by_id(&self, id: &str) -> Result<Option<Project>, String> {
+            Ok(self.0.iter().find(|p| p.id() == id).cloned())
+        }
+        fn save(&self, _: &Project) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    struct FakeTasks(Mutex<Vec<Task>>);
+    impl TaskRepository for FakeTasks {
+        fn list_all(&self) -> Result<Vec<Task>, String> {
+            Ok(self.0.lock().unwrap().clone())
+        }
+        fn list_by_project(&self, pid: &str) -> Result<Vec<Task>, String> {
+            Ok(self
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|t| t.project_id() == pid)
+                .cloned()
+                .collect())
+        }
+        fn find_by_id(&self, id: &str) -> Result<Option<Task>, String> {
+            Ok(self
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|t| t.id() == id)
+                .cloned())
+        }
+        fn save(&self, task: &Task) -> Result<(), String> {
+            let mut g = self.0.lock().unwrap();
+            g.retain(|t| t.id() != task.id());
+            g.push(task.clone());
+            Ok(())
+        }
+    }
+
+    struct FakeMemory;
+    impl MemoryStore for FakeMemory {
+        fn read_memory(&self, _: &str) -> Result<Option<String>, String> {
+            Ok(Some("# MEMORY.md\n- Tauri v2 app".into()))
+        }
+        fn save_memory(&self, _: &str, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn save_kanban_md(&self, _: &str, _: &str) -> Result<String, String> {
+            Ok("kanban.md".into())
+        }
+        fn has_agents_md(&self, _: &str) -> bool {
+            true
+        }
+    }
+
+    struct FakeQuotas(Mutex<HashMap<String, QuotaState>>);
+    impl QuotaRepository for FakeQuotas {
+        fn list(&self) -> Result<Vec<QuotaState>, String> {
+            Ok(self.0.lock().unwrap().values().cloned().collect())
+        }
+        fn find_by_provider(&self, id: &str) -> Result<Option<QuotaState>, String> {
+            Ok(self.0.lock().unwrap().get(id).cloned())
+        }
+        fn save(&self, s: &QuotaState) -> Result<(), String> {
+            self.0
+                .lock()
+                .unwrap()
+                .insert(s.provider_id.clone(), s.clone());
+            Ok(())
+        }
+    }
+
+    struct FakeTriageRunner(Mutex<Vec<String>>);
+    impl TriageRunner for FakeTriageRunner {
+        fn run_scoping_prompt(
+            &self,
+            _: &str,
+            _: &ModelRecommendation,
+            _: Option<&str>,
+            _: Option<&str>,
+            _: &str,
+        ) -> Result<String, String> {
+            Ok(self.0.lock().unwrap().remove(0))
+        }
+    }
+
+    #[test]
+    fn creates_and_refines_scoped_task_on_board_respecting_session_purpose() {
+        let project = Project::new(
+            "kleiber",
+            "Kleiber",
+            "~/Projects/kleiber",
+            ProjectKind::GitRepository,
+            ProjectPhase::Prioritized,
+        )
+        .unwrap();
+        let projects = FakeProjects(vec![project]);
+        let tasks = FakeTasks(Mutex::new(vec![]));
+        let quotas = FakeQuotas(Mutex::new(HashMap::new()));
+        let profiles = ProviderProfile::default_reference_profiles();
+
+        let turn1_reply = r#"```json
+{
+  "title": "Signed macOS DMG release & GitHub download workflow",
+  "description": "Configure Tauri DMG bundle + Apple Developer signing + GitHub Release artifact.",
+  "priority": "high",
+  "complexity": "deep",
+  "verification_command": "sh .gate",
+  "blocked_by": null,
+  "started_execution": false,
+  "assistant_reply": "Created the signed DMG release task in To Do. Share your Apple Team ID if you want it added, or close this scoping session.",
+  "follow_up_questions": ["Should releases trigger on git tags v*?"]
+}
+```"#;
+
+        let turn2_reply = r#"```json
+{
+  "title": "Signed macOS DMG release & GitHub Releases on v* tags",
+  "description": "Trigger on v* tags, sign with Apple Developer ID, notarize, and upload DMG.",
+  "priority": "high",
+  "complexity": "deep",
+  "verification_command": "sh .gate",
+  "blocked_by": null,
+  "started_execution": true,
+  "assistant_reply": "Updated task with v* tag trigger and marked In Progress as requested.",
+  "follow_up_questions": []
+}
+```"#;
+
+        let runner = FakeTriageRunner(Mutex::new(vec![
+            turn1_reply.to_string(),
+            turn2_reply.to_string(),
+        ]));
+        let ctx = TriageUseCaseContext {
+            projects: &projects,
+            tasks: &tasks,
+            memory: &FakeMemory,
+            quotas: &quotas,
+            triage_runner: &runner,
+            providers: &profiles,
+            runtime_settings: &[],
+        };
+
+        assert!(run_triage_turn(
+            &ctx,
+            &TriageSessionRequest {
+                project_id: "kleiber".into(),
+                existing_task_id: None,
+                user_prompt: "   ".into(),
+                history: vec![],
+                provider_override: None,
+            }
+        )
+        .is_err());
+
+        let first = run_triage_turn(
+            &ctx,
+            &TriageSessionRequest {
+                project_id: "kleiber".into(),
+                existing_task_id: None,
+                user_prompt: "Prepare a signed DMG release on GitHub".into(),
+                history: vec![],
+                provider_override: Some("claude-personal".into()),
+            },
+        )
+        .unwrap();
+        assert!(first.created);
+        assert_eq!(first.task.status(), KanbanStatus::Todo);
+        assert_eq!(tasks.list_all().unwrap().len(), 1);
+
+        let refined = run_triage_turn(
+            &ctx,
+            &TriageSessionRequest {
+                project_id: "kleiber".into(),
+                existing_task_id: Some(first.task.id().to_string()),
+                user_prompt: "Yes, trigger on v* tags and start working on it now".into(),
+                history: first.history,
+                provider_override: None,
+            },
+        )
+        .unwrap();
+        assert!(!refined.created);
+        assert_eq!(refined.task.id(), first.task.id());
+        assert_eq!(refined.task.status(), KanbanStatus::InProgress);
+        assert_eq!(tasks.list_all().unwrap().len(), 1);
+    }
+}

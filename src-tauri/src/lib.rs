@@ -64,6 +64,7 @@ pub fn run() {
             interfaces::commands::cmd_change_project_phase,
             interfaces::commands::cmd_list_tasks,
             interfaces::commands::cmd_create_task,
+            interfaces::commands::cmd_triage_task_turn,
             interfaces::commands::cmd_move_task,
             interfaces::commands::cmd_block_task,
             interfaces::commands::cmd_unblock_task,

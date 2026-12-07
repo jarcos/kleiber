@@ -33,6 +33,10 @@ import type {
   VerificationOutcome,
 } from "../domain/session";
 import type { AppSettings } from "../domain/settings";
+import type {
+  TriageSessionRequest,
+  TriageSessionResponse,
+} from "../domain/triage";
 
 /** Narrow application port bridging the UI to Kleiber's Rust core. */
 export interface SystemPort {
@@ -49,6 +53,9 @@ export interface SystemPort {
   ): Promise<Project>;
   listTasks(filter: KanbanFilter): Promise<Task[]>;
   createTask(input: NewTaskInput): Promise<Task>;
+  triageTaskTurn(
+    request: TriageSessionRequest,
+  ): Promise<TriageSessionResponse>;
   moveTask(taskId: string, nextStatus: KanbanStatus): Promise<Task>;
   blockTask(taskId: string, reason: string): Promise<Task>;
   unblockTask(taskId: string): Promise<Task>;

@@ -35,6 +35,10 @@ import type {
   VerificationOutcome,
 } from "../domain/session";
 import type { AppSettings } from "../domain/settings";
+import type {
+  TriageSessionRequest,
+  TriageSessionResponse,
+} from "../domain/triage";
 
 export type IpcInvoker = <T>(
   command: string,
@@ -86,6 +90,14 @@ export class TauriSystemAdapter implements SystemPort {
 
   createTask(input: NewTaskInput): Promise<Task> {
     return this.call<Task>("cmd_create_task", { input });
+  }
+
+  triageTaskTurn(
+    request: TriageSessionRequest,
+  ): Promise<TriageSessionResponse> {
+    return this.call<TriageSessionResponse>("cmd_triage_task_turn", {
+      request,
+    });
   }
 
   moveTask(taskId: string, nextStatus: KanbanStatus): Promise<Task> {

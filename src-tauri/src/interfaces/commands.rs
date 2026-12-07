@@ -19,7 +19,7 @@ use crate::application::portfolio::{
 };
 use crate::application::ports::{
     GateRunner, MemoryStore, RunnerResolver, SessionLogStore, SessionRepository, SkillSyncStore,
-    TaskImporter, TaskRepository, WorkspaceInspector,
+    TaskImporter, TaskRepository, TriageRunner, WorkspaceInspector,
 };
 use crate::application::quota::{
     failover_session, list_provider_quotas, profiles_with_live_quotas, record_launch_quota,
@@ -31,6 +31,9 @@ use crate::application::sessions::{
 };
 use crate::application::system_health::{
     get_health_summary, recommend_model_for_task, HealthSummary,
+};
+use crate::application::triage::{
+    run_triage_turn, TriageSessionRequest, TriageSessionResponse, TriageUseCaseContext,
 };
 use crate::application::verification::{verify_and_complete_session, VerificationOutcome};
 use crate::domain::memory::MemoryDocument;
@@ -45,6 +48,7 @@ use crate::infrastructure::agents::registry::AgentRunnerRegistry;
 use crate::infrastructure::agents::tmux::{
     capture_tmux_pane, open_tmux_in_terminal, send_tmux_keys,
 };
+use crate::infrastructure::agents::triage_runner::CliTriageRunner;
 use crate::infrastructure::config::LocalConfig;
 use crate::infrastructure::git::gate_runner::ShellGateRunner;
 use crate::infrastructure::importers::features_json::FeaturesJsonImporter;
@@ -70,6 +74,7 @@ pub struct AppState {
     pub inspector: Arc<dyn WorkspaceInspector>,
     pub logs: Arc<dyn SessionLogStore>,
     pub runners: Arc<dyn RunnerResolver>,
+    pub triage_runner: Arc<dyn TriageRunner>,
     pub gate_runner: Arc<dyn GateRunner>,
     pub skills: Arc<dyn SkillSyncStore>,
     pub config: Mutex<LocalConfig>,
@@ -89,6 +94,7 @@ impl AppState {
             inspector: Arc::new(FsWorkspaceInspector::system()),
             logs,
             runners,
+            triage_runner: Arc::new(CliTriageRunner::system(cfg.ephemeral_mcp_dir())),
             gate_runner: Arc::new(ShellGateRunner::system()),
             skills: Arc::new(FsSkillSyncStore),
             config: Mutex::new(cfg.clone()),
@@ -108,6 +114,7 @@ impl AppState {
             runners: Arc::new(AgentRunnerRegistry::with_reference_adapters(
                 temp.join("mcp"),
             )),
+            triage_runner: Arc::new(CliTriageRunner::system(temp.join("mcp"))),
             gate_runner: Arc::new(ShellGateRunner::system()),
             skills: Arc::new(FsSkillSyncStore),
             config: Mutex::new(cfg),
@@ -235,6 +242,24 @@ pub fn cmd_list_tasks(
 #[tauri::command]
 pub fn cmd_create_task(state: State<'_, AppState>, input: NewTaskInput) -> Result<Task, String> {
     create_task(state.sqlite.as_ref(), state.sqlite.as_ref(), input)
+}
+
+#[tauri::command]
+pub fn cmd_triage_task_turn(
+    state: State<'_, AppState>,
+    request: TriageSessionRequest,
+) -> Result<TriageSessionResponse, String> {
+    let cfg = state.current_config();
+    let ctx = TriageUseCaseContext {
+        projects: state.sqlite.as_ref(),
+        tasks: state.sqlite.as_ref(),
+        memory: state.memory.as_ref(),
+        quotas: state.sqlite.as_ref(),
+        triage_runner: state.triage_runner.as_ref(),
+        providers: &cfg.providers,
+        runtime_settings: &cfg.provider_runtime,
+    };
+    run_triage_turn(&ctx, &request)
 }
 
 #[tauri::command]

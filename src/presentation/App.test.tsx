@@ -162,6 +162,44 @@ function createInMemorySystem(): SystemPort {
       tasks.push(input);
       return input;
     }),
+    triageTaskTurn: vi.fn().mockImplementation(async (request) => {
+      const id = request.existing_task_id ?? "scoped-dmg-1";
+      const existingIdx = tasks.findIndex((t) => t.id === id);
+      const task: Task = {
+        id,
+        project_id: request.project_id,
+        external_code: null,
+        title: request.existing_task_id
+          ? "Signed DMG Release (with v* GitHub tags)"
+          : "Signed DMG Release & GitHub Downloads",
+        description: request.user_prompt,
+        status: "todo",
+        priority: "high",
+        complexity: "deep",
+        verification_command: "sh .gate",
+        depends_on: [],
+        blocked_by: null,
+      };
+      if (existingIdx >= 0) {
+        tasks[existingIdx] = task;
+      } else {
+        tasks.push(task);
+      }
+      return {
+        task,
+        created: existingIdx < 0,
+        provider_name: "Antigravity (Google AI Pro)",
+        model: "gemini-4-hydrogen-low",
+        assistant_reply:
+          "Created the signed DMG task in To Do. Add your Apple Team ID or close this scoping session.",
+        follow_up_questions: ["Trigger GitHub Releases on v* tags?"],
+        history: [
+          ...request.history,
+          { role: "user", content: request.user_prompt },
+          { role: "assistant", content: "Scoped task on board." },
+        ],
+      };
+    }),
     moveTask: vi.fn().mockImplementation(async (id, status) => {
       const t = tasks.find((item) => item.id === id)!;
       t.status = status;
@@ -522,6 +560,31 @@ describe("Kleiber 3-Pane Conductor App", () => {
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "New Task" }));
+    await user.type(
+      screen.getByLabelText("Semantic task prompt"),
+      "Prepare a signed macOS DMG release on GitHub",
+    );
+    await user.click(screen.getByRole("button", { name: "Scope with Agent" }));
+    expect(
+      await screen.findByText(/Task created on board · To Do/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Trigger GitHub Releases on v\* tags/),
+    ).toBeInTheDocument();
+
+    await user.type(
+      screen.getByLabelText("Semantic task prompt"),
+      "Yes, trigger on v* tags",
+    );
+    await user.click(screen.getByRole("button", { name: "Refine Task" }));
+    expect(
+      await screen.findByText(/Task refined on board · To Do/),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Close Session" }));
+
+    await user.click(screen.getByRole("button", { name: "New Task" }));
+    await user.click(screen.getByRole("button", { name: "Manual" }));
     await user.selectOptions(screen.getByLabelText("Task project"), "p1");
     await user.selectOptions(screen.getByLabelText("Task priority"), "high");
     await user.selectOptions(screen.getByLabelText("Task complexity"), "deep");

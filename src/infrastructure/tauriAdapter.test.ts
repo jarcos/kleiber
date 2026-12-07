@@ -60,6 +60,13 @@ describe("TauriSystemAdapter", () => {
       depends_on: [],
       blocked_by: null,
     });
+    await adapter.triageTaskTurn({
+      project_id: "p1",
+      existing_task_id: null,
+      user_prompt: "Prepare signed DMG release",
+      history: [],
+      provider_override: null,
+    });
     await adapter.moveTask("t1", "in_progress");
     await adapter.blockTask("t1", "Decision");
     await adapter.unblockTask("t1");
@@ -113,6 +120,7 @@ describe("TauriSystemAdapter", () => {
       "cmd_change_project_phase",
       "cmd_list_tasks",
       "cmd_create_task",
+      "cmd_triage_task_turn",
       "cmd_move_task",
       "cmd_block_task",
       "cmd_unblock_task",
