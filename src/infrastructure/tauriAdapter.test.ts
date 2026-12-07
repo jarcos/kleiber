@@ -84,6 +84,19 @@ describe("TauriSystemAdapter", () => {
     await adapter.readSessionLogs("sess-1", 50);
     await adapter.tmuxCapturePane("kleiber-s1");
     await adapter.tmuxSendKeys("kleiber-s1", "status");
+    await adapter.tmuxOpenInTerminal("kleiber-s1");
+    await adapter.getSettings();
+    await adapter.saveSettings({
+      dataDir: "~/.kleiber",
+      theme: "system",
+      maxPrioritizedProjects: 3,
+      providers: [],
+      providerRuntime: [],
+      mcpCatalog: [],
+      useRtk: false,
+      ntfyTopic: null,
+      ntfyServer: "https://ntfy.sh",
+    });
     await adapter.listQuotas();
     await adapter.setProviderQuota("antigravity", 100);
     await adapter.failoverSession("sess-1");
@@ -114,6 +127,9 @@ describe("TauriSystemAdapter", () => {
       "cmd_read_session_logs",
       "cmd_tmux_capture_pane",
       "cmd_tmux_send_keys",
+      "cmd_tmux_open_in_terminal",
+      "cmd_get_settings",
+      "cmd_save_settings",
       "cmd_list_quotas",
       "cmd_set_provider_quota",
       "cmd_failover_session",

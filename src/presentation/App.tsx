@@ -35,9 +35,14 @@ import type {
   SessionRecord,
   VerificationOutcome,
 } from "../domain/session";
+import {
+  resolveEffectiveTheme,
+  type AppSettings,
+} from "../domain/settings";
 import { CommandPalette } from "./CommandPalette";
 import { ConductorStage } from "./ConductorStage";
 import { OrchestratorView } from "./OrchestratorView";
+import { SettingsModal } from "./SettingsModal";
 import { Sidebar } from "./Sidebar";
 import { TaskListPane } from "./TaskListPane";
 import {
@@ -76,6 +81,8 @@ export function App({ system }: AppProps) {
   const [runningBatch, setRunningBatch] = useState(false);
 
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settings, setSettings] = useState<AppSettings | null>(null);
   const [registerModalOpen, setRegisterModalOpen] = useState(false);
   const [newTaskModalOpen, setNewTaskModalOpen] = useState(false);
   const [drawerProjectId, setDrawerProjectId] = useState<string | null>(null);
@@ -116,10 +123,12 @@ export function App({ system }: AppProps) {
 
   useEffect(() => {
     let active = true;
-    system
-      .getHealth()
-      .then((res) => {
-        if (active) setHealth(res);
+    Promise.all([system.getHealth(), system.getSettings()])
+      .then(([res, loadedSettings]) => {
+        if (active) {
+          setHealth(res);
+          setSettings(loadedSettings);
+        }
       })
       .catch((err: unknown) => {
         if (active) {
@@ -134,6 +143,21 @@ export function App({ system }: AppProps) {
       active = false;
     };
   }, [system]);
+
+  useEffect(() => {
+    const mode = settings?.theme ?? "dark";
+    const mq =
+      typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-color-scheme: dark)")
+        : null;
+    const apply = () => {
+      const effective = resolveEffectiveTheme(mode, mq?.matches ?? true);
+      document.documentElement.dataset.theme = effective;
+    };
+    apply();
+    mq?.addEventListener?.("change", apply);
+    return () => mq?.removeEventListener?.("change", apply);
+  }, [settings?.theme]);
 
   useEffect(() => {
     let active = true;
@@ -154,8 +178,12 @@ export function App({ system }: AppProps) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         setPaletteOpen((open) => !open);
+      } else if ((event.metaKey || event.ctrlKey) && event.key === ",") {
+        event.preventDefault();
+        setSettingsOpen((open) => !open);
       } else if (event.key === "Escape") {
         setPaletteOpen(false);
+        setSettingsOpen(false);
         setRegisterModalOpen(false);
         setNewTaskModalOpen(false);
         setDrawerProjectId(null);
@@ -383,6 +411,23 @@ export function App({ system }: AppProps) {
     });
   }
 
+  async function openTmuxTerminal(tmuxSession: string) {
+    await runAction(async () => {
+      await system.tmuxOpenInTerminal(tmuxSession);
+      setNotice(`Opened Terminal attached to ${tmuxSession}.`);
+    });
+  }
+
+  async function saveSettings(next: AppSettings) {
+    await runAction(async () => {
+      const saved = await system.saveSettings(next);
+      setSettings(saved);
+      setHealth(await system.getHealth());
+      setNotice("Settings saved to ~/.kleiber/config.json.");
+      await reloadAll();
+    });
+  }
+
   async function resetQuota(providerId: string) {
     await runAction(async () => {
       await system.setProviderQuota(providerId, 100);
@@ -474,7 +519,9 @@ export function App({ system }: AppProps) {
     setPaletteOpen(false);
     switch (item.kind) {
       case "navigate":
-        if (
+        if (item.targetId === "settings") {
+          setSettingsOpen(true);
+        } else if (
           item.targetId === "decisions" ||
           item.targetId === "ready" ||
           item.targetId === "insights"
@@ -556,6 +603,7 @@ export function App({ system }: AppProps) {
         }}
         onOpenCommandPalette={() => setPaletteOpen(true)}
         onOpenRegisterProject={() => setRegisterModalOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
         onResetQuota={resetQuota}
       />
 
@@ -613,6 +661,7 @@ export function App({ system }: AppProps) {
             onVerifyGate={verifySessionGate}
             onFailoverSession={failoverSession}
             onRefreshTmux={refreshTmux}
+            onOpenTmuxTerminal={openTmuxTerminal}
             onSendTmuxInput={sendTmuxInput}
             onOpenWorkspaceMemory={() => {
               if (activeScopeProjectId) {
@@ -628,7 +677,7 @@ export function App({ system }: AppProps) {
           {error && (
             <div
               role="alert"
-              className="pointer-events-auto rounded-[8px] border border-[#d29922]/40 bg-[#1c1c1c] px-3.5 py-2.5 text-[12px] text-[#d29922] shadow-xl"
+              className="pointer-events-auto rounded-[8px] border border-[var(--amber)]/40 bg-[var(--bg-emblem)] px-3.5 py-2.5 text-[12px] text-[var(--amber)] shadow-xl"
             >
               {error}
             </div>
@@ -636,12 +685,20 @@ export function App({ system }: AppProps) {
           {notice && (
             <div
               role="status"
-              className="pointer-events-auto rounded-[8px] border border-[#3fb950]/40 bg-[#1c1c1c] px-3.5 py-2.5 text-[12px] text-[#3fb950] shadow-xl"
+              className="pointer-events-auto rounded-[8px] border border-[var(--green)]/40 bg-[var(--bg-emblem)] px-3.5 py-2.5 text-[12px] text-[var(--green)] shadow-xl"
             >
               {notice}
             </div>
           )}
         </div>
+      )}
+
+      {settingsOpen && settings && (
+        <SettingsModal
+          settings={settings}
+          onSave={saveSettings}
+          onClose={() => setSettingsOpen(false)}
+        />
       )}
 
       {registerModalOpen && (

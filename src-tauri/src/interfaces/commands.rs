@@ -1,4 +1,5 @@
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -17,8 +18,8 @@ use crate::application::portfolio::{
     change_project_phase, list_projects, register_project, RegisterProjectCommand,
 };
 use crate::application::ports::{
-    GateRunner, MemoryStore, Notifier, RunnerResolver, SessionLogStore, SessionRepository,
-    SkillSyncStore, TaskImporter, TaskRepository, WorkspaceInspector,
+    GateRunner, MemoryStore, RunnerResolver, SessionLogStore, SessionRepository, SkillSyncStore,
+    TaskImporter, TaskRepository, WorkspaceInspector,
 };
 use crate::application::quota::{
     failover_session, list_provider_quotas, profiles_with_live_quotas, record_launch_quota,
@@ -26,13 +27,12 @@ use crate::application::quota::{
 };
 use crate::application::sessions::{
     launch_task_session, list_sessions, prepare_task_launch, read_session_logs, LaunchPlan,
-    LaunchTaskInput, ProviderRuntimeSettings, SessionUseCaseContext,
+    LaunchTaskInput, SessionUseCaseContext,
 };
 use crate::application::system_health::{
     get_health_summary, recommend_model_for_task, HealthSummary,
 };
 use crate::application::verification::{verify_and_complete_session, VerificationOutcome};
-use crate::domain::mcp::McpServerSpec;
 use crate::domain::memory::MemoryDocument;
 use crate::domain::project::{Project, ProjectPhase};
 use crate::domain::quota::QuotaState;
@@ -42,7 +42,9 @@ use crate::domain::task::{KanbanStatus, NewTaskInput, Task};
 use crate::domain::telemetry::ImprovementProposal;
 use crate::infrastructure::agents::executor::SystemProcessExecutor;
 use crate::infrastructure::agents::registry::AgentRunnerRegistry;
-use crate::infrastructure::agents::tmux::{capture_tmux_pane, send_tmux_keys};
+use crate::infrastructure::agents::tmux::{
+    capture_tmux_pane, open_tmux_in_terminal, send_tmux_keys,
+};
 use crate::infrastructure::config::LocalConfig;
 use crate::infrastructure::git::gate_runner::ShellGateRunner;
 use crate::infrastructure::importers::features_json::FeaturesJsonImporter;
@@ -69,13 +71,9 @@ pub struct AppState {
     pub logs: Arc<dyn SessionLogStore>,
     pub runners: Arc<dyn RunnerResolver>,
     pub gate_runner: Arc<dyn GateRunner>,
-    pub notifier: Arc<dyn Notifier>,
     pub skills: Arc<dyn SkillSyncStore>,
-    pub max_prioritized: usize,
-    pub providers: Vec<ProviderProfile>,
-    pub provider_runtime: Vec<ProviderRuntimeSettings>,
-    pub mcp_catalog: Vec<McpServerSpec>,
-    pub use_rtk: bool,
+    pub config: Mutex<LocalConfig>,
+    pub config_path: PathBuf,
 }
 
 impl AppState {
@@ -92,16 +90,9 @@ impl AppState {
             logs,
             runners,
             gate_runner: Arc::new(ShellGateRunner::system()),
-            notifier: Arc::new(NtfyNotifier::system(
-                cfg.ntfy_server.clone(),
-                cfg.ntfy_topic.clone(),
-            )),
             skills: Arc::new(FsSkillSyncStore),
-            max_prioritized: cfg.max_prioritized_projects,
-            providers: cfg.providers.clone(),
-            provider_runtime: cfg.provider_runtime.clone(),
-            mcp_catalog: cfg.mcp_catalog.clone(),
-            use_rtk: cfg.use_rtk,
+            config: Mutex::new(cfg.clone()),
+            config_path: LocalConfig::default_config_path(),
         })
     }
 
@@ -118,23 +109,34 @@ impl AppState {
                 temp.join("mcp"),
             )),
             gate_runner: Arc::new(ShellGateRunner::system()),
-            notifier: Arc::new(NtfyNotifier::system(cfg.ntfy_server, cfg.ntfy_topic)),
             skills: Arc::new(FsSkillSyncStore),
-            max_prioritized: cfg.max_prioritized_projects,
-            providers: cfg.providers,
-            provider_runtime: cfg.provider_runtime,
-            mcp_catalog: cfg.mcp_catalog,
-            use_rtk: cfg.use_rtk,
+            config: Mutex::new(cfg),
+            config_path: temp.join("config.json"),
         }
     }
 
-    pub fn live_providers(&self) -> Vec<ProviderProfile> {
-        profiles_with_live_quotas(self.sqlite.as_ref(), &self.providers)
-            .unwrap_or_else(|_| self.providers.clone())
+    pub fn current_config(&self) -> LocalConfig {
+        self.config.lock().unwrap().clone()
+    }
+
+    pub fn update_settings(&self, mut next: LocalConfig) -> Result<LocalConfig, String> {
+        next.max_prioritized_projects = next.max_prioritized_projects.clamp(1, 10);
+        if next.providers.is_empty() {
+            return Err("at least one AI provider must remain configured".to_string());
+        }
+        next.save_to(&self.config_path)?;
+        *self.config.lock().unwrap() = next.clone();
+        Ok(next)
+    }
+
+    pub fn live_providers(&self, cfg: &LocalConfig) -> Vec<ProviderProfile> {
+        profiles_with_live_quotas(self.sqlite.as_ref(), &cfg.providers)
+            .unwrap_or_else(|_| cfg.providers.clone())
     }
 
     pub fn session_context<'a>(
         &'a self,
+        cfg: &'a LocalConfig,
         providers: &'a [ProviderProfile],
     ) -> SessionUseCaseContext<'a> {
         SessionUseCaseContext {
@@ -145,9 +147,9 @@ impl AppState {
             logs: self.logs.as_ref(),
             runners: self.runners.as_ref(),
             providers,
-            runtime_settings: &self.provider_runtime,
-            mcp_catalog: &self.mcp_catalog,
-            rtk_enabled: self.use_rtk,
+            runtime_settings: &cfg.provider_runtime,
+            mcp_catalog: &cfg.mcp_catalog,
+            rtk_enabled: cfg.use_rtk,
         }
     }
 
@@ -173,7 +175,8 @@ impl AppState {
 
 #[tauri::command]
 pub fn get_health(state: State<'_, AppState>) -> HealthSummary {
-    get_health_summary(state.live_providers())
+    let cfg = state.current_config();
+    get_health_summary(state.live_providers(&cfg))
 }
 
 #[tauri::command]
@@ -182,7 +185,8 @@ pub fn recommend_routing(
     complexity: TaskComplexity,
     providers: Option<Vec<ProviderProfile>>,
 ) -> Result<ModelRecommendation, String> {
-    let live = state.live_providers();
+    let cfg = state.current_config();
+    let live = state.live_providers(&cfg);
     let pool = providers.as_deref().unwrap_or(&live);
     recommend_model_for_task(complexity, pool).map_err(|e| e.to_string())
 }
@@ -197,7 +201,8 @@ pub fn cmd_register_project(
     state: State<'_, AppState>,
     command: RegisterProjectCommand,
 ) -> Result<Project, String> {
-    let project = register_project(state.sqlite.as_ref(), command, state.max_prioritized)?;
+    let max = state.current_config().max_prioritized_projects;
+    let project = register_project(state.sqlite.as_ref(), command, max)?;
     let _ = bootstrap_project_memory(
         state.sqlite.as_ref(),
         state.sqlite.as_ref(),
@@ -215,12 +220,8 @@ pub fn cmd_change_project_phase(
     project_id: String,
     next_phase: ProjectPhase,
 ) -> Result<Project, String> {
-    change_project_phase(
-        state.sqlite.as_ref(),
-        &project_id,
-        next_phase,
-        state.max_prioritized,
-    )
+    let max = state.current_config().max_prioritized_projects;
+    change_project_phase(state.sqlite.as_ref(), &project_id, next_phase, max)
 }
 
 #[tauri::command]
@@ -329,8 +330,9 @@ pub fn cmd_prepare_task_launch(
     state: State<'_, AppState>,
     input: LaunchTaskInput,
 ) -> Result<LaunchPlan, String> {
-    let live = state.live_providers();
-    let ctx = state.session_context(&live);
+    let cfg = state.current_config();
+    let live = state.live_providers(&cfg);
+    let ctx = state.session_context(&cfg, &live);
     prepare_task_launch(&ctx, &input)
 }
 
@@ -339,15 +341,16 @@ pub fn cmd_launch_task_session(
     state: State<'_, AppState>,
     input: LaunchTaskInput,
 ) -> Result<SessionRecord, String> {
-    let live = state.live_providers();
-    let ctx = state.session_context(&live);
+    let cfg = state.current_config();
+    let live = state.live_providers(&cfg);
+    let ctx = state.session_context(&cfg, &live);
     let complexity = TaskRepository::find_by_id(state.sqlite.as_ref(), &input.task_id)?
         .map(|t| t.complexity())
         .unwrap_or(TaskComplexity::Standard);
     let record = launch_task_session(&ctx, &input)?;
     record_launch_quota(
         state.sqlite.as_ref(),
-        &state.providers,
+        &cfg.providers,
         &record.provider_id,
         complexity,
         record.status == SessionStatus::RateLimited,
@@ -383,8 +386,27 @@ pub fn cmd_tmux_send_keys(tmux_session: String, input: String) -> Result<(), Str
 }
 
 #[tauri::command]
+pub fn cmd_tmux_open_in_terminal(tmux_session: String) -> Result<(), String> {
+    open_tmux_in_terminal(&SystemProcessExecutor, &tmux_session)
+}
+
+#[tauri::command]
+pub fn cmd_get_settings(state: State<'_, AppState>) -> LocalConfig {
+    state.current_config()
+}
+
+#[tauri::command]
+pub fn cmd_save_settings(
+    state: State<'_, AppState>,
+    settings: LocalConfig,
+) -> Result<LocalConfig, String> {
+    state.update_settings(settings)
+}
+
+#[tauri::command]
 pub fn cmd_list_quotas(state: State<'_, AppState>) -> Result<Vec<QuotaState>, String> {
-    list_provider_quotas(state.sqlite.as_ref(), &state.providers)
+    let cfg = state.current_config();
+    list_provider_quotas(state.sqlite.as_ref(), &cfg.providers)
 }
 
 #[tauri::command]
@@ -393,9 +415,10 @@ pub fn cmd_set_provider_quota(
     provider_id: String,
     available_pct: u8,
 ) -> Result<QuotaState, String> {
+    let cfg = state.current_config();
     set_provider_quota(
         state.sqlite.as_ref(),
-        &state.providers,
+        &cfg.providers,
         &provider_id,
         available_pct,
     )
@@ -406,8 +429,9 @@ pub fn cmd_failover_session(
     state: State<'_, AppState>,
     session_id: String,
 ) -> Result<FailoverResult, String> {
-    let live = state.live_providers();
-    let ctx = state.session_context(&live);
+    let cfg = state.current_config();
+    let live = state.live_providers(&cfg);
+    let ctx = state.session_context(&cfg, &live);
     failover_session(&ctx, state.sqlite.as_ref(), &session_id)
 }
 
@@ -449,14 +473,16 @@ pub fn cmd_run_autonomous_batch(
     state: State<'_, AppState>,
     request: BatchRunRequest,
 ) -> Result<BatchRunReport, String> {
-    let live = state.live_providers();
-    let ctx = state.session_context(&live);
+    let cfg = state.current_config();
+    let live = state.live_providers(&cfg);
+    let ctx = state.session_context(&cfg, &live);
+    let notifier = NtfyNotifier::system(cfg.ntfy_server.clone(), cfg.ntfy_topic.clone());
     run_autonomous_batch(
         &ctx,
         state.sqlite.as_ref(),
         state.gate_runner.as_ref(),
         state.sqlite.as_ref(),
-        state.notifier.as_ref(),
+        &notifier,
         &request,
     )
 }
@@ -511,6 +537,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
 
         let state = AppState::in_memory();
+        let initial_cfg = state.current_config();
         register_project(
             state.sqlite.as_ref(),
             RegisterProjectCommand {
@@ -520,7 +547,7 @@ mod tests {
                 kind: ProjectKind::GitRepository,
                 phase: ProjectPhase::Prioritized,
             },
-            state.max_prioritized,
+            initial_cfg.max_prioritized_projects,
         )
         .unwrap();
 
@@ -546,8 +573,8 @@ mod tests {
             .unwrap();
         assert_eq!(res_md.imported, 1);
 
-        let live = state.live_providers();
-        let ctx = state.session_context(&live);
+        let live = state.live_providers(&initial_cfg);
+        let ctx = state.session_context(&initial_cfg, &live);
         let plan = prepare_task_launch(
             &ctx,
             &LaunchTaskInput {
@@ -561,9 +588,24 @@ mod tests {
         assert_eq!(plan.recommendation.provider_id, "claude-personal");
         assert!(plan.command_preview.contains("--strict-mcp-config"));
 
-        set_provider_quota(state.sqlite.as_ref(), &state.providers, "antigravity", 25).unwrap();
-        let updated_live = state.live_providers();
+        set_provider_quota(
+            state.sqlite.as_ref(),
+            &initial_cfg.providers,
+            "antigravity",
+            25,
+        )
+        .unwrap();
+        let updated_live = state.live_providers(&initial_cfg);
         assert_eq!(updated_live[0].available_quota_pct, 25);
+
+        let mut new_cfg = initial_cfg.clone();
+        new_cfg.max_prioritized_projects = 4;
+        let saved = state.update_settings(new_cfg).unwrap();
+        assert_eq!(saved.max_prioritized_projects, 4);
+
+        let mut invalid_cfg = initial_cfg.clone();
+        invalid_cfg.providers.clear();
+        assert!(state.update_settings(invalid_cfg).is_err());
 
         let synced =
             sync_project_skills(state.sqlite.as_ref(), state.skills.as_ref(), "p-int").unwrap();
@@ -581,7 +623,7 @@ mod tests {
             ..LocalConfig::default()
         };
         let file_state = AppState::from_config(&cfg).unwrap();
-        assert_eq!(file_state.max_prioritized, 2);
+        assert_eq!(file_state.current_config().max_prioritized_projects, 2);
 
         let _ = fs::remove_dir_all(&dir);
     }

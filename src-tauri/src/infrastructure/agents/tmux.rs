@@ -112,6 +112,33 @@ pub fn send_tmux_keys(
     Ok(())
 }
 
+/// Opens a native macOS Terminal window attached directly to a running Conductor `tmux` session.
+pub fn open_tmux_in_terminal(
+    executor: &dyn ProcessExecutor,
+    tmux_session: &str,
+) -> Result<(), String> {
+    let safe = shell_quote(tmux_session);
+    let script = format!(
+        "tell application \"Terminal\"\nactivate\ndo script \"tmux attach -t {safe}\"\nend tell"
+    );
+    let spec = AgentCommandSpec {
+        program: "osascript".into(),
+        args: vec!["-e".into(), script],
+        env: vec![],
+        working_dir: ".".into(),
+        command_preview: format!("osascript -e 'Terminal: tmux attach -t {safe}'"),
+    };
+    let out = executor.execute(&spec)?;
+    if out.exit_code != 0 {
+        return Err(format!(
+            "failed to open Terminal for tmux session ({}): {}",
+            out.exit_code,
+            out.stderr.trim()
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -160,6 +187,7 @@ mod tests {
             "agent output\n"
         );
         assert!(send_tmux_keys(&ok_exec, "kleiber-s1", "continue").is_ok());
+        assert!(open_tmux_in_terminal(&ok_exec, "kleiber-s1").is_ok());
 
         let err_exec = FakeExec {
             exit_code: 1,
@@ -168,5 +196,6 @@ mod tests {
         };
         assert!(capture_tmux_pane(&err_exec, "kleiber-missing").is_err());
         assert!(send_tmux_keys(&err_exec, "kleiber-missing", "hi").is_err());
+        assert!(open_tmux_in_terminal(&err_exec, "kleiber-missing").is_err());
     }
 }

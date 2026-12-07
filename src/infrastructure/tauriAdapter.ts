@@ -34,6 +34,7 @@ import type {
   SessionRecord,
   VerificationOutcome,
 } from "../domain/session";
+import type { AppSettings } from "../domain/settings";
 
 export type IpcInvoker = <T>(
   command: string,
@@ -163,6 +164,18 @@ export class TauriSystemAdapter implements SystemPort {
 
   tmuxSendKeys(tmuxSession: string, input: string): Promise<void> {
     return this.call<void>("cmd_tmux_send_keys", { tmuxSession, input });
+  }
+
+  tmuxOpenInTerminal(tmuxSession: string): Promise<void> {
+    return this.call<void>("cmd_tmux_open_in_terminal", { tmuxSession });
+  }
+
+  getSettings(): Promise<AppSettings> {
+    return this.call<AppSettings>("cmd_get_settings");
+  }
+
+  saveSettings(settings: AppSettings): Promise<AppSettings> {
+    return this.call<AppSettings>("cmd_save_settings", { settings });
   }
 
   listQuotas(): Promise<QuotaState[]> {

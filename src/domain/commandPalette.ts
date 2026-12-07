@@ -41,6 +41,14 @@ const NAVIGATION_ITEMS: PaletteItem[] = [
     badge: "Orchestrator",
     targetId: "insights",
   },
+  {
+    id: "nav-settings",
+    kind: "navigate",
+    title: "Open Settings (Theme & Subscriptions)",
+    subtitle: "Switch Dark/Light/System theme, connect or disconnect AI providers",
+    badge: "⌘,",
+    targetId: "settings",
+  },
 ];
 
 export function buildPaletteItems(

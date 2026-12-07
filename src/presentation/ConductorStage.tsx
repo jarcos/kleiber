@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import type { TaskRowPresentation } from "../domain/conductorStage";
 import type { ProviderProfile } from "../domain/health";
 import {
@@ -30,6 +30,7 @@ interface ConductorStageProps {
   onVerifyGate: (sessionId: string) => Promise<void>;
   onFailoverSession: (sessionId: string) => Promise<void>;
   onRefreshTmux: (tmuxSession: string) => Promise<void>;
+  onOpenTmuxTerminal: (tmuxSession: string) => Promise<void>;
   onSendTmuxInput: (tmuxSession: string, input: string) => Promise<void>;
   onOpenWorkspaceMemory: () => void;
 }
@@ -54,20 +55,33 @@ export function ConductorStage({
   onVerifyGate,
   onFailoverSession,
   onRefreshTmux,
+  onOpenTmuxTerminal,
   onSendTmuxInput,
   onOpenWorkspaceMemory,
 }: ConductorStageProps) {
   const [composerText, setComposerText] = useState("");
   const [showMcpInput, setShowMcpInput] = useState(false);
+  const [specExpanded, setSpecExpanded] = useState(false);
+  const [showCommandPreview, setShowCommandPreview] = useState(false);
+
+  const currentTaskId = row?.task.id ?? null;
+  useEffect(() => {
+    setSpecExpanded(false);
+    setShowCommandPreview(false);
+  }, [currentTaskId]);
 
   if (!row) {
     return (
-      <main className="flex h-full min-w-0 flex-col items-center justify-center bg-[#202020] p-8 text-center">
-        <p className="text-[14px] font-medium text-[#e5e5e5]">
+      <main className="flex h-full min-w-0 flex-col items-center justify-center bg-[var(--bg-stage)] p-8 text-center">
+        <p className="text-[14px] font-medium text-[var(--ink-secondary)]">
           Select a task from the queue to inspect its Fresh Context Pack.
         </p>
-        <p className="mt-1.5 text-[12px] text-[#707070]">
-          Press <kbd className="kleiber-mono rounded bg-[#272727] px-1.5 py-0.5 text-[#f5f5f5]">⌘K</kbd> anytime to jump across workspaces or launch tasks.
+        <p className="mt-1.5 text-[12px] text-[var(--ink-muted)]">
+          Press{" "}
+          <kbd className="kleiber-mono rounded bg-[var(--bg-btn)] px-1.5 py-0.5 text-[var(--ink-primary)]">
+            ⌘K
+          </kbd>{" "}
+          anytime to jump across workspaces or open Settings.
         </p>
       </main>
     );
@@ -86,12 +100,14 @@ export function ConductorStage({
       : latestSession?.status === "failed"
         ? ".gate · failing"
         : task.verification_command
-          ? `.gate · ready`
+          ? ".gate · ready"
           : ".gate · pending";
 
   const gatePassed =
     activeVerification?.evaluation.verdict === "passed" ||
     task.status === "done";
+
+  const isLongSpec = task.description.length > 180;
 
   async function handleComposerSubmit(event: FormEvent) {
     event.preventDefault();
@@ -106,12 +122,12 @@ export function ConductorStage({
   }
 
   return (
-    <main className="flex h-full min-w-0 flex-col bg-[#202020]">
-      <header className="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-[#2a2a2a] px-6">
-        <div className="flex min-w-0 items-center gap-2 text-[13px] font-medium text-[#929292]">
+    <main className="flex h-full min-w-0 flex-col bg-[var(--bg-stage)]">
+      <header className="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] px-6">
+        <div className="flex min-w-0 items-center gap-2 text-[13px] font-medium text-[var(--ink-body)]">
           <span className="shrink-0">{projectName}</span>
           <span>/</span>
-          <strong className="truncate font-semibold text-[#f5f5f5]">
+          <strong className="truncate font-semibold text-[var(--ink-primary)]">
             {task.title}
           </strong>
         </div>
@@ -122,25 +138,36 @@ export function ConductorStage({
               <button
                 type="button"
                 onClick={() => onVerifyGate(latestSession.id)}
-                className="inline-flex h-[30px] items-center gap-1.5 rounded-[5px] border border-[#2a2a2a] bg-[#222222] px-3 text-[12px] font-medium text-[#f5f5f5] transition hover:border-[#3a3a3a]"
+                className="inline-flex h-[30px] items-center rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-[12px] font-medium text-[var(--ink-primary)] transition hover:border-[var(--border-hover)]"
               >
                 Run .gate
               </button>
               <button
                 type="button"
                 onClick={() => onFailoverSession(latestSession.id)}
-                className="inline-flex h-[30px] items-center gap-1.5 rounded-[5px] border border-[#2a2a2a] bg-[#222222] px-3 text-[12px] font-medium text-[#d29922] transition hover:border-[#3a3a3a]"
+                className="inline-flex h-[30px] items-center rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-[12px] font-medium text-[var(--amber)] transition hover:border-[var(--border-hover)]"
               >
                 Failover
               </button>
               {latestSession.tmux_session && (
-                <button
-                  type="button"
-                  onClick={() => onRefreshTmux(latestSession.tmux_session!)}
-                  className="inline-flex h-[30px] items-center gap-1.5 rounded-[5px] border border-[#f5f5f5] bg-[#f5f5f5] px-3 text-[12px] font-medium text-[#111111] transition hover:bg-[#e5e5e5]"
-                >
-                  Refresh tmux
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onRefreshTmux(latestSession.tmux_session!)}
+                    className="inline-flex h-[30px] items-center rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-[12px] font-medium text-[var(--ink-primary)] transition hover:border-[var(--border-hover)]"
+                  >
+                    Refresh
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenTmuxTerminal(latestSession.tmux_session!)
+                    }
+                    className="inline-flex h-[30px] items-center rounded-[5px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-ink)] transition hover:bg-[var(--btn-primary-hover)]"
+                  >
+                    Open in Terminal
+                  </button>
+                </>
               )}
             </>
           ) : (
@@ -149,7 +176,7 @@ export function ConductorStage({
                 <button
                   type="button"
                   onClick={() => onMarkDone(task.id)}
-                  className="inline-flex h-[30px] items-center gap-1.5 rounded-[5px] border border-[#2a2a2a] bg-[#222222] px-3 text-[12px] font-medium text-[#e5e5e5] transition hover:border-[#3a3a3a]"
+                  className="inline-flex h-[30px] items-center rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-[12px] font-medium text-[var(--ink-secondary)] transition hover:border-[var(--border-hover)]"
                 >
                   Mark Done
                 </button>
@@ -158,12 +185,12 @@ export function ConductorStage({
                 type="button"
                 disabled={launching || task.status === "done"}
                 onClick={onLaunchSession}
-                className="inline-flex h-[30px] items-center gap-1.5 rounded-[5px] border border-[#f5f5f5] bg-[#f5f5f5] px-3 text-[12px] font-medium text-[#111111] transition hover:bg-[#e5e5e5] disabled:opacity-40"
+                className="inline-flex h-[30px] items-center rounded-[5px] bg-[var(--btn-primary-bg)] px-3.5 text-[12px] font-medium text-[var(--btn-primary-ink)] transition hover:bg-[var(--btn-primary-hover)] disabled:opacity-40"
               >
                 {launching
-                  ? "Launching..."
+                  ? "Starting..."
                   : rhythm === "conductor"
-                    ? "Launch tmux"
+                    ? "Start Agent"
                     : "Run Autonomous"}
               </button>
             </>
@@ -173,155 +200,178 @@ export function ConductorStage({
 
       <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-6 py-5">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="kleiber-mono inline-flex items-center rounded-[5px] border border-[#2a2a2a] bg-[#151515] px-2.5 py-1 text-[11px] text-[#929292]">
+          <span className="kleiber-mono inline-flex items-center rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1 text-[11px] text-[var(--ink-body)]">
             0 chat history
           </span>
-          <span className="kleiber-mono inline-flex items-center rounded-[5px] border border-[#2a2a2a] bg-[#151515] px-2.5 py-1 text-[11px] text-[#929292]">
+          <span className="kleiber-mono inline-flex items-center rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1 text-[11px] text-[var(--ink-body)]">
             AGENTS.md
           </span>
           <button
             type="button"
             onClick={onOpenWorkspaceMemory}
-            className="kleiber-mono inline-flex items-center rounded-[5px] border border-[#2a2a2a] bg-[#151515] px-2.5 py-1 text-[11px] text-[#e5e5e5] transition hover:border-[#3a3a3a]"
+            className="kleiber-mono inline-flex items-center rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1 text-[11px] text-[var(--ink-secondary)] transition hover:border-[var(--border-hover)]"
           >
             MEMORY.md
-            {launchPlan ? ` · ${launchPlan.context_pack.l0_memory_lines} lines` : ""}
+            {launchPlan
+              ? ` · ${launchPlan.context_pack.l0_memory_lines} lines`
+              : ""}
           </button>
-          <span className="kleiber-mono inline-flex items-center rounded-[5px] border border-[#2a2a2a] bg-[#151515] px-2.5 py-1 text-[11px] text-[#3fb950]">
+          <span className="kleiber-mono inline-flex items-center rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1 text-[11px] text-[var(--green)]">
             {launchPlan
               ? `${launchPlan.mcp_selection.selected_servers.length} MCP (-${Math.round(launchPlan.mcp_selection.estimated_tokens_saved / 1000)}k tok)`
               : "0 MCP (-38k tok)"}
           </span>
-          <span className="kleiber-mono inline-flex items-center rounded-[5px] border border-[#2a2a2a] bg-[#151515] px-2.5 py-1 text-[11px] text-[#929292]">
+          <span className="kleiber-mono inline-flex items-center rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1 text-[11px] text-[var(--ink-body)]">
             {launchPlan?.rtk_enabled ? "rtk on" : "rtk off"}
           </span>
         </div>
 
         {task.status === "awaiting_decision" && (
-          <div className="flex flex-col gap-3 rounded-[10px] border border-[#2a2a2a] border-l-2 border-l-[#d29922] bg-[#252525] px-[18px] py-4">
+          <div className="flex flex-col gap-2.5 rounded-[10px] border border-[var(--border)] border-l-2 border-l-[var(--amber)] bg-[var(--bg-card)] px-[18px] py-4">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11.5px] font-semibold text-[#d29922]">
-                Decision Required
+              <span className="text-[11.5px] font-semibold text-[var(--amber)]">
+                Decision Required (Paused)
               </span>
-              <span className="kleiber-mono rounded-[4px] border border-[#2a2a2a] bg-[#272727] px-1.5 py-0.5 text-[9.5px] text-[#929292]">
+              <span className="kleiber-mono rounded-[4px] border border-[var(--border)] bg-[var(--bg-btn)] px-1.5 py-0.5 text-[9.5px] text-[var(--ink-body)]">
                 {row.modelTag}
               </span>
             </div>
-            <p className="text-[13.5px] leading-[1.5] text-[#f5f5f5]">
+            <p className="text-[13px] leading-[1.5] text-[var(--ink-primary)]">
               {task.blocked_by ?? "Human decision required before resuming."}
             </p>
-            <div className="flex flex-wrap gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
               <button
                 type="button"
                 onClick={() => onUnblockTask(task.id)}
-                className="inline-flex h-[30px] items-center rounded-[5px] border border-[#f5f5f5] bg-[#f5f5f5] px-3 text-[12px] font-medium text-[#111111] transition hover:bg-[#e5e5e5]"
+                className="inline-flex h-[30px] items-center rounded-[5px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-ink)] transition hover:bg-[var(--btn-primary-hover)]"
               >
                 Unblock &amp; Ready
               </button>
-              <button
-                type="button"
-                onClick={onOpenWorkspaceMemory}
-                className="inline-flex h-[30px] items-center rounded-[5px] border border-[#2a2a2a] bg-[#222222] px-3 text-[12px] font-medium text-[#f5f5f5] transition hover:border-[#3a3a3a]"
-              >
-                Edit MEMORY.md
-              </button>
+              <span className="text-[11px] text-[var(--ink-muted)]">
+                Marks task Ready without launching an agent yet.
+              </span>
             </div>
           </div>
         )}
 
         {task.description && (
-          <div className="rounded-[10px] border border-[#2a2a2a] bg-[#1b1b1b] px-4 py-3 text-[12.5px] leading-relaxed text-[#e5e5e5]">
-            <p className="whitespace-pre-wrap">{task.description}</p>
-            {(task.verification_command || task.depends_on.length > 0) && (
-              <div className="mt-2.5 flex flex-wrap gap-3 border-t border-[#242424] pt-2 text-[11px] text-[#707070]">
-                {task.verification_command && (
-                  <span>
-                    Check:{" "}
-                    <code className="kleiber-mono text-[#929292]">
-                      {task.verification_command}
-                    </code>
-                  </span>
-                )}
+          <div className="rounded-[10px] border border-[var(--border)] bg-[var(--bg-card)] px-4 py-3 text-[12.5px] leading-relaxed text-[var(--ink-secondary)]">
+            <p
+              className={
+                specExpanded || !isLongSpec
+                  ? "whitespace-pre-wrap"
+                  : "line-clamp-2 whitespace-pre-wrap"
+              }
+            >
+              {task.description}
+            </p>
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--ink-muted)]">
+              <div className="flex flex-wrap gap-3">
                 {task.depends_on.length > 0 && (
                   <span>Depends on: {task.depends_on.join(", ")}</span>
                 )}
               </div>
-            )}
+              {isLongSpec && (
+                <button
+                  type="button"
+                  onClick={() => setSpecExpanded((v) => !v)}
+                  className="font-medium text-[var(--ink-primary)] hover:underline"
+                >
+                  {specExpanded ? "Hide full spec" : "Show full spec"}
+                </button>
+              )}
+            </div>
           </div>
         )}
 
-        <div className="flex flex-col overflow-hidden rounded-[10px] border border-[#2a2a2a] bg-[#151515]">
-          <div className="flex items-center justify-between border-b border-[#242424] bg-[#161616] px-3.5 py-2">
-            <span className="kleiber-mono text-[11px] text-[#929292]">
+        <div className="flex flex-col overflow-hidden rounded-[10px] border border-[var(--border)] bg-[var(--bg-window)]">
+          <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3.5 py-2">
+            <span className="kleiber-mono text-[11px] text-[var(--ink-body)]">
               {latestSession?.tmux_session
-                ? `tmux · ${latestSession.tmux_session}`
+                ? `Agent session · ${latestSession.tmux_session}`
                 : latestSession
                   ? `${executionModeLabel(latestSession.mode)} · ${latestSession.model}`
-                  : "Fresh Context Pack Preview"}
+                  : launchPlan
+                    ? `Ready · ${launchPlan.recommendation.provider_name.split(" (")[0]} (${launchPlan.recommendation.model})`
+                    : "Agent Session"}
             </span>
-            <span
-              className={`kleiber-mono rounded-[4px] bg-[#272727] px-2 py-0.5 text-[10.5px] ${
-                gatePassed ? "text-[#3fb950]" : "text-[#d29922]"
-              }`}
-            >
-              {gatePillText}
-            </span>
+            <div className="flex items-center gap-2">
+              {!latestSession && launchPlan && (
+                <button
+                  type="button"
+                  onClick={() => setShowCommandPreview((v) => !v)}
+                  className="kleiber-mono text-[10.5px] text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                >
+                  {showCommandPreview ? "Hide command" : "Command preview"}
+                </button>
+              )}
+              <span
+                className={`kleiber-mono rounded-[4px] bg-[var(--bg-btn)] px-2 py-0.5 text-[10.5px] ${
+                  gatePassed ? "text-[var(--green)]" : "text-[var(--amber)]"
+                }`}
+              >
+                {gatePillText}
+              </span>
+            </div>
           </div>
 
-          <div className="kleiber-mono max-h-[340px] overflow-y-auto px-4 py-3.5 text-[11.5px] leading-[1.65] text-[#929292] whitespace-pre-wrap">
+          <div className="kleiber-mono max-h-[320px] overflow-y-auto px-4 py-3.5 text-[11.5px] leading-[1.65] text-[var(--ink-body)] whitespace-pre-wrap">
             {activeVerification && (
-              <div className="mb-3 rounded border border-[#2a2a2a] bg-[#1c1c1c] p-2.5">
+              <div className="mb-3 rounded border border-[var(--border)] bg-[var(--bg-emblem)] p-2.5">
                 <p
                   className={
                     activeVerification.evaluation.verdict === "passed"
-                      ? "text-[#3fb950]"
-                      : "text-[#d29922]"
+                      ? "text-[var(--green)]"
+                      : "text-[var(--amber)]"
                   }
                 >
                   $ {activeVerification.evaluation.command ?? "sh .gate"} →{" "}
                   {gateVerdictLabel(activeVerification.evaluation.verdict)}
                 </p>
-                <p className="mt-1 text-[#e5e5e5]">
+                <p className="mt-1 text-[var(--ink-secondary)]">
                   {activeVerification.evaluation.tail_output}
                 </p>
               </div>
             )}
 
             {tmuxOutput ? (
-              <div className="text-[#e5e5e5]">{tmuxOutput}</div>
+              <div className="text-[var(--ink-primary)]">{tmuxOutput}</div>
             ) : latestSession ? (
               <>
-                <div className="text-[#f5f5f5]">
-                  $ {latestSession.command_preview}
-                </div>
-                <div className="mt-1 text-[#388bfd]">
+                <div className="text-[var(--blue)]">
                   [{latestSession.provider_name}] {latestSession.output_summary}
                 </div>
                 {sessionLogs.map((entry, idx) => (
                   <div key={`${entry.timestamp_unix}-${idx}`}>
-                    <span className="text-[#d29922]">[{entry.stream}]</span>{" "}
+                    <span className="text-[var(--amber)]">
+                      [{entry.stream}]
+                    </span>{" "}
                     {entry.message}
                   </div>
                 ))}
               </>
             ) : launchPlan ? (
-              <>
-                <div className="text-[#388bfd]">
-                  [kleiber] Fresh context pack ready (~
-                  {launchPlan.context_pack.estimated_tokens} tokens, 0 chat
-                  history).
-                </div>
-                <div className="mt-1 text-[#f5f5f5]">
-                  $ {launchPlan.command_preview}
-                </div>
-                <div className="mt-2 text-[#929292]">
-                  {launchPlan.recommendation.provider_name} ·{" "}
-                  {launchPlan.recommendation.model} —{" "}
-                  {launchPlan.recommendation.reason}
-                </div>
-              </>
+              <div className="space-y-1.5">
+                <p className="font-sans text-[12.5px] text-[var(--ink-primary)]">
+                  Click <strong>Start Agent</strong> to open a fresh-context
+                  session on{" "}
+                  <strong>{launchPlan.recommendation.provider_name}</strong>{" "}
+                  (<code>{launchPlan.recommendation.model}</code>).
+                </p>
+                <p className="font-sans text-[12px] text-[var(--ink-muted)]">
+                  Context Pack: ~{launchPlan.context_pack.estimated_tokens}{" "}
+                  tokens · {launchPlan.recommendation.reason}
+                </p>
+                {showCommandPreview && (
+                  <div className="mt-2 rounded border border-[var(--border)] bg-[var(--bg-sidebar)] p-2.5 text-[11px] text-[var(--ink-secondary)]">
+                    $ {launchPlan.command_preview}
+                  </div>
+                )}
+              </div>
             ) : (
-              <div>[kleiber] Preparing deterministic Fresh Context Pack...</div>
+              <p className="font-sans text-[12px] text-[var(--ink-muted)]">
+                Preparing Fresh Context Pack...
+              </p>
             )}
           </div>
         </div>
@@ -330,19 +380,19 @@ export function ConductorStage({
       <div className="shrink-0 px-6 pb-4">
         <form
           onSubmit={handleComposerSubmit}
-          className="flex flex-col gap-2.5 rounded-[6px] border border-[#2a2a2a] bg-[#242424] px-3.5 pb-2.5 pt-3 transition focus-within:border-[#3a3a3a]"
+          className="flex flex-col gap-2.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg-composer)] px-3.5 pb-2.5 pt-3 transition focus-within:border-[var(--border-hover)]"
         >
           <input
             type="text"
             aria-label="Guide Conductor"
             placeholder={
               latestSession?.tmux_session
-                ? "Guide Conductor tmux session or press ⌘K..."
-                : "Add a human decision blocker note or press ⌘K..."
+                ? "Message the running agent directly..."
+                : "Write a blocker note to pause this task (or click Start Agent above)..."
             }
             value={composerText}
             onChange={(e) => setComposerText(e.target.value)}
-            className="w-full bg-transparent text-[13px] text-[#f5f5f5] placeholder-[#62626b] focus:outline-none"
+            className="w-full bg-transparent text-[13px] text-[var(--ink-primary)] placeholder-[var(--ink-ghost)] focus:outline-none"
           />
 
           {showMcpInput && (
@@ -352,7 +402,7 @@ export function ConductorStage({
               placeholder="Optional MCP capabilities (e.g. design, browser)..."
               value={capabilitiesText}
               onChange={(e) => onChangeCapabilities(e.target.value)}
-              className="kleiber-mono w-full rounded border border-[#2a2a2a] bg-[#161616] px-2.5 py-1 text-[11px] text-[#e5e5e5] placeholder-[#62626b] focus:outline-none"
+              className="kleiber-mono w-full rounded border border-[var(--border)] bg-[var(--bg-sidebar)] px-2.5 py-1 text-[11px] text-[var(--ink-secondary)] placeholder-[var(--ink-ghost)] focus:outline-none"
             />
           )}
 
@@ -362,7 +412,7 @@ export function ConductorStage({
                 aria-label="Provider override"
                 value={providerOverride}
                 onChange={(e) => onChangeProviderOverride(e.target.value)}
-                className="kleiber-mono rounded-[4px] border border-[#2a2a2a] bg-[#272727] px-2 py-0.5 text-[10.5px] text-[#e5e5e5] focus:outline-none"
+                className="kleiber-mono rounded-[4px] border border-[var(--border)] bg-[var(--bg-btn)] px-2 py-0.5 text-[10.5px] text-[var(--ink-secondary)] focus:outline-none"
               >
                 <option value="">
                   Auto:{" "}
@@ -370,17 +420,19 @@ export function ConductorStage({
                     "Smart Router"}{" "}
                   · {launchPlan?.recommendation.model ?? row.task.complexity}
                 </option>
-                {providers.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.display_name}
-                  </option>
-                ))}
+                {providers
+                  .filter((p) => p.enabled)
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.display_name}
+                    </option>
+                  ))}
               </select>
 
               <button
                 type="button"
                 onClick={() => setShowMcpInput((v) => !v)}
-                className="kleiber-mono rounded-[4px] border border-[#2a2a2a] bg-[#272727] px-2 py-0.5 text-[10.5px] text-[#929292] hover:text-[#f5f5f5]"
+                className="kleiber-mono rounded-[4px] border border-[var(--border)] bg-[var(--bg-btn)] px-2 py-0.5 text-[10.5px] text-[var(--ink-body)] hover:text-[var(--ink-primary)]"
               >
                 {capabilitiesText.trim() ? `MCP: ${capabilitiesText}` : "0 MCP"}
               </button>
@@ -389,7 +441,7 @@ export function ConductorStage({
             <button
               type="submit"
               aria-label="Send to Conductor"
-              className="inline-flex h-[26px] w-[26px] items-center justify-center rounded-[5px] border border-[#2a2a2a] bg-[#272727] text-[12px] text-[#e5e5e5] transition hover:border-[#3a3a3a] hover:text-[#f5f5f5]"
+              className="inline-flex h-[26px] w-[26px] items-center justify-center rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] text-[12px] text-[var(--ink-secondary)] transition hover:border-[var(--border-hover)] hover:text-[var(--ink-primary)]"
             >
               →
             </button>

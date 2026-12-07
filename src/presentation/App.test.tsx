@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { SystemPort } from "../application/systemPort";
 import type { Project, Task } from "../domain/portfolio";
 import type { SessionRecord } from "../domain/session";
+import type { AppSettings } from "../domain/settings";
 import { App } from "./App";
 
 function createInMemorySystem(): SystemPort {
@@ -29,7 +30,10 @@ function createInMemorySystem(): SystemPort {
       project_id: "p1",
       external_code: "k1",
       title: "Fix audio session memory leak",
-      description: "AVAudioSession observer retains player.",
+      description:
+        "AVAudioSession observer retains player across background transitions. ".repeat(
+          4,
+        ),
       status: "awaiting_decision",
       priority: "high",
       complexity: "deep",
@@ -55,6 +59,53 @@ function createInMemorySystem(): SystemPort {
   const memories = new Map<string, string>([
     ["p1", "# MEMORY.md — Kona Coach\n- Ready"],
   ]);
+  let currentSettings: AppSettings = {
+    dataDir: "~/.kleiber",
+    theme: "dark",
+    maxPrioritizedProjects: 3,
+    providers: [
+      {
+        id: "antigravity",
+        display_name: "Antigravity (Google AI Pro)",
+        kind: "agy_cli",
+        enabled: true,
+        available_quota_pct: 91,
+        models: {
+          light: "gemini-4-hydrogen-low",
+          standard: "gemini-4-carbon-medium",
+          deep: "gemini-4-neon-high",
+        },
+      },
+      {
+        id: "claude-personal",
+        display_name: "Claude Code (Claude Pro)",
+        kind: "claude_cli",
+        enabled: true,
+        available_quota_pct: 18,
+        models: {
+          light: "sonnet",
+          standard: "sonnet",
+          deep: "opus",
+        },
+      },
+    ],
+    providerRuntime: [
+      {
+        provider_id: "claude-personal",
+        binary: "claude",
+        config_dir: "~/.claude-personal",
+      },
+      {
+        provider_id: "antigravity",
+        binary: "agy",
+        config_dir: null,
+      },
+    ],
+    mcpCatalog: [],
+    useRtk: false,
+    ntfyTopic: null,
+    ntfyServer: "https://ntfy.sh",
+  };
 
   return {
     getHealth: vi.fn().mockResolvedValue({
@@ -226,6 +277,12 @@ function createInMemorySystem(): SystemPort {
     ]),
     tmuxCapturePane: vi.fn().mockResolvedValue("claude> Ready for input\n"),
     tmuxSendKeys: vi.fn().mockResolvedValue(undefined),
+    tmuxOpenInTerminal: vi.fn().mockResolvedValue(undefined),
+    getSettings: vi.fn().mockImplementation(async () => currentSettings),
+    saveSettings: vi.fn().mockImplementation(async (next: AppSettings) => {
+      currentSettings = next;
+      return next;
+    }),
     listQuotas: vi.fn().mockResolvedValue([
       {
         provider_id: "antigravity",
@@ -391,13 +448,22 @@ describe("Kleiber 3-Pane Conductor App", () => {
       "claude-personal",
     );
 
-    await user.click(screen.getByRole("button", { name: "Launch tmux" }));
+    await user.click(screen.getByRole("button", { name: "Show full spec" }));
+    await user.click(screen.getByRole("button", { name: "Command preview" }));
+    expect(
+      await screen.findByText(/claude --model opus --strict-mcp-config/),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Start Agent" }));
     expect(
       await screen.findByText(/Session launched on Claude Code/),
     ).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Refresh tmux" }));
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByText(/Ready for input/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Open in Terminal" }));
+    expect(system.tmuxOpenInTerminal).toHaveBeenCalledWith("kleiber-sess-1");
 
     await user.type(
       screen.getByLabelText("Guide Conductor"),
@@ -588,6 +654,45 @@ describe("Kleiber 3-Pane Conductor App", () => {
     expect(
       screen.queryByRole("dialog", { name: "Command Palette" }),
     ).not.toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: /Settings & Subscriptions/ }),
+    );
+    expect(
+      await screen.findByRole("dialog", { name: "Settings" }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Light" }));
+    await user.click(
+      screen.getByRole("button", {
+        name: "Disconnect Claude Code (Claude Pro)",
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "+ Connect Provider" }));
+    await user.selectOptions(
+      screen.getByLabelText("New provider preset"),
+      "open_ai_compatible_api",
+    );
+    await user.clear(screen.getByLabelText("New provider name"));
+    await user.type(
+      screen.getByLabelText("New provider name"),
+      "OpenRouter Personal",
+    );
+    await user.click(screen.getByRole("button", { name: "Add Provider" }));
+    expect(await screen.findByText("OpenRouter Personal")).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: "Remove OpenRouter Personal" }),
+    );
+    await user.type(
+      screen.getByLabelText("Binary for Antigravity (Google AI Pro)"),
+      " ",
+    );
+    await user.click(screen.getByRole("button", { name: "Save Settings" }));
+    expect(
+      await screen.findByText(/Settings saved to ~\/\.kleiber\/config\.json/),
+    ).toBeInTheDocument();
+    expect(document.documentElement.dataset.theme).toBe("light");
   });
 
   it("displays an alert when core communication fails", async () => {

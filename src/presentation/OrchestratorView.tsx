@@ -44,34 +44,39 @@ export function OrchestratorView({
   const byModel = overview?.by_model ?? [];
 
   return (
-    <main className="flex h-full min-w-0 flex-col bg-[#202020]">
-      <header className="flex h-[52px] shrink-0 items-center justify-between border-b border-[#2a2a2a] px-6">
-        <div className="flex items-center gap-2 text-[13px] font-medium text-[#929292]">
+    <main className="flex h-full min-w-0 flex-col bg-[var(--bg-stage)]">
+      <header className="flex h-[52px] shrink-0 items-center justify-between border-b border-[var(--border)] px-6">
+        <div className="flex items-center gap-2 text-[13px] font-medium text-[var(--ink-body)]">
           <span>Kleiber</span>
           <span>/</span>
-          <strong className="font-semibold text-[#f5f5f5]">
+          <strong className="font-semibold text-[var(--ink-primary)]">
             Orchestrator &amp; Insights
           </strong>
         </div>
         <button
           type="button"
           onClick={onAnalyzeProposals}
-          className="h-[30px] rounded-[5px] border border-[#2a2a2a] bg-[#222222] px-3 text-[12px] font-medium text-[#f5f5f5] hover:border-[#3a3a3a]"
+          className="h-[30px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-[12px] font-medium text-[var(--ink-primary)] hover:border-[var(--border-hover)]"
         >
           Analyze Telemetry
         </button>
       </header>
 
       <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-6 py-5">
-        <section className="rounded-[10px] border border-[#2a2a2a] bg-[#161616] p-4">
-          <p className="text-[11px] font-medium uppercase tracking-[0.4px] text-[#707070]">
+        <section className="rounded-[10px] border border-[var(--border)] bg-[var(--bg-sidebar)] p-4">
+          <p className="text-[11px] font-medium uppercase tracking-[0.4px] text-[var(--ink-muted)]">
             Bounded Autonomous Queue (1–5 Eligible Tasks)
           </p>
-          <p className="mt-1 text-[12px] text-[#929292]">
+          <p className="mt-1 text-[12px] text-[var(--ink-body)]">
             Runs prioritized To-Do tasks in Orchestrator mode with deterministic{" "}
-            <code className="kleiber-mono text-[#e5e5e5]">.gate</code>{" "}
+            <code className="kleiber-mono text-[var(--ink-secondary)]">
+              .gate
+            </code>{" "}
             verification, 2-retry cap, human escalation, and optional{" "}
-            <code className="kleiber-mono text-[#e5e5e5]">ntfy</code> push.
+            <code className="kleiber-mono text-[var(--ink-secondary)]">
+              ntfy
+            </code>{" "}
+            push.
           </p>
 
           <form
@@ -82,7 +87,7 @@ export function OrchestratorView({
               aria-label="Batch project scope"
               value={projectId}
               onChange={(e) => setProjectId(e.target.value)}
-              className="rounded-[5px] border border-[#2a2a2a] bg-[#151515] px-2.5 py-1.5 text-[12px] text-[#e5e5e5]"
+              className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1.5 text-[12px] text-[var(--ink-secondary)]"
             >
               <option value="">All focused &amp; eligible workspaces</option>
               {projects.map((p) => (
@@ -92,13 +97,13 @@ export function OrchestratorView({
               ))}
             </select>
 
-            <label className="flex items-center gap-2 text-[12px] text-[#929292]">
+            <label className="flex items-center gap-2 text-[12px] text-[var(--ink-body)]">
               Max tasks
               <select
                 aria-label="Batch max tasks"
                 value={maxTasks}
                 onChange={(e) => setMaxTasks(Number(e.target.value))}
-                className="rounded-[5px] border border-[#2a2a2a] bg-[#151515] px-2.5 py-1.5 text-[12px] text-[#e5e5e5]"
+                className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1.5 text-[12px] text-[var(--ink-secondary)]"
               >
                 {[1, 2, 3, 4, 5].map((n) => (
                   <option key={n} value={n}>
@@ -111,24 +116,26 @@ export function OrchestratorView({
             <button
               type="submit"
               disabled={runningBatch}
-              className="h-[30px] rounded-[5px] bg-[#f5f5f5] px-3.5 text-[12px] font-medium text-[#111111] hover:bg-[#e5e5e5] disabled:opacity-40"
+              className="h-[30px] rounded-[5px] bg-[var(--btn-primary-bg)] px-3.5 text-[12px] font-medium text-[var(--btn-primary-ink)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-40"
             >
               {runningBatch ? "Running batch..." : "Run Autonomous Batch"}
             </button>
           </form>
 
           {lastBatch && (
-            <div className="mt-3.5 space-y-1.5 rounded-[8px] border border-[#2a2a2a] bg-[#151515] p-3 text-[12px]">
-              <p className="font-medium text-[#3fb950]">
+            <div className="mt-3.5 space-y-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg-window)] p-3 text-[12px]">
+              <p className="font-medium text-[var(--green)]">
                 Batch result: {lastBatch.attempted} attempted ·{" "}
                 {lastBatch.closed} closed green · {lastBatch.blocked} escalated
                 {lastBatch.notified ? " · ntfy sent" : ""}
               </p>
-              <ul className="space-y-1 text-[#929292]">
+              <ul className="space-y-1 text-[var(--ink-body)]">
                 {lastBatch.outcomes.map((o) => (
                   <li key={o.task_id}>
-                    <strong className="text-[#f5f5f5]">{o.task_title}</strong> —{" "}
-                    {gateVerdictLabel(o.verdict)} ({o.attempts} attempt
+                    <strong className="text-[var(--ink-primary)]">
+                      {o.task_title}
+                    </strong>{" "}
+                    — {gateVerdictLabel(o.verdict)} ({o.attempts} attempt
                     {o.attempts === 1 ? "" : "s"})
                   </li>
                 ))}
@@ -138,39 +145,39 @@ export function OrchestratorView({
         </section>
 
         <section className="grid gap-3 sm:grid-cols-3">
-          <div className="rounded-[10px] border border-[#2a2a2a] bg-[#161616] p-4">
-            <p className="text-[11px] uppercase tracking-[0.4px] text-[#707070]">
+          <div className="rounded-[10px] border border-[var(--border)] bg-[var(--bg-sidebar)] p-4">
+            <p className="text-[11px] uppercase tracking-[0.4px] text-[var(--ink-muted)]">
               Verified Runs
             </p>
-            <p className="kleiber-mono mt-1 text-2xl font-semibold text-[#f5f5f5]">
+            <p className="kleiber-mono mt-1 text-2xl font-semibold text-[var(--ink-primary)]">
               {overview?.total_runs ?? 0}
             </p>
           </div>
-          <div className="rounded-[10px] border border-[#2a2a2a] bg-[#161616] p-4">
-            <p className="text-[11px] uppercase tracking-[0.4px] text-[#707070]">
+          <div className="rounded-[10px] border border-[var(--border)] bg-[var(--bg-sidebar)] p-4">
+            <p className="text-[11px] uppercase tracking-[0.4px] text-[var(--ink-muted)]">
               First-Try Gate Pass Rate
             </p>
-            <p className="kleiber-mono mt-1 text-2xl font-semibold text-[#3fb950]">
+            <p className="kleiber-mono mt-1 text-2xl font-semibold text-[var(--green)]">
               {overview?.pass_rate_pct ?? 0}%
             </p>
           </div>
-          <div className="rounded-[10px] border border-[#2a2a2a] bg-[#161616] p-4">
-            <p className="text-[11px] uppercase tracking-[0.4px] text-[#707070]">
+          <div className="rounded-[10px] border border-[var(--border)] bg-[var(--bg-sidebar)] p-4">
+            <p className="text-[11px] uppercase tracking-[0.4px] text-[var(--ink-muted)]">
               Zero-Bloat MCP Tokens Saved
             </p>
-            <p className="kleiber-mono mt-1 text-2xl font-semibold text-[#d29922]">
+            <p className="kleiber-mono mt-1 text-2xl font-semibold text-[var(--amber)]">
               ~{(overview?.total_mcp_tokens_saved ?? 0).toLocaleString()}
             </p>
           </div>
         </section>
 
         <section className="grid gap-4 lg:grid-cols-2">
-          <article className="rounded-[10px] border border-[#2a2a2a] bg-[#161616] p-4">
-            <h2 className="text-[11px] font-medium uppercase tracking-[0.4px] text-[#707070]">
+          <article className="rounded-[10px] border border-[var(--border)] bg-[var(--bg-sidebar)] p-4">
+            <h2 className="text-[11px] font-medium uppercase tracking-[0.4px] text-[var(--ink-muted)]">
               Performance by Provider &amp; Model
             </h2>
             {byModel.length === 0 ? (
-              <p className="mt-3 text-[12px] text-[#707070]">
+              <p className="mt-3 text-[12px] text-[var(--ink-muted)]">
                 Verify sessions with .gate to collect per-model pass rates.
               </p>
             ) : (
@@ -178,21 +185,21 @@ export function OrchestratorView({
                 {byModel.map((row) => (
                   <li
                     key={`${row.provider_id}-${row.model}-${row.complexity}`}
-                    className="flex items-center justify-between gap-2 rounded-[6px] border border-[#2a2a2a] bg-[#151515] px-3 py-2.5 text-[12px]"
+                    className="flex items-center justify-between gap-2 rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-3 py-2.5 text-[12px]"
                   >
                     <div>
-                      <p className="font-medium text-[#f5f5f5]">
+                      <p className="font-medium text-[var(--ink-primary)]">
                         {row.provider_name} ·{" "}
-                        <code className="kleiber-mono text-[11px] text-[#929292]">
+                        <code className="kleiber-mono text-[11px] text-[var(--ink-body)]">
                           {row.model}
                         </code>
                       </p>
-                      <p className="text-[11px] text-[#707070]">
+                      <p className="text-[11px] text-[var(--ink-muted)]">
                         {complexityLabel(row.complexity)} · {row.total_runs}{" "}
                         runs · avg {row.avg_duration_secs}s
                       </p>
                     </div>
-                    <span className="kleiber-mono rounded-[4px] bg-[#272727] px-2 py-0.5 text-[11px] text-[#3fb950]">
+                    <span className="kleiber-mono rounded-[4px] bg-[var(--bg-btn)] px-2 py-0.5 text-[11px] text-[var(--green)]">
                       {row.pass_rate_pct}% green
                     </span>
                   </li>
@@ -201,12 +208,12 @@ export function OrchestratorView({
             )}
           </article>
 
-          <article className="rounded-[10px] border border-[#2a2a2a] bg-[#161616] p-4">
-            <h2 className="text-[11px] font-medium uppercase tracking-[0.4px] text-[#707070]">
+          <article className="rounded-[10px] border border-[var(--border)] bg-[var(--bg-sidebar)] p-4">
+            <h2 className="text-[11px] font-medium uppercase tracking-[0.4px] text-[var(--ink-muted)]">
               Self-Improvement Proposals ({proposals.length})
             </h2>
             {proposals.length === 0 ? (
-              <p className="mt-3 text-[12px] text-[#707070]">
+              <p className="mt-3 text-[12px] text-[var(--ink-muted)]">
                 No routing or MEMORY.md guardrail proposals pending.
               </p>
             ) : (
@@ -214,32 +221,34 @@ export function OrchestratorView({
                 {proposals.map((prop) => (
                   <li
                     key={prop.id}
-                    className="space-y-2 rounded-[8px] border border-[#2a2a2a] border-l-2 border-l-[#a371f7] bg-[#252525] p-3 text-[12px]"
+                    className="space-y-2 rounded-[8px] border border-[var(--border)] border-l-2 border-l-[var(--purple)] bg-[var(--bg-card)] p-3 text-[12px]"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-[#f5f5f5]">
+                      <span className="font-semibold text-[var(--ink-primary)]">
                         {prop.title}
                       </span>
-                      <span className="kleiber-mono rounded-[4px] bg-[#272727] px-2 py-0.5 text-[10px] text-[#929292]">
+                      <span className="kleiber-mono rounded-[4px] bg-[var(--bg-btn)] px-2 py-0.5 text-[10px] text-[var(--ink-body)]">
                         {proposalKindLabel(prop.kind)} ·{" "}
                         {proposalStatusLabel(prop.status)}
                       </span>
                     </div>
-                    <p className="text-[#929292]">{prop.rationale}</p>
-                    <p className="text-[#e5e5e5]">{prop.suggested_change}</p>
+                    <p className="text-[var(--ink-body)]">{prop.rationale}</p>
+                    <p className="text-[var(--ink-secondary)]">
+                      {prop.suggested_change}
+                    </p>
                     {prop.status === "pending" && (
                       <div className="flex gap-2">
                         <button
                           type="button"
                           onClick={() => onDecideProposal(prop.id, true)}
-                          className="h-[26px] rounded-[5px] bg-[#f5f5f5] px-2.5 text-[11.5px] font-medium text-[#111111] hover:bg-[#e5e5e5]"
+                          className="h-[26px] rounded-[5px] bg-[var(--btn-primary-bg)] px-2.5 text-[11.5px] font-medium text-[var(--btn-primary-ink)] hover:bg-[var(--btn-primary-hover)]"
                         >
                           Approve
                         </button>
                         <button
                           type="button"
                           onClick={() => onDecideProposal(prop.id, false)}
-                          className="h-[26px] rounded-[5px] border border-[#2a2a2a] bg-[#222222] px-2.5 text-[11.5px] text-[#e5e5e5] hover:border-[#3a3a3a]"
+                          className="h-[26px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-2.5 text-[11.5px] text-[var(--ink-secondary)] hover:border-[var(--border-hover)]"
                         >
                           Dismiss
                         </button>

@@ -1,0 +1,131 @@
+import type { ProviderKind, ProviderProfile } from "./health";
+
+export type ThemeMode = "dark" | "light" | "system";
+
+export interface ProviderRuntimeSettings {
+  provider_id: string;
+  binary: string | null;
+  config_dir: string | null;
+}
+
+export interface McpServerSpec {
+  id: string;
+  display_name: string;
+  capabilities: string[];
+  estimated_schema_tokens: number;
+}
+
+export interface AppSettings {
+  dataDir: string;
+  theme: ThemeMode;
+  maxPrioritizedProjects: number;
+  providers: ProviderProfile[];
+  providerRuntime: ProviderRuntimeSettings[];
+  mcpCatalog: McpServerSpec[];
+  useRtk: boolean;
+  ntfyTopic: string | null;
+  ntfyServer: string;
+}
+
+export interface ProviderPreset {
+  kind: ProviderKind;
+  label: string;
+  defaultBinary: string;
+  defaultConfigDir: string | null;
+  models: { light: string; standard: string; deep: string };
+}
+
+export const PROVIDER_PRESETS: ProviderPreset[] = [
+  {
+    kind: "claude_cli",
+    label: "Claude Code (Claude Pro / Max)",
+    defaultBinary: "claude",
+    defaultConfigDir: "~/.claude-personal",
+    models: { light: "sonnet", standard: "sonnet", deep: "opus" },
+  },
+  {
+    kind: "agy_cli",
+    label: "Antigravity (Google AI Pro)",
+    defaultBinary: "agy",
+    defaultConfigDir: null,
+    models: {
+      light: "gemini-4-hydrogen-low",
+      standard: "gemini-4-carbon-medium",
+      deep: "gemini-4-neon-high",
+    },
+  },
+  {
+    kind: "codex_cli",
+    label: "Codex CLI (ChatGPT Plus / Pro)",
+    defaultBinary: "codex",
+    defaultConfigDir: null,
+    models: { light: "gpt-5-mini", standard: "gpt-5", deep: "gpt-5-pro" },
+  },
+  {
+    kind: "open_ai_compatible_api",
+    label: "OpenRouter / OpenAI-Compatible API",
+    defaultBinary: "",
+    defaultConfigDir: null,
+    models: {
+      light: "google/gemini-2.5-flash",
+      standard: "anthropic/claude-sonnet-4",
+      deep: "anthropic/claude-opus-4",
+    },
+  },
+  {
+    kind: "acp",
+    label: "ACP Agent (JSON-RPC stdio)",
+    defaultBinary: "opencode",
+    defaultConfigDir: null,
+    models: { light: "fast", standard: "balanced", deep: "reasoning" },
+  },
+  {
+    kind: "custom_cli",
+    label: "Custom CLI Agent",
+    defaultBinary: "my-agent",
+    defaultConfigDir: null,
+    models: { light: "small", standard: "medium", deep: "large" },
+  },
+];
+
+export function resolveEffectiveTheme(
+  mode: ThemeMode,
+  systemPrefersDark: boolean,
+): "dark" | "light" {
+  if (mode === "system") {
+    return systemPrefersDark ? "dark" : "light";
+  }
+  return mode;
+}
+
+export function createProviderFromPreset(
+  kind: ProviderKind,
+  displayName: string,
+  binary: string,
+  configDir: string,
+): { profile: ProviderProfile; runtime: ProviderRuntimeSettings } {
+  const preset =
+    PROVIDER_PRESETS.find((p) => p.kind === kind) ?? PROVIDER_PRESETS[0]!;
+  const cleanName = displayName.trim() || preset.label;
+  const slug = cleanName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+  const id = `${slug || "provider"}-${Date.now()}`;
+
+  return {
+    profile: {
+      id,
+      display_name: cleanName,
+      kind,
+      enabled: true,
+      available_quota_pct: 100,
+      models: { ...preset.models },
+    },
+    runtime: {
+      provider_id: id,
+      binary: binary.trim() || null,
+      config_dir: configDir.trim() || null,
+    },
+  };
+}

@@ -8,12 +8,27 @@ use crate::application::sessions::ProviderRuntimeSettings;
 use crate::domain::mcp::{McpServerSpec, ZeroBloatMcpSelector};
 use crate::domain::routing::ProviderProfile;
 
+/// UI color theme preference stored in local user settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeMode {
+    Dark,
+    Light,
+    System,
+}
+
+fn default_theme() -> ThemeMode {
+    ThemeMode::Dark
+}
+
 /// User-local configuration stored outside Git in `~/.kleiber/config.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalConfig {
     #[serde(default = "default_data_dir")]
     pub data_dir: String,
+    #[serde(default = "default_theme")]
+    pub theme: ThemeMode,
     #[serde(default = "default_max_prioritized")]
     pub max_prioritized_projects: usize,
     #[serde(default = "ProviderProfile::default_reference_profiles")]
@@ -65,6 +80,7 @@ impl Default for LocalConfig {
     fn default() -> Self {
         Self {
             data_dir: default_data_dir(),
+            theme: default_theme(),
             max_prioritized_projects: default_max_prioritized(),
             providers: ProviderProfile::default_reference_profiles(),
             provider_runtime: default_runtime_settings(),
@@ -91,6 +107,10 @@ pub fn expand_user_path(path: &str) -> PathBuf {
 }
 
 impl LocalConfig {
+    pub fn default_config_path() -> PathBuf {
+        expand_user_path("~/.kleiber/config.json")
+    }
+
     pub fn load_from(file_path: &Path) -> Self {
         match fs::read_to_string(file_path) {
             Ok(content) => serde_json::from_str(&content).unwrap_or_default(),
@@ -99,7 +119,18 @@ impl LocalConfig {
     }
 
     pub fn load_or_default() -> Self {
-        Self::load_from(&expand_user_path("~/.kleiber/config.json"))
+        Self::load_from(&Self::default_config_path())
+    }
+
+    pub fn save_to(&self, file_path: &Path) -> Result<(), String> {
+        if let Some(parent) = file_path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to prepare '{}': {e}", parent.display()))?;
+        }
+        let json = serde_json::to_string_pretty(self)
+            .map_err(|e| format!("failed to serialize config: {e}"))?;
+        fs::write(file_path, json)
+            .map_err(|e| format!("failed to write '{}': {e}", file_path.display()))
     }
 
     pub fn database_path(&self) -> PathBuf {
@@ -145,8 +176,16 @@ mod tests {
         let cfg = LocalConfig::load_from(&file);
         assert_eq!(cfg.max_prioritized_projects, 2);
         assert!(!cfg.use_rtk);
+        assert_eq!(cfg.theme, ThemeMode::Dark);
         assert!(expand_user_path("~/demo").ends_with("demo"));
         assert_eq!(expand_user_path("relative/a"), PathBuf::from("relative/a"));
+
+        let mut updated = cfg.clone();
+        updated.theme = ThemeMode::System;
+        let saved_path = dir.join("saved.json");
+        updated.save_to(&saved_path).unwrap();
+        let reloaded = LocalConfig::load_from(&saved_path);
+        assert_eq!(reloaded.theme, ThemeMode::System);
 
         let _ = fs::remove_dir_all(&dir);
     }
