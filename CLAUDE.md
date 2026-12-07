@@ -1,9 +1,9 @@
 # CLAUDE.md
 
-Lee [`AGENTS.md`](./AGENTS.md) (contrato canónico de arquitectura e ingeniería) y [`MEMORY.md`](./MEMORY.md) (estado vivo L0 del proyecto).
+Read [`AGENTS.md`](./AGENTS.md) (canonical architecture and engineering contract) and [`MEMORY.md`](./MEMORY.md) (living L0 project memory).
 
-Recordatorios clave:
-- **Idioma**: 100% en español (código, tests, UI, docs y commits).
-- **Open Source (MIT)**: cero datos personales, rutas locales absolutas o secretos en el repo; toda configuración de usuario vive en `~/.kleiber/`.
-- **Estándares**: TDD estricto, DDD + Hexagonal (dominio puro sin imports externos), SOLID y trinquete de cobertura.
-- **Puerta obligatoria**: ejecuta `sh .puerta` antes de commitear; usa `sh herramientas/commit-en-verde.sh "<mensaje>"` para commitear en `main`.
+Key reminders:
+- **Language**: English for all repo code, docs, UI, and commit messages.
+- **Open Source (MIT)**: zero personal data, absolute user paths, or secrets in Git; all local user state lives in `~/.kleiber/`.
+- **Standards**: strict TDD, DDD + Hexagonal (pure domain with zero external imports), SOLID, and coverage ratchets.
+- **Mandatory gate**: run `sh .puerta` before committing; use `sh herramientas/commit-en-verde.sh "<message>"` to commit and push to `main`.

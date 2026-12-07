@@ -1,27 +1,27 @@
-# Guía de contribución — Kleiber
+# Contributing to Kleiber
 
-Gracias por tu interés en contribuir a **Kleiber**. El proyecto mantiene estándares estrictos de ingeniería automatizados en `.puerta`.
+Thank you for your interest in contributing to **Kleiber**. This repository enforces strict engineering standards verified automatically by `.puerta` and GitHub Actions CI.
 
-## Idioma
+## Language
 
-Todo el código (módulos, tipos, funciones, pruebas), la interfaz de usuario, la documentación y los mensajes de commit deben escribirse en **español**.
+All public documentation, code, tests, UI copy, comments, and commit messages are written in **English**.
 
-## Reglas obligatorias
+## Mandatory Rules
 
-1. **TDD (test primero)**: no entra código de producción sin una prueba que lo haya pedido antes (rojo → verde → refactor).
-2. **DDD y Arquitectura Hexagonal**:
-   - Dependencias siempre hacia dentro: `interfaz`/`presentacion` → `aplicacion` → `dominio`.
-   - `dominio/` (tanto en Rust como en TypeScript) tiene **cero** importaciones de frameworks, I/O, base de datos o procesos externos.
-3. **SOLID y puertos estrechos**: toda integración externa (CLIs de agentes, SQLite, Git, sistema de ficheros) vive detrás de un puerto.
-4. **Trinquete de cobertura**: la cobertura de líneas y ramas declarada en la configuración nunca puede bajar. El código nuevo de dominio y aplicación debe aspirar al 100%.
-5. **Disciplina Open Source (cero fugas)**: nunca incluyas rutas locales absolutas de usuario, correos personales, nombres de repositorios privados ni credenciales en código, fixtures o documentación.
+1. **TDD (Test First)**: No production code without a failing test first (red → green → refactor).
+2. **DDD & Hexagonal Architecture**:
+   - Dependencies always point inward: `interfaces`/`presentation` → `application` → `domain`.
+   - Domain layers (in both Rust and TypeScript) must have **zero** imports of frameworks, I/O, databases, async runtimes, or external processes.
+3. **SOLID & Narrow Ports**: Every external integration (agent CLIs, SQLite, Git, filesystem, notifications) lives behind a narrow port trait/interface.
+4. **Coverage Ratchet**: Declared coverage thresholds in `vitest.config.ts` and `herramientas/puerta.sh` only go up. New code in domain and application layers should target 100% coverage.
+5. **Open-Source Hygiene (Zero Leaks)**: Never include personal absolute paths, private emails, private project names, or secrets in code, fixtures, or docs. All user-specific state belongs in `~/.kleiber/`.
 
-## Verificación antes de cada commit
+## Verification Before Committing
 
-Ejecuta siempre la puerta completa:
+Always run the full verification gate:
 
 ```bash
 sh .puerta
 ```
 
-Solo se aceptan cambios con la puerta en verde.
+Only changes that pass `.puerta` with exit code `0` are accepted.

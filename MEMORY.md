@@ -1,23 +1,24 @@
-# MEMORY.md — Memoria viva de Kleiber (L0)
+# MEMORY.md — Living Project Memory (L0)
 
-> Índice corto del estado actual del proyecto. Se actualiza al cerrar cada fase o hito relevante para que cualquier agente arranque desde 0 con contexto exacto.
+> Short index of Kleiber's current state. Keep concise (≤ 80 lines) so any agent starts from 0 with accurate context and minimal tokens.
 
-## Estado actual
+## Current State
 
-- **Último hito completado**: **Fase 1** — Cartera (proyectos Git + espacios sin código), Kanban unificado en SQLite (`~/.kleiber/kleiber.db`), importadores *one-shot* (`FEATURES.json` y tableros Markdown), editor de `MEMORY.md` L0 y exportador `kanban.md`.
-- **Siguiente fase**: **Fase 2** — Motor de sesiones dual (Conductor `xterm.js` + `tmux` y Orquestador `stream-json`), adaptadores CLI de Claude Pro (`CLAUDE_CONFIG_DIR`) y Antigravity (`agy`) detrás de `EjecutorAgente`, ensamblador de Paquete de Contexto desde 0, selector MCP mínimo e integración `rtk`.
-- **Rama principal**: `main` (trabajo directo a `main` validado por `.puerta`).
+- **Completed**: **Phase 0** (Tauri v2 + Rust + React 19 + Tailwind scaffold, public MIT repo `jarcos/kleiber`, CI, `.puerta`) and **Phase 1** (SQLite portfolio & unified Kanban in `~/.kleiber/kleiber.db`, Git + non-code projects, one-shot `FEATURES.json` / Markdown importers, L0 `MEMORY.md` editor, `kanban.md` exporter).
+- **Next**: **Phase 2** — Dual session engine (Conductor `xterm.js` + `tmux` and Orchestrator `stream-json`), Claude Pro (`CLAUDE_CONFIG_DIR`) & Antigravity (`agy`) CLI adapters behind an ACP-ready port, fresh-context Context Pack builder, Zero-Bloat MCP selector, and optional `rtk` integration.
+- **Main branch**: `main` (direct commits gated by `.puerta` + CI).
 
-## Decisiones activas
+## Active Decisions
 
-- **D1 — Nombre e idioma**: el proyecto se llama **Kleiber** (`Kleiber.app`) y todo el código, arquitectura, UI y documentación es 100% en español.
-- **D2 — Open Source desde el día 1**: repositorio público bajo licencia MIT (`jarcos/kleiber`); configuración personal desacoplada en `~/.kleiber/` y vigilada por `herramientas/comprobar-fugas.sh`.
-- **D3 — Fuente de verdad**: SQLite local (`~/.kleiber/kleiber.db`) + registros append-only `.jsonl` en `~/.kleiber/registros/` + exportación viva a `MEMORY.md` / `kanban.md`.
-- **D4 — Proveedores iniciales**: exclusivamente Claude Pro (`claude` CLI con `CLAUDE_CONFIG_DIR` configurable) y Google AI Pro (`agy` CLI), detrás del puerto `EjecutorAgente` preparado para ACP.
-- **D5 — Modo dual**: modo Conductor (`xterm.js` + `tmux`) y modo Orquestador (`stream-json` con tope estricto de reintentos y verificación por `.puerta`).
+- **D1 — Naming & Language**: Named **Kleiber** (`Kleiber.app`) after Carlos Kleiber. All repository documentation, commits, and future code/UI are in **English** for open-source accessibility.
+- **D2 — Open Source First (MIT)**: Public repo `jarcos/kleiber`; all personal paths, exclusions, databases, and logs live outside Git in `~/.kleiber/`, enforced by `herramientas/comprobar-fugas.sh`.
+- **D3 — Source of Truth**: Local SQLite (`~/.kleiber/kleiber.db`) + append-only `.jsonl` session logs (`~/.kleiber/logs/`) + live Markdown export (`MEMORY.md`, `kanban.md`).
+- **D4 — Providers**: Exclusively Claude Pro (`claude` CLI with configurable `CLAUDE_CONFIG_DIR`) and Google AI Pro (`agy` CLI), behind a narrow ACP-ready runner port.
+- **D5 — Dual Mode**: Interactive Conductor (`xterm.js` + `tmux`) and bounded autonomous Orchestrator (`stream-json` + `.puerta` verification).
 
-## Mapa de punteros
+## Pointers
 
-- Contrato de ingeniería y arquitectura: [`AGENTS.md`](./AGENTS.md)
-- Configuración de ejemplo para usuarios: [`ejemplo-configuracion.json`](./ejemplo-configuracion.json)
-- Puerta de verificación: [`.puerta`](./.puerta) y [`herramientas/puerta.sh`](./herramientas/puerta.sh)
+- Engineering contract: [`AGENTS.md`](./AGENTS.md)
+- Public overview & quickstart: [`README.md`](./README.md)
+- Sample local config: [`ejemplo-configuracion.json`](./ejemplo-configuracion.json)
+- Verification gate: [`.puerta`](./.puerta) and [`herramientas/puerta.sh`](./herramientas/puerta.sh)

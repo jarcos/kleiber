@@ -1,46 +1,44 @@
-# AGENTS.md — Contrato canónico de Kleiber
+# AGENTS.md — Canonical Engineering Contract for Kleiber
 
-Este documento es la fuente canónica de reglas de arquitectura e ingeniería para cualquier persona o agente IA que trabaje en **Kleiber**.
+This file is the canonical source of architecture and engineering rules for any human contributor or AI coding agent working on **Kleiber**.
 
-## Idioma y carácter Open Source
+## Language & Open-Source Policy
 
-- **100% en español**: nombres de módulos, tipos, métodos, pruebas, comentarios, UI, documentación y mensajes de commit.
-- **Repositorio público (licencia MIT)**: prohibido introducir rutas absolutas personales, correos privados, secretos, tokens o referencias a proyectos privados del usuario en código, pruebas o documentación. Todo dato específico del equipo del usuario vive en `~/.kleiber/`.
+- **English everywhere in the repo**: documentation, README, comments, commit messages, and new code/UI identifiers must be in English.
+- **Public repository (MIT License)**: never introduce absolute personal home paths, private emails, secrets, tokens, or references to private user projects in code, tests, or documentation. All machine-specific user configuration and data live outside Git in `~/.kleiber/`.
 
-## El contrato de ingeniería
+## The Engineering Contract
 
-Cuatro reglas verificables automáticamente en `.puerta`:
+Four rules verified automatically by `.puerta`:
 
-### 1. TDD — el test primero
-- Sin código de producción sin un test que lo pidiera antes (rojo → verde → refactor).
-- Los tests describen comportamiento, no detalles internos de implementación.
-- Un fallo reportado empieza siempre por un test que lo reproduce.
-- Nunca se commitea en rojo.
+### 1. TDD — Test First
+- No production code without a test asking for it first (red → green → refactor).
+- Tests specify behavior, not internal implementation details.
+- Every bug fix starts with a regression test reproducing the failure.
+- Never commit on red.
 
-### 2. DDD y Arquitectura Hexagonal — el dominio primero y aislado
-- Capas en Rust (`src-tauri/src/`): `dominio` / `aplicacion` / `infraestructura` / `interfaz`.
-- Capas en TypeScript (`src/`): `dominio` / `aplicacion` / `infraestructura` / `presentacion`.
-- Las dependencias apuntan siempre hacia dentro.
-- **Pureza verificada**: `dominio/` no importa frameworks (`tauri`, `react`, `@tauri-apps/*`), persistencia (`rusqlite`), runtimes asíncronos (`tokio`), ni I/O (`std::fs`, `std::process`, `std::net`).
-- Invariantes y comportamiento viven en el dominio (entidades, objetos de valor y servicios de dominio), nunca en modelos anémicos.
-- **Capa anticorrupción**: todo CLI externo (`claude`, `agy`, futuro `ACP`, `git`, `tmux`, `rtk`) vive detrás de un puerto estrecho en `aplicacion/puertos/`.
+### 2. DDD & Hexagonal Architecture — Domain First and Isolated
+- Dependencies always point inward (Interface/Presentation → Application → Domain).
+- **Verified purity**: the domain layer must never import frameworks (`tauri`, `react`, `@tauri-apps/*`), persistence (`rusqlite`), async runtimes (`tokio`), or I/O (`std::fs`, `std::process`, `std::net`, `std::env`).
+- Invariants and domain behavior belong in entities, value objects, and domain services — never anemic models.
+- **Anti-corruption layer**: all external CLIs (`claude`, `agy`, future `ACP`, `git`, `tmux`, `rtk`) live behind narrow ports in the application layer.
 
-### 3. SOLID — los cinco principios
-- **S**: Responsabilidad única.
-- **O**: Abierto/cerrado (nuevos proveedores de agentes o importadores se añaden como adaptadores sin editar el dominio).
-- **L**: Sustitución de Liskov en implementaciones de puertos.
-- **I**: Interfaces/traits estrechos y específicos.
-- **D**: Inversión de dependencias (cableado en la raíz de composición en `infraestructura`/`interfaz`).
+### 3. SOLID — All Five Principles
+- **S**: Single Responsibility.
+- **O**: Open/Closed (add new agent providers or importers as adapters without editing domain logic).
+- **L**: Liskov Substitution across port implementations.
+- **I**: Interface Segregation (small, focused traits/interfaces).
+- **D**: Dependency Inversion (wired only at the composition root).
 
-### 4. Cobertura — trinquete, no aspiración
-- Cada lenguaje declara su suelo real de cobertura en su configuración (`vitest.config.ts` y `herramientas/puerta.sh` con `cargo llvm-cov`).
-- El suelo **solo sube**. Bajarlo requiere decisión explícita y justificada.
-- El código nuevo en `dominio/` y `aplicacion/` debe cubrir sus ramas y errores críticos al 100%.
+### 4. Coverage — A Ratchet, Not an Aspiration
+- Coverage floors are declared in executable config (`vitest.config.ts` and `herramientas/puerta.sh` via `cargo llvm-cov`).
+- Floors **only go up**. Lowering a floor requires an explicit, justified decision.
+- New code in domain and application layers should cover all critical branches and error paths at 100%.
 
-## Puerta de verificación
+## Verification Gate
 
-El único criterio de «hecho» es ejecutar `sh .puerta` con código de salida `0`. Incluye:
-1. Comprobación de pureza DDD (`herramientas/comprobar-pureza.sh`).
-2. Guardia anti-fugas Open Source (`herramientas/comprobar-fugas.sh`).
-3. Formato, linter (`clippy`), pruebas y cobertura Rust (`cargo llvm-cov`).
-4. Comprobación de tipos TypeScript (`tsc --noEmit`), pruebas y cobertura (`vitest --coverage`) y build frontend (`vite build`).
+The only definition of "done" is `sh .puerta` exiting with code `0`:
+1. DDD purity check (`herramientas/comprobar-pureza.sh`).
+2. Open-source anti-leak guard (`herramientas/comprobar-fugas.sh`).
+3. Rust formatting (`rustfmt --check`), linter (`clippy -D warnings`), tests, and coverage (`cargo llvm-cov`).
+4. TypeScript typecheck (`tsc --noEmit`), tests + coverage (`vitest --coverage`), and production build (`vite build`).

@@ -1,57 +1,155 @@
-# Kleiber
+<div align="center">
+  <img src="./recursos/kleiber-icono.svg" alt="Kleiber logo" width="112" height="112" />
+  <h1>Kleiber</h1>
+  <p>
+    <strong>Local-first multi-agent project manager &amp; orchestrator built with Tauri v2.</strong><br />
+    Conduct <strong>Claude Code</strong> and <strong>Antigravity</strong> across all your projects from one Kanban, with fresh-context Markdown memory, smart model routing, and zero-bloat MCP injection.
+  </p>
 
-> Gestor de proyectos y orquestador multi-agente nativo en **Tauri v2**, nombrado en honor a Carlos Kleiber.
+  <p>
+    <a href="https://github.com/jarcos/kleiber/actions/workflows/ci.yml">
+      <img src="https://github.com/jarcos/kleiber/actions/workflows/ci.yml/badge.svg" alt="CI" />
+    </a>
+    <a href="./LICENSE">
+      <img src="https://img.shields.io/badge/license-MIT-amber.svg" alt="MIT License" />
+    </a>
+    <img src="https://img.shields.io/badge/Tauri-v2-24C8DB?logo=tauri&logoColor=white" alt="Tauri v2" />
+    <img src="https://img.shields.io/badge/Rust-1.80+-DEA584?logo=rust&logoColor=white" alt="Rust" />
+    <img src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black" alt="React 19" />
+  </p>
+</div>
 
-**Kleiber** reúne en un único puesto de mando local todos tus proyectos (repositorios Git y espacios de trabajo sin código), centraliza sus tableros Kanban, comparte memoria en archivos Markdown entre agentes de distintas suscripciones (**Claude Code** y **Antigravity**) y optimiza el consumo de tokens mediante sesiones limpias desde cero, enrutamiento inteligente de modelos y carga mínima de herramientas MCP.
+---
 
-## Pilares del diseño
+Named in honor of conductor **[Carlos Kleiber](https://en.wikipedia.org/wiki/Carlos_Kleiber)** — because orchestrating AI coding agents is about precision, timing, and knowing *which* instrument should play *when*, not throwing every model at maximum volume on every task.
 
-- **Multi-suscripción equilibrada**: orquesta sesiones sobre **Claude Pro** (`claude` CLI con perfil aislado `CLAUDE_CONFIG_DIR`) y **Google AI Pro** (`agy` CLI), repartiendo carga y permitiendo respaldo automático ante límites de cuota.
-- **Sesiones desde 0 con memoria en Markdown**: en lugar de arrastrar conversaciones kilométricas, cada tarea abre una sesión limpia alimentada por `AGENTS.md`, `MEMORY.md` y el paquete de contexto de la tarjeta.
-- **Kanban centralizado y foco**: SQLite local como única fuente de verdad (`~/.kleiber/kleiber.db`), con importadores puntuales para formatos existentes (`FEATURES.json`, tableros Markdown) y exportación viva a `.md`.
-- **Enrutamiento inteligente y ahorro de tokens**: selecciona proveedor, modelo y nivel de esfuerzo según la complejidad real de la tarea, inyecta únicamente los servidores MCP estrictamente necesarios y soporta compresión de terminal con `rtk`.
-- **Modo dual**: modo **Conductor** (terminal interactiva embebida sobre `tmux`) y modo **Orquestador** (ejecución autónoma estructurada con verificación objetiva mediante `.puerta`).
-- **Privacidad y Open Source por defecto**: toda la configuración personal, rutas locales, credenciales y registros viven fuera del repositorio en `~/.kleiber/`.
+## Why Kleiber?
 
-## Arquitectura
+Power users running AI coding agents across multiple projects quickly hit five walls:
 
-Kleiber sigue **DDD + Arquitectura Hexagonal + SOLID + TDD** con código y documentación 100% en español:
+1. **Fragmented boards** — `FEATURES.json` in one repo, `TABLERO.md` in another, stale `kanban.html` files everywhere, plus non-code projects (research, courses, ops) with no tracker at all.
+2. **Long-session token burn** — 1,500+ step chat threads re-send stale history on every turn, degrading reasoning and burning subscription quotas.
+3. **Overspending flagship models** — running top-tier reasoning models on boilerplate, copy edits, or mechanical tests when fast models finish them in seconds.
+4. **MCP context bloat** — connecting 4–5 global MCP servers can inject **30k–70k tokens** of tool schemas *before your first prompt*.
+5. **Subscription silos** — progress made in Claude Code is invisible to Antigravity (Google AI Pro) and vice versa, while hitting a rate limit forces manual switching.
 
-- `src-tauri/src/dominio/`: núcleo puro en Rust (cero dependencias de Tauri, SQLite, red o sistema de ficheros).
-- `src-tauri/src/aplicacion/`: casos de uso y puertos (`traits`).
-- `src-tauri/src/infraestructura/`: adaptadores concretos (SQLite, registros `.jsonl`, CLI de Claude y Antigravity, preparado para ACP, Git y `.puerta`).
-- `src-tauri/src/interfaz/`: comandos IPC de Tauri y barra de menús.
-- `src/`: interfaz en **React 19 + TypeScript + Tailwind CSS**, estructurada también en `dominio/`, `aplicacion/`, `infraestructura/` y `presentacion/`.
+**Kleiber** solves all five locally on your machine — no cloud backend, no telemetry, no lock-in.
 
-## Requisitos previos
+---
 
-- **Node.js** `>= 22` y **pnpm**
-- **Rust** estable (`rustup`, `cargo`, `clippy`, `rustfmt`, `llvm-tools-preview`)
-- **macOS** con Xcode Command Line Tools (`xcode-select --install`)
-- **tmux** (para sesiones interactivas persistentes)
-- Al menos un CLI de agente instalado y autenticado: `claude` y/o `agy`
+## Core Capabilities
 
-## Desarrollo local
+| Pillar | How Kleiber Handles It |
+|---|---|
+| **Unified Kanban + Focus Policy** | Single local SQLite source of truth (`~/.kleiber/kleiber.db`) for both **Git repositories** and **non-code workspaces**, enforcing a configurable focus cap (2–3 prioritized projects) while keeping the full portfolio indexed. |
+| **Fresh-Context Markdown Memory** | Every task starts from **0 conversation history**, fed by a deterministic Context Pack assembled from Git-auditable Markdown (`AGENTS.md`, L0 `MEMORY.md` ≤ 80 lines, decisions, and task spec) shared equally by Claude and Antigravity. |
+| **Dual-Subscription Smart Router** | Balances **Claude Pro** (`claude` CLI with isolated `CLAUDE_CONFIG_DIR`) and **Google AI Pro** (`agy` CLI), matching task complexity (`Light` / `Standard` / `Deep`) to the right model tier (`Hydrogen` / `Carbon` / `Neon` / `Sonnet` / `Opus`) with automatic quota failover. |
+| **Zero-Bloat MCP & CLI Compression** | Starts coding tasks with **0 MCP servers by default**, injecting only task-required servers via `--strict-mcp-config` / scoped profiles, and integrates optionally with [`rtk`](https://github.com/rtk-ai/rtk) (*Rust Token Killer*) to cut noisy shell output by 60–90%. |
+| **Conductor & Orchestrator Modes** | **Conductor mode**: embedded `xterm.js` over real `tmux` sessions (survives app restarts). **Orchestrator mode**: bounded autonomous execution over `stream-json` with deterministic verification gates (`.puerta`) and explicit human-decision blockers (`Esperando decisión`). |
+| **One-Shot Importers & Live Export** | Migrate existing `FEATURES.json` or Markdown Kanban boards idempotently with zero duplicates, edit `MEMORY.md` directly in-app, and export clean `kanban.md` snapshots on demand. |
+
+---
+
+## Architecture
+
+Kleiber is built strictly with **Domain-Driven Design (DDD)**, **Hexagonal Architecture (Ports & Adapters)**, **SOLID**, and **TDD** in both Rust and TypeScript:
+
+```mermaid
+flowchart TB
+    subgraph Interface["Interface / Presentation"]
+        UI["Tauri Webview (React 19 + TS + Tailwind)<br/>Cockpit · Unified Kanban · Portfolio & Memory"]
+        Tray["macOS Menu Bar / Tray<br/>Approvals & Active Sessions"]
+    end
+
+    subgraph Application["Application (Use Cases & Narrow Ports)"]
+        UC["Portfolio · Kanban · Context Pack · Smart Router · Session Runner"]
+    end
+
+    subgraph Domain["Domain (Pure Rust — 0 framework/IO imports)"]
+        D["Project & Focus Policy · Task & Dependency Graph<br/>Model Routing Policy · L0 Markdown Memory"]
+    end
+
+    subgraph Infrastructure["Infrastructure (Adapters / Anti-Corruption Layer)"]
+        SQLite["SQLite (~/.kleiber/kleiber.db) + Append-Only .jsonl Logs"]
+        Agents["Claude CLI · Antigravity CLI (agy) · ACP-Ready Port · tmux + rtk"]
+        Files["One-Shot Importers (FEATURES.json / MD) · MEMORY.md Store"]
+    end
+
+    UI --> Application
+    Tray --> Application
+    Application --> Domain
+    Application -.->|Traits / Ports| Infrastructure
+    Infrastructure -.->|Implements| Domain
+```
+
+### Privacy & Open-Source Hygiene by Design
+
+- **Zero personal data in Git**: All user paths, exclusions, CLI profiles, SQLite databases, and session logs live outside the repository in `~/.kleiber/`.
+- **Automated Anti-Leak Guard**: `herramientas/comprobar-fugas.sh` runs on every local gate and CI build to block accidental absolute home paths or API keys/tokens.
+- **Automated DDD Purity Check**: `herramientas/comprobar-pureza.sh` enforces zero framework, persistence, async runtime, or I/O imports inside `domain` layers.
+
+---
+
+## Quick Start
+
+### Prerequisites
+
+- **Node.js** `>= 22` and **pnpm** (`corepack enable`)
+- **Rust** stable toolchain (`rustup`, `cargo`, `clippy`, `rustfmt`, `llvm-tools-preview`)
+- **macOS** with Xcode Command Line Tools (`xcode-select --install`)
+- **tmux** (for persistent interactive sessions)
+- At least one authenticated agent CLI: `claude` and/or `agy`
+
+### Run Locally
 
 ```bash
-# Instalar dependencias frontend
+# 1. Clone the repository
+git clone https://github.com/jarcos/kleiber.git
+cd kleiber
+
+# 2. Install frontend dependencies
 pnpm install
 
-# Ejecutar la puerta completa (pureza DDD, anti-fugas, tests + cobertura Rust y TS, compilación)
+# 3. (Optional) Create your local configuration outside Git
+mkdir -p ~/.kleiber
+cp ejemplo-configuracion.json ~/.kleiber/configuracion.json
+
+# 4. Run the full quality gate (DDD purity, anti-leak guard, Rust & TS tests + coverage, build)
 sh .puerta
 
-# Arrancar la app en modo desarrollo
+# 5. Launch Kleiber in development mode
 pnpm tauri dev
 ```
 
-## Configuración local
+---
 
-La configuración personal no se versiona en Git. Copia [`ejemplo-configuracion.json`](./ejemplo-configuracion.json) a `~/.kleiber/configuracion.json` y adáptalo a tus rutas y perfiles locales.
+## Quality Gate (`.puerta`)
 
-## Contribuir
+Nothing ships on red. Running `sh .puerta` executes the entire verification pipeline:
 
-Lee [`CONTRIBUTING.md`](./CONTRIBUTING.md) y [`AGENTS.md`](./AGENTS.md) antes de abrir cambios. Toda contribución debe pasar `sh .puerta` en verde.
+1. **DDD Purity Check** — verifies zero external/framework imports inside Rust and TypeScript domain layers.
+2. **Open-Source Anti-Leak Guard** — blocks personal absolute paths and known secret/token patterns.
+3. **Rust Formatting & Linting** — `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`.
+4. **Rust Tests & Coverage Ratchet** — `cargo llvm-cov` (`>= 90%` lines, `>= 85%` regions).
+5. **TypeScript Types, Tests & Coverage Ratchet** — `tsc --noEmit` + `vitest run --coverage` (`>= 90%` lines/statements/functions, `>= 85%` branches).
+6. **Production Frontend Build** — `vite build`.
 
-## Licencia
+---
 
-[MIT](./LICENSE)
+## Roadmap
+
+- [x] **Phase 0 — Foundations & Open-Source Gate**: Tauri v2 + Rust + React 19 + Tailwind CSS scaffold, Hexagonal/DDD structure, CI on macOS & Linux, DDD purity check, anti-leak guard, and coverage ratchets.
+- [x] **Phase 1 — Portfolio, Unified Kanban & Shared Markdown Memory**: SQLite persistence (`~/.kleiber/kleiber.db`), Git + non-code project tracking, focus-cap policy, 6-column filterable Kanban with dependency & human-blocker invariants, idempotent one-shot importers (`FEATURES.json` & Markdown), L0 `MEMORY.md` editor, and `kanban.md` exporter.
+- [ ] **Phase 2 — Dual Session Engine & Smart Launcher**: `ClaudeCliAdapter` (isolated `CLAUDE_CONFIG_DIR` + `--strict-mcp-config`), `AgyCliAdapter` (Google AI Pro), ACP-ready `AgentRunner` port, Conductor mode (`xterm.js` + `tmux`), Orchestrator mode (`stream-json` + append-only `.jsonl` logs), deterministic Context Pack builder, Zero-Bloat MCP selector, and optional `rtk` integration.
+- [ ] **Phase 3 — Quota Balancing, Failover & macOS Tray**: Dual-subscription usage tracking, automatic rate-limit detection with Markdown handoff failover, post-session `.puerta` verification + automatic `MEMORY.md` updates, macOS Menu Bar approvals, and `⌘K` command palette.
+- [ ] **Phase 4 — Background Orchestrator & Self-Improvement Loop**: Bounded autonomous queue, execution telemetry per model/module, human-approved improvement proposals for routing rules and skills, `ntfy` mobile notifications, and portable `SKILL.md` sync.
+
+---
+
+## Contributing
+
+Contributions are very welcome! Please read [CONTRIBUTING.md](./CONTRIBUTING.md) and [AGENTS.md](./AGENTS.md) before opening a pull request. Every change must pass `sh .puerta` cleanly.
+
+## License
+
+Released under the [MIT License](./LICENSE).
