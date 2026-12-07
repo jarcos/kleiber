@@ -67,6 +67,22 @@ describe("TauriSystemAdapter", () => {
     await adapter.readMemory("p1");
     await adapter.saveMemory("p1", "# MEMORY");
     await adapter.exportKanban("p1");
+    await adapter.prepareTaskLaunch({
+      task_id: "t1",
+      mode: "conductor",
+      required_capabilities: [],
+      provider_override: null,
+    });
+    await adapter.launchTaskSession({
+      task_id: "t1",
+      mode: "orchestrator",
+      required_capabilities: [],
+      provider_override: null,
+    });
+    await adapter.listSessions("p1");
+    await adapter.readSessionLogs("sess-1", 50);
+    await adapter.tmuxCapturePane("kleiber-s1");
+    await adapter.tmuxSendKeys("kleiber-s1", "status");
 
     expect(call.mock.calls.map((c) => c[0])).toEqual([
       "cmd_list_projects",
@@ -81,6 +97,12 @@ describe("TauriSystemAdapter", () => {
       "cmd_read_memory",
       "cmd_save_memory",
       "cmd_export_kanban",
+      "cmd_prepare_task_launch",
+      "cmd_launch_task_session",
+      "cmd_list_sessions",
+      "cmd_read_session_logs",
+      "cmd_tmux_capture_pane",
+      "cmd_tmux_send_keys",
     ]);
   });
 });

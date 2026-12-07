@@ -16,6 +16,12 @@ import type {
   RegisterProjectCommand,
   Task,
 } from "../domain/portfolio";
+import type {
+  LaunchPlan,
+  LaunchTaskInput,
+  SessionLogEntry,
+  SessionRecord,
+} from "../domain/session";
 
 /** Narrow application port bridging the UI to Kleiber's Rust core. */
 export interface SystemPort {
@@ -43,4 +49,13 @@ export interface SystemPort {
   readMemory(projectId: string): Promise<MemoryDocument>;
   saveMemory(projectId: string, content: string): Promise<MemoryDocument>;
   exportKanban(projectId: string): Promise<string>;
+  prepareTaskLaunch(input: LaunchTaskInput): Promise<LaunchPlan>;
+  launchTaskSession(input: LaunchTaskInput): Promise<SessionRecord>;
+  listSessions(projectId?: string | null): Promise<SessionRecord[]>;
+  readSessionLogs(
+    sessionId: string,
+    maxEntries?: number,
+  ): Promise<SessionLogEntry[]>;
+  tmuxCapturePane(tmuxSession: string): Promise<string>;
+  tmuxSendKeys(tmuxSession: string, input: string): Promise<void>;
 }

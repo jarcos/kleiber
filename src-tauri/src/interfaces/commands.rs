@@ -10,17 +10,27 @@ use crate::application::kanban::{
 use crate::application::portfolio::{
     change_project_phase, list_projects, register_project, RegisterProjectCommand,
 };
-use crate::application::ports::{MemoryStore, TaskImporter};
+use crate::application::ports::{MemoryStore, RunnerResolver, SessionLogStore, TaskImporter};
+use crate::application::sessions::{
+    launch_task_session, list_sessions, prepare_task_launch, read_session_logs, LaunchPlan,
+    LaunchTaskInput, ProviderRuntimeSettings, SessionUseCaseContext,
+};
 use crate::application::system_health::{
     get_health_summary, recommend_model_for_task, HealthSummary,
 };
+use crate::domain::mcp::McpServerSpec;
 use crate::domain::memory::MemoryDocument;
 use crate::domain::project::{Project, ProjectPhase};
 use crate::domain::routing::{ModelRecommendation, ProviderProfile, TaskComplexity};
+use crate::domain::session::{SessionLogEntry, SessionRecord};
 use crate::domain::task::{KanbanStatus, NewTaskInput, Task};
+use crate::infrastructure::agents::executor::SystemProcessExecutor;
+use crate::infrastructure::agents::registry::AgentRunnerRegistry;
+use crate::infrastructure::agents::tmux::{capture_tmux_pane, send_tmux_keys};
 use crate::infrastructure::config::LocalConfig;
 use crate::infrastructure::importers::features_json::FeaturesJsonImporter;
 use crate::infrastructure::importers::markdown_kanban::MarkdownKanbanImporter;
+use crate::infrastructure::logs::jsonl_store::JsonlSessionLogStore;
 use crate::infrastructure::memory::fs_store::FsMemoryStore;
 use crate::infrastructure::persistence::sqlite::SqliteRepository;
 
@@ -35,28 +45,66 @@ pub enum ImportFormat {
 pub struct AppState {
     pub sqlite: Arc<SqliteRepository>,
     pub memory: Arc<dyn MemoryStore>,
+    pub logs: Arc<dyn SessionLogStore>,
+    pub runners: Arc<dyn RunnerResolver>,
     pub max_prioritized: usize,
     pub providers: Vec<ProviderProfile>,
+    pub provider_runtime: Vec<ProviderRuntimeSettings>,
+    pub mcp_catalog: Vec<McpServerSpec>,
+    pub use_rtk: bool,
 }
 
 impl AppState {
     pub fn from_config(cfg: &LocalConfig) -> Result<Self, String> {
         let sqlite = Arc::new(SqliteRepository::open_file(&cfg.database_path())?);
+        let logs = Arc::new(JsonlSessionLogStore::new(cfg.logs_dir()));
+        let runners = Arc::new(AgentRunnerRegistry::with_reference_adapters(
+            cfg.ephemeral_mcp_dir(),
+        ));
         Ok(Self {
             sqlite,
             memory: Arc::new(FsMemoryStore),
+            logs,
+            runners,
             max_prioritized: cfg.max_prioritized_projects,
             providers: cfg.providers.clone(),
+            provider_runtime: cfg.provider_runtime.clone(),
+            mcp_catalog: cfg.mcp_catalog.clone(),
+            use_rtk: cfg.use_rtk,
         })
     }
 
     #[cfg(test)]
     pub fn in_memory() -> Self {
+        let temp = std::env::temp_dir().join("kleiber-state-test");
+        let cfg = LocalConfig::default();
         Self {
             sqlite: Arc::new(SqliteRepository::in_memory().unwrap()),
             memory: Arc::new(FsMemoryStore),
-            max_prioritized: 3,
-            providers: ProviderProfile::default_reference_profiles(),
+            logs: Arc::new(JsonlSessionLogStore::new(temp.join("logs"))),
+            runners: Arc::new(AgentRunnerRegistry::with_reference_adapters(
+                temp.join("mcp"),
+            )),
+            max_prioritized: cfg.max_prioritized_projects,
+            providers: cfg.providers,
+            provider_runtime: cfg.provider_runtime,
+            mcp_catalog: cfg.mcp_catalog,
+            use_rtk: cfg.use_rtk,
+        }
+    }
+
+    pub fn session_context(&self) -> SessionUseCaseContext<'_> {
+        SessionUseCaseContext {
+            projects: self.sqlite.as_ref(),
+            tasks: self.sqlite.as_ref(),
+            memory: self.memory.as_ref(),
+            sessions: self.sqlite.as_ref(),
+            logs: self.logs.as_ref(),
+            runners: self.runners.as_ref(),
+            providers: &self.providers,
+            runtime_settings: &self.provider_runtime,
+            mcp_catalog: &self.mcp_catalog,
+            rtk_enabled: self.use_rtk,
         }
     }
 
@@ -200,16 +248,62 @@ pub fn cmd_export_kanban(state: State<'_, AppState>, project_id: String) -> Resu
     )
 }
 
+#[tauri::command]
+pub fn cmd_prepare_task_launch(
+    state: State<'_, AppState>,
+    input: LaunchTaskInput,
+) -> Result<LaunchPlan, String> {
+    let ctx = state.session_context();
+    prepare_task_launch(&ctx, &input)
+}
+
+#[tauri::command]
+pub fn cmd_launch_task_session(
+    state: State<'_, AppState>,
+    input: LaunchTaskInput,
+) -> Result<SessionRecord, String> {
+    let ctx = state.session_context();
+    launch_task_session(&ctx, &input)
+}
+
+#[tauri::command]
+pub fn cmd_list_sessions(
+    state: State<'_, AppState>,
+    project_id: Option<String>,
+) -> Result<Vec<SessionRecord>, String> {
+    list_sessions(state.sqlite.as_ref(), project_id.as_deref())
+}
+
+#[tauri::command]
+pub fn cmd_read_session_logs(
+    state: State<'_, AppState>,
+    session_id: String,
+    max_entries: Option<usize>,
+) -> Result<Vec<SessionLogEntry>, String> {
+    read_session_logs(state.logs.as_ref(), &session_id, max_entries.unwrap_or(100))
+}
+
+#[tauri::command]
+pub fn cmd_tmux_capture_pane(tmux_session: String) -> Result<String, String> {
+    capture_tmux_pane(&SystemProcessExecutor, &tmux_session)
+}
+
+#[tauri::command]
+pub fn cmd_tmux_send_keys(tmux_session: String, input: String) -> Result<(), String> {
+    send_tmux_keys(&SystemProcessExecutor, &tmux_session, &input)
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
 
     use super::*;
     use crate::domain::project::ProjectKind;
+    use crate::domain::session::ExecutionMode;
 
     #[test]
-    fn app_state_integrates_sqlite_importers_and_config() {
-        let dir = std::env::temp_dir().join("kleiber-cmd-en-integration");
+    fn app_state_integrates_sqlite_importers_and_launch_preview() {
+        let dir = std::env::temp_dir().join("kleiber-cmd-en-phase2");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 
@@ -249,10 +343,24 @@ mod tests {
             .unwrap();
         assert_eq!(res_md.imported, 1);
 
+        let ctx = state.session_context();
+        let plan = prepare_task_launch(
+            &ctx,
+            &LaunchTaskInput {
+                task_id: "p-int-f1".into(),
+                mode: ExecutionMode::Conductor,
+                required_capabilities: vec![],
+                provider_override: Some("claude-personal".into()),
+            },
+        )
+        .unwrap();
+        assert_eq!(plan.recommendation.provider_id, "claude-personal");
+        assert!(plan.command_preview.contains("--strict-mcp-config"));
+
         let cfg = LocalConfig {
             data_dir: dir.join("data").to_str().unwrap().to_string(),
             max_prioritized_projects: 2,
-            providers: ProviderProfile::default_reference_profiles(),
+            ..LocalConfig::default()
         };
         let file_state = AppState::from_config(&cfg).unwrap();
         assert_eq!(file_state.max_prioritized, 2);

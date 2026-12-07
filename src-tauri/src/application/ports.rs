@@ -1,5 +1,6 @@
 use crate::domain::project::Project;
 use crate::domain::routing::{ModelRecommendation, ProviderKind};
+use crate::domain::session::{ExecutionMode, SessionLogEntry, SessionRecord, SessionStatus};
 use crate::domain::task::{NewTaskInput, Task};
 
 /// Narrow persistence port for the project portfolio.
@@ -17,11 +18,15 @@ pub trait TaskRepository: Send + Sync {
     fn save(&self, task: &Task) -> Result<(), String>;
 }
 
-/// Narrow port for reading/writing MEMORY.md and exporting kanban.md.
+/// Narrow port for reading/writing MEMORY.md, detecting AGENTS.md, and exporting kanban.md.
 pub trait MemoryStore: Send + Sync {
     fn read_memory(&self, project_path: &str) -> Result<Option<String>, String>;
     fn save_memory(&self, project_path: &str, content: &str) -> Result<(), String>;
     fn save_kanban_md(&self, project_path: &str, content: &str) -> Result<String, String>;
+    fn has_agents_md(&self, project_path: &str) -> bool {
+        let _ = project_path;
+        false
+    }
 }
 
 /// Narrow port for one-shot importers (FEATURES.json, Markdown boards, etc.).
@@ -33,17 +38,65 @@ pub trait TaskImporter: Send + Sync {
     ) -> Result<Vec<NewTaskInput>, String>;
 }
 
+/// Concrete CLI command specification built by an agent adapter (inspectable and testable).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentCommandSpec {
+    pub program: String,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub working_dir: String,
+    pub command_preview: String,
+}
+
+/// Execution outcome produced by an agent adapter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionOutcome {
+    pub status: SessionStatus,
+    pub exit_code: Option<i32>,
+    pub tmux_session: Option<String>,
+    pub output_summary: String,
+    pub raw_lines: Vec<String>,
+}
+
 /// Fresh-context session launch request (compatible with CLI adapters, APIs, and future ACP).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionRequest {
+    pub session_id: String,
     pub working_dir: String,
+    pub mode: ExecutionMode,
     pub recommendation: ModelRecommendation,
     pub context_pack_md: String,
     pub allowed_mcps: Vec<String>,
+    pub rtk_enabled: bool,
+    pub provider_binary: Option<String>,
+    pub provider_config_dir: Option<String>,
 }
 
 /// Provider-agnostic runner port (Claude CLI, Antigravity CLI, Codex, OpenRouter, ACP, etc.).
 pub trait AgentRunner: Send + Sync {
     fn provider_kind(&self) -> ProviderKind;
-    fn launch_session(&self, request: &SessionRequest) -> Result<String, String>;
+    fn build_command(&self, request: &SessionRequest) -> Result<AgentCommandSpec, String>;
+    fn launch_session(&self, request: &SessionRequest) -> Result<SessionOutcome, String>;
+}
+
+/// Extensible registry resolving the concrete adapter for a given ProviderKind.
+pub trait RunnerResolver: Send + Sync {
+    fn resolve(&self, kind: &ProviderKind) -> Result<&dyn AgentRunner, String>;
+}
+
+/// Narrow persistence port for session metadata (full output lives in append-only `.jsonl`).
+pub trait SessionRepository: Send + Sync {
+    fn list(&self, project_id: Option<&str>) -> Result<Vec<SessionRecord>, String>;
+    fn save(&self, record: &SessionRecord) -> Result<(), String>;
+}
+
+/// Narrow append-only log store for structured session events (`.jsonl` on disk).
+pub trait SessionLogStore: Send + Sync {
+    fn log_path_for(&self, session_id: &str) -> String;
+    fn append(&self, session_id: &str, entry: &SessionLogEntry) -> Result<(), String>;
+    fn read_recent(
+        &self,
+        session_id: &str,
+        max_entries: usize,
+    ) -> Result<Vec<SessionLogEntry>, String>;
 }

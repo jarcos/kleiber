@@ -29,6 +29,12 @@ pub fn run() {
             interfaces::commands::cmd_read_memory,
             interfaces::commands::cmd_save_memory,
             interfaces::commands::cmd_export_kanban,
+            interfaces::commands::cmd_prepare_task_launch,
+            interfaces::commands::cmd_launch_task_session,
+            interfaces::commands::cmd_list_sessions,
+            interfaces::commands::cmd_read_session_logs,
+            interfaces::commands::cmd_tmux_capture_pane,
+            interfaces::commands::cmd_tmux_send_keys,
         ])
         .run(tauri::generate_context!())
         .expect("failed to launch Kleiber");

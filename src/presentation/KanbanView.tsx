@@ -23,6 +23,7 @@ interface KanbanViewProps {
   onMoveTask: (taskId: string, status: KanbanStatus) => Promise<void>;
   onBlockTask: (taskId: string, reason: string) => Promise<void>;
   onUnblockTask: (taskId: string) => Promise<void>;
+  onStartTask: (taskId: string) => Promise<void>;
   onImportTasks: (
     projectId: string,
     filePath: string,
@@ -41,6 +42,7 @@ export function KanbanView({
   onMoveTask,
   onBlockTask,
   onUnblockTask,
+  onStartTask,
   onImportTasks,
 }: KanbanViewProps) {
   const [title, setTitle] = useState("");
@@ -269,6 +271,16 @@ export function KanbanView({
                           </option>
                         ))}
                       </select>
+
+                      {task.status !== "done" && (
+                        <button
+                          type="button"
+                          onClick={() => onStartTask(task.id)}
+                          className="rounded bg-amber-500/20 px-2 py-0.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/30"
+                        >
+                          Start
+                        </button>
+                      )}
 
                       {task.blocked_by ? (
                         <button

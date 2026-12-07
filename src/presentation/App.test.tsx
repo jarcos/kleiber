@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { SystemPort } from "../application/systemPort";
 import type { Project, Task } from "../domain/portfolio";
+import type { SessionRecord } from "../domain/session";
 import { App } from "./App";
 
 function createInMemorySystem(): SystemPort {
@@ -30,6 +31,7 @@ function createInMemorySystem(): SystemPort {
       blocked_by: "Confirm schema",
     },
   ];
+  const sessions: SessionRecord[] = [];
   const memories = new Map<string, string>([
     ["p1", "# MEMORY.md — Alpha Project\n- Ready"],
   ]);
@@ -149,6 +151,71 @@ function createInMemorySystem(): SystemPort {
       };
     }),
     exportKanban: vi.fn().mockResolvedValue("~/Projects/alpha/kanban.md"),
+    prepareTaskLaunch: vi.fn().mockImplementation(async (input) => ({
+      project_id: "p1",
+      project_name: "Alpha Project",
+      working_dir: "~/Projects/alpha",
+      task_id: input.task_id,
+      task_title: "Define contract",
+      mode: input.mode,
+      recommendation: {
+        provider_id: input.provider_override ?? "claude-personal",
+        provider_name: "Claude Code (Claude Pro)",
+        provider_kind: "claude_cli",
+        model: "sonnet",
+        effort: "medium",
+        reason: "Balanced task",
+      },
+      mcp_selection: {
+        selected_servers: input.required_capabilities.length ? ["design-canvas"] : [],
+        omitted_servers: ["browser-automation", "messaging"],
+        estimated_tokens_saved: 38000,
+      },
+      context_pack: {
+        prompt_markdown: "# Fresh-Context Task Brief — Alpha Project",
+        estimated_tokens: 180,
+        l0_memory_lines: 2,
+        warnings: [],
+      },
+      rtk_enabled: true,
+      command_preview: "claude --model sonnet --strict-mcp-config ...",
+    })),
+    launchTaskSession: vi.fn().mockImplementation(async (input) => {
+      const record: SessionRecord = {
+        id: "sess-t1-1",
+        project_id: "p1",
+        task_id: input.task_id,
+        provider_id: input.provider_override ?? "claude-personal",
+        provider_name: "Claude Code (Claude Pro)",
+        provider_kind: "claude_cli",
+        model: "sonnet",
+        effort: "medium",
+        mode: input.mode,
+        status: "running",
+        allowed_mcps: [],
+        estimated_mcp_tokens_saved: 38000,
+        rtk_enabled: true,
+        log_path: "~/.kleiber/logs/sess-t1-1.jsonl",
+        tmux_session: "kleiber-sess-t1-1",
+        command_preview: "claude --model sonnet",
+        started_at_unix: 1000,
+        finished_at_unix: null,
+        exit_code: null,
+        output_summary: "Conductor session active in tmux",
+      };
+      sessions.push(record);
+      return record;
+    }),
+    listSessions: vi.fn().mockImplementation(async () => [...sessions]),
+    readSessionLogs: vi.fn().mockResolvedValue([
+      {
+        timestamp_unix: 1000,
+        stream: "system",
+        message: "Launching Claude Code (sonnet)",
+      },
+    ]),
+    tmuxCapturePane: vi.fn().mockResolvedValue("claude> Ready for input\n"),
+    tmuxSendKeys: vi.fn().mockResolvedValue(undefined),
   };
 }
 
@@ -230,6 +297,59 @@ describe("Kleiber App", () => {
     expect(
       await screen.findByText(/2 imported, 1 duplicates skipped/),
     ).toBeInTheDocument();
+  });
+
+  it("launches a fresh-context session via Smart Launcher and interacts with Conductor tmux", async () => {
+    const system = createInMemorySystem();
+    const user = userEvent.setup();
+
+    render(<App system={system} />);
+    await screen.findByText("Alpha Project");
+
+    await user.click(screen.getByRole("button", { name: "Unified Kanban" }));
+    await user.click(screen.getByRole("button", { name: "Start" }));
+
+    expect(
+      await screen.findByRole("dialog", { name: "Smart Task Launcher" }),
+    ).toBeInTheDocument();
+    expect(await screen.findByText(/rtk active/)).toBeInTheDocument();
+
+    await user.selectOptions(
+      screen.getByLabelText("Execution mode"),
+      "orchestrator",
+    );
+    await user.selectOptions(
+      screen.getByLabelText("Provider override"),
+      "claude-personal",
+    );
+    await user.type(
+      screen.getByPlaceholderText("e.g. design, browser"),
+      "design",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Launch Session" }));
+
+    expect(
+      await screen.findByText(/Session launched on Claude Code/),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Launching Claude Code \(sonnet\)/),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Refresh pane" }));
+    expect(
+      await screen.findByText(/Ready for input/),
+    ).toBeInTheDocument();
+
+    await user.type(
+      screen.getByPlaceholderText("Send input to tmux session..."),
+      "run tests",
+    );
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(system.tmuxSendKeys).toHaveBeenCalledWith(
+      "kleiber-sess-t1-1",
+      "run tests",
+    );
   });
 
   it("manages Portfolio, edits MEMORY.md, and exports kanban.md", async () => {

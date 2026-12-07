@@ -1,0 +1,98 @@
+import type {
+  ModelEffort,
+  ModelRecommendation,
+  ProviderKind,
+} from "./health";
+
+export type ExecutionMode = "conductor" | "orchestrator";
+
+export type SessionStatus =
+  | "running"
+  | "completed"
+  | "failed"
+  | "rate_limited";
+
+export interface McpSelection {
+  selected_servers: string[];
+  omitted_servers: string[];
+  estimated_tokens_saved: number;
+}
+
+export interface ContextPack {
+  prompt_markdown: string;
+  estimated_tokens: number;
+  l0_memory_lines: number;
+  warnings: string[];
+}
+
+export interface LaunchTaskInput {
+  task_id: string;
+  mode: ExecutionMode;
+  required_capabilities: string[];
+  provider_override: string | null;
+}
+
+export interface LaunchPlan {
+  project_id: string;
+  project_name: string;
+  working_dir: string;
+  task_id: string;
+  task_title: string;
+  mode: ExecutionMode;
+  recommendation: ModelRecommendation;
+  mcp_selection: McpSelection;
+  context_pack: ContextPack;
+  rtk_enabled: boolean;
+  command_preview: string;
+}
+
+export interface SessionRecord {
+  id: string;
+  project_id: string;
+  task_id: string;
+  provider_id: string;
+  provider_name: string;
+  provider_kind: ProviderKind;
+  model: string;
+  effort: ModelEffort;
+  mode: ExecutionMode;
+  status: SessionStatus;
+  allowed_mcps: string[];
+  estimated_mcp_tokens_saved: number;
+  rtk_enabled: boolean;
+  log_path: string;
+  tmux_session: string | null;
+  command_preview: string;
+  started_at_unix: number;
+  finished_at_unix: number | null;
+  exit_code: number | null;
+  output_summary: string;
+}
+
+export interface SessionLogEntry {
+  timestamp_unix: number;
+  stream: string;
+  message: string;
+}
+
+export function executionModeLabel(mode: ExecutionMode): string {
+  switch (mode) {
+    case "conductor":
+      return "Conductor (tmux)";
+    case "orchestrator":
+      return "Orchestrator (stream-json)";
+  }
+}
+
+export function sessionStatusLabel(status: SessionStatus): string {
+  switch (status) {
+    case "running":
+      return "Running";
+    case "completed":
+      return "Completed";
+    case "failed":
+      return "Failed";
+    case "rate_limited":
+      return "Rate Limited";
+  }
+}

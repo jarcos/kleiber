@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::application::portfolio::DEFAULT_MAX_PRIORITIZED;
+use crate::application::sessions::ProviderRuntimeSettings;
+use crate::domain::mcp::{McpServerSpec, ZeroBloatMcpSelector};
 use crate::domain::routing::ProviderProfile;
 
 /// User-local configuration stored outside Git in `~/.kleiber/config.json`.
@@ -16,6 +18,12 @@ pub struct LocalConfig {
     pub max_prioritized_projects: usize,
     #[serde(default = "ProviderProfile::default_reference_profiles")]
     pub providers: Vec<ProviderProfile>,
+    #[serde(default = "default_runtime_settings")]
+    pub provider_runtime: Vec<ProviderRuntimeSettings>,
+    #[serde(default = "ZeroBloatMcpSelector::default_catalog")]
+    pub mcp_catalog: Vec<McpServerSpec>,
+    #[serde(default = "default_rtk_enabled")]
+    pub use_rtk: bool,
 }
 
 fn default_data_dir() -> String {
@@ -26,12 +34,34 @@ fn default_max_prioritized() -> usize {
     DEFAULT_MAX_PRIORITIZED
 }
 
+fn default_rtk_enabled() -> bool {
+    true
+}
+
+fn default_runtime_settings() -> Vec<ProviderRuntimeSettings> {
+    vec![
+        ProviderRuntimeSettings {
+            provider_id: "claude-personal".to_string(),
+            binary: Some("claude".to_string()),
+            config_dir: Some("~/.claude-personal".to_string()),
+        },
+        ProviderRuntimeSettings {
+            provider_id: "antigravity".to_string(),
+            binary: Some("agy".to_string()),
+            config_dir: None,
+        },
+    ]
+}
+
 impl Default for LocalConfig {
     fn default() -> Self {
         Self {
             data_dir: default_data_dir(),
             max_prioritized_projects: default_max_prioritized(),
             providers: ProviderProfile::default_reference_profiles(),
+            provider_runtime: default_runtime_settings(),
+            mcp_catalog: ZeroBloatMcpSelector::default_catalog(),
+            use_rtk: default_rtk_enabled(),
         }
     }
 }
@@ -65,6 +95,14 @@ impl LocalConfig {
     pub fn database_path(&self) -> PathBuf {
         expand_user_path(&self.data_dir).join("kleiber.db")
     }
+
+    pub fn logs_dir(&self) -> PathBuf {
+        expand_user_path(&self.data_dir).join("logs")
+    }
+
+    pub fn ephemeral_mcp_dir(&self) -> PathBuf {
+        expand_user_path(&self.data_dir).join("tmp-mcp")
+    }
 }
 
 #[cfg(test)]
@@ -77,7 +115,10 @@ mod tests {
         assert_eq!(cfg.data_dir, "~/.kleiber");
         assert_eq!(cfg.max_prioritized_projects, 3);
         assert_eq!(cfg.providers.len(), 2);
+        assert!(cfg.use_rtk);
         assert!(cfg.database_path().ends_with("kleiber.db"));
+        assert!(cfg.logs_dir().ends_with("logs"));
+        assert!(cfg.ephemeral_mcp_dir().ends_with("tmp-mcp"));
     }
 
     #[test]
@@ -87,12 +128,13 @@ mod tests {
         let file = dir.join("config.json");
         fs::write(
             &file,
-            r#"{"dataDir":"~/.kleiber-test","maxPrioritizedProjects":2}"#,
+            r#"{"dataDir":"~/.kleiber-test","maxPrioritizedProjects":2,"useRtk":false}"#,
         )
         .unwrap();
 
         let cfg = LocalConfig::load_from(&file);
         assert_eq!(cfg.max_prioritized_projects, 2);
+        assert!(!cfg.use_rtk);
         assert!(expand_user_path("~/demo").ends_with("demo"));
         assert_eq!(expand_user_path("relative/a"), PathBuf::from("relative/a"));
 

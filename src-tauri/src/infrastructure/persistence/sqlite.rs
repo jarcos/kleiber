@@ -4,12 +4,13 @@ use std::sync::Mutex;
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
-use crate::application::ports::{ProjectRepository, TaskRepository};
+use crate::application::ports::{ProjectRepository, SessionRepository, TaskRepository};
 use crate::domain::project::{Project, ProjectKind, ProjectPhase};
-use crate::domain::routing::TaskComplexity;
+use crate::domain::routing::{ModelEffort, ProviderKind, TaskComplexity};
+use crate::domain::session::{ExecutionMode, SessionRecord, SessionStatus};
 use crate::domain::task::{KanbanStatus, NewTaskInput, Task, TaskPriority};
 
-/// SQLite adapter acting as single source of truth for projects and Kanban tasks.
+/// SQLite adapter acting as single source of truth for projects, tasks, and session metadata.
 pub struct SqliteRepository {
     conn: Mutex<Connection>,
 }
@@ -36,9 +37,39 @@ struct RawTaskRow {
     blocked_by: Option<String>,
 }
 
+struct RawSessionRow {
+    id: String,
+    project_id: String,
+    task_id: String,
+    provider_id: String,
+    provider_name: String,
+    provider_kind: String,
+    model: String,
+    effort: String,
+    mode: String,
+    status: String,
+    allowed_mcps_json: String,
+    estimated_mcp_tokens_saved: u32,
+    rtk_enabled: bool,
+    log_path: String,
+    tmux_session: Option<String>,
+    command_preview: String,
+    started_at_unix: u64,
+    finished_at_unix: Option<u64>,
+    exit_code: Option<i32>,
+    output_summary: String,
+}
+
 const SELECT_TASKS: &str = "SELECT id, project_id, external_code, title, description, status,
             priority, complexity, verification_command, depends_on_json, blocked_by
      FROM tasks";
+
+const SELECT_SESSIONS: &str =
+    "SELECT id, project_id, task_id, provider_id, provider_name, provider_kind, model,
+            effort, mode, status, allowed_mcps_json, estimated_mcp_tokens_saved, rtk_enabled,
+            log_path, tmux_session, command_preview, started_at_unix, finished_at_unix,
+            exit_code, output_summary
+     FROM sessions";
 
 impl SqliteRepository {
     pub fn open_file(path: &Path) -> Result<Self, String> {
@@ -81,6 +112,31 @@ impl SqliteRepository {
                  depends_on_json TEXT NOT NULL,
                  blocked_by TEXT,
                  FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
+             );
+
+             CREATE TABLE IF NOT EXISTS sessions (
+                 id TEXT PRIMARY KEY,
+                 project_id TEXT NOT NULL,
+                 task_id TEXT NOT NULL,
+                 provider_id TEXT NOT NULL,
+                 provider_name TEXT NOT NULL,
+                 provider_kind TEXT NOT NULL,
+                 model TEXT NOT NULL,
+                 effort TEXT NOT NULL,
+                 mode TEXT NOT NULL,
+                 status TEXT NOT NULL,
+                 allowed_mcps_json TEXT NOT NULL,
+                 estimated_mcp_tokens_saved INTEGER NOT NULL,
+                 rtk_enabled INTEGER NOT NULL,
+                 log_path TEXT NOT NULL,
+                 tmux_session TEXT,
+                 command_preview TEXT NOT NULL,
+                 started_at_unix INTEGER NOT NULL,
+                 finished_at_unix INTEGER,
+                 exit_code INTEGER,
+                 output_summary TEXT NOT NULL,
+                 FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE,
+                 FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE CASCADE
              );",
         )
         .map_err(|e| format!("SQLite schema migration failed: {e}"))?;
@@ -153,6 +209,62 @@ impl SqliteRepository {
             blocked_by: raw.blocked_by,
         })
         .map_err(|e| e.to_string())
+    }
+
+    fn read_session_row(row: &Row<'_>) -> rusqlite::Result<RawSessionRow> {
+        Ok(RawSessionRow {
+            id: row.get(0)?,
+            project_id: row.get(1)?,
+            task_id: row.get(2)?,
+            provider_id: row.get(3)?,
+            provider_name: row.get(4)?,
+            provider_kind: row.get(5)?,
+            model: row.get(6)?,
+            effort: row.get(7)?,
+            mode: row.get(8)?,
+            status: row.get(9)?,
+            allowed_mcps_json: row.get(10)?,
+            estimated_mcp_tokens_saved: row.get(11)?,
+            rtk_enabled: row.get::<_, i64>(12)? != 0,
+            log_path: row.get(13)?,
+            tmux_session: row.get(14)?,
+            command_preview: row.get(15)?,
+            started_at_unix: row.get(16)?,
+            finished_at_unix: row.get(17)?,
+            exit_code: row.get(18)?,
+            output_summary: row.get(19)?,
+        })
+    }
+
+    fn to_session(raw: RawSessionRow) -> Result<SessionRecord, String> {
+        let provider_kind: ProviderKind = Self::decode_enum(&raw.provider_kind)?;
+        let effort: ModelEffort = Self::decode_enum(&raw.effort)?;
+        let mode: ExecutionMode = Self::decode_enum(&raw.mode)?;
+        let status: SessionStatus = Self::decode_enum(&raw.status)?;
+        let allowed_mcps: Vec<String> =
+            serde_json::from_str(&raw.allowed_mcps_json).map_err(|e| e.to_string())?;
+        Ok(SessionRecord {
+            id: raw.id,
+            project_id: raw.project_id,
+            task_id: raw.task_id,
+            provider_id: raw.provider_id,
+            provider_name: raw.provider_name,
+            provider_kind,
+            model: raw.model,
+            effort,
+            mode,
+            status,
+            allowed_mcps,
+            estimated_mcp_tokens_saved: raw.estimated_mcp_tokens_saved,
+            rtk_enabled: raw.rtk_enabled,
+            log_path: raw.log_path,
+            tmux_session: raw.tmux_session,
+            command_preview: raw.command_preview,
+            started_at_unix: raw.started_at_unix,
+            finished_at_unix: raw.finished_at_unix,
+            exit_code: raw.exit_code,
+            output_summary: raw.output_summary,
+        })
     }
 }
 
@@ -272,12 +384,76 @@ impl TaskRepository for SqliteRepository {
     }
 }
 
+impl SessionRepository for SqliteRepository {
+    fn list(&self, project_id: Option<&str>) -> Result<Vec<SessionRecord>, String> {
+        let conn = self.conn.lock().unwrap();
+        let rows: Vec<RawSessionRow> = match project_id {
+            Some(pid) => conn
+                .prepare(&format!("{SELECT_SESSIONS} WHERE project_id = ?1"))
+                .and_then(|mut s| s.query_map([pid], Self::read_session_row)?.collect())
+                .map_err(|e| e.to_string())?,
+            None => conn
+                .prepare(SELECT_SESSIONS)
+                .and_then(|mut s| s.query_map([], Self::read_session_row)?.collect())
+                .map_err(|e| e.to_string())?,
+        };
+        rows.into_iter().map(Self::to_session).collect()
+    }
+
+    fn save(&self, record: &SessionRecord) -> Result<(), String> {
+        let conn = self.conn.lock().unwrap();
+        let provider_kind = Self::encode_enum(&record.provider_kind)?;
+        let effort = Self::encode_enum(&record.effort)?;
+        let mode = Self::encode_enum(&record.mode)?;
+        let status = Self::encode_enum(&record.status)?;
+        let mcps_json = serde_json::to_string(&record.allowed_mcps).map_err(|e| e.to_string())?;
+
+        conn.execute(
+            "INSERT INTO sessions (
+                 id, project_id, task_id, provider_id, provider_name, provider_kind, model,
+                 effort, mode, status, allowed_mcps_json, estimated_mcp_tokens_saved, rtk_enabled,
+                 log_path, tmux_session, command_preview, started_at_unix, finished_at_unix,
+                 exit_code, output_summary
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
+             ON CONFLICT(id) DO UPDATE SET
+                 status = excluded.status,
+                 finished_at_unix = excluded.finished_at_unix,
+                 exit_code = excluded.exit_code,
+                 output_summary = excluded.output_summary",
+            params![
+                record.id,
+                record.project_id,
+                record.task_id,
+                record.provider_id,
+                record.provider_name,
+                provider_kind,
+                record.model,
+                effort,
+                mode,
+                status,
+                mcps_json,
+                record.estimated_mcp_tokens_saved,
+                i64::from(record.rtk_enabled),
+                record.log_path,
+                record.tmux_session,
+                record.command_preview,
+                record.started_at_unix,
+                record.finished_at_unix,
+                record.exit_code,
+                record.output_summary,
+            ],
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn persists_and_loads_projects_and_tasks_in_sqlite() {
+    fn persists_and_loads_projects_tasks_and_sessions_in_sqlite() {
         let repo = SqliteRepository::in_memory().unwrap();
         let project = Project::new(
             "demo-proj",
@@ -330,6 +506,37 @@ mod tests {
         assert!(TaskRepository::find_by_id(&repo, "other")
             .unwrap()
             .is_none());
+
+        let session = SessionRecord {
+            id: "sess-1".into(),
+            project_id: "demo-proj".into(),
+            task_id: "t1".into(),
+            provider_id: "claude-personal".into(),
+            provider_name: "Claude Code".into(),
+            provider_kind: ProviderKind::ClaudeCli,
+            model: "sonnet".into(),
+            effort: ModelEffort::Medium,
+            mode: ExecutionMode::Conductor,
+            status: SessionStatus::Running,
+            allowed_mcps: vec![],
+            estimated_mcp_tokens_saved: 38_000,
+            rtk_enabled: true,
+            log_path: "~/.kleiber/logs/sess-1.jsonl".into(),
+            tmux_session: Some("kleiber-sess-1".into()),
+            command_preview: "claude --model sonnet".into(),
+            started_at_unix: 1000,
+            finished_at_unix: None,
+            exit_code: None,
+            output_summary: "Active".into(),
+        };
+        SessionRepository::save(&repo, &session).unwrap();
+        assert_eq!(SessionRepository::list(&repo, None).unwrap().len(), 1);
+        assert_eq!(
+            SessionRepository::list(&repo, Some("demo-proj"))
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     #[test]

@@ -1,0 +1,250 @@
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use crate::application::ports::{AgentCommandSpec, AgentRunner, SessionOutcome, SessionRequest};
+use crate::domain::routing::{ModelEffort, ProviderKind};
+use crate::domain::session::{ExecutionMode, SessionStatus};
+use crate::infrastructure::agents::executor::{
+    format_command_preview, ProcessExecutor, SystemProcessExecutor,
+};
+use crate::infrastructure::agents::tmux::wrap_in_tmux_command;
+use crate::infrastructure::config::expand_user_path;
+
+/// Reference adapter for Claude Code CLI with isolated `CLAUDE_CONFIG_DIR`
+/// and strict zero-bloat `--strict-mcp-config`.
+pub struct ClaudeCliAdapter {
+    executor: Arc<dyn ProcessExecutor>,
+    temp_dir: PathBuf,
+}
+
+impl ClaudeCliAdapter {
+    pub fn new(temp_dir: PathBuf) -> Self {
+        Self::with_executor(Arc::new(SystemProcessExecutor), temp_dir)
+    }
+
+    pub fn with_executor(executor: Arc<dyn ProcessExecutor>, temp_dir: PathBuf) -> Self {
+        Self { executor, temp_dir }
+    }
+
+    fn effort_flag(effort: ModelEffort) -> &'static str {
+        match effort {
+            ModelEffort::Low => "low",
+            ModelEffort::Medium => "medium",
+            ModelEffort::High => "high",
+        }
+    }
+
+    fn write_ephemeral_mcp_config(&self, session_id: &str) -> Result<PathBuf, String> {
+        fs::create_dir_all(&self.temp_dir)
+            .map_err(|e| format!("failed to prepare ephemeral mcp dir: {e}"))?;
+        let path = self.temp_dir.join(format!("mcp-{session_id}.json"));
+        // Minimal empty config guarantees zero global MCP bloat when no MCP is requested.
+        fs::write(&path, r#"{"mcpServers":{}}"#)
+            .map_err(|e| format!("failed to write ephemeral mcp config: {e}"))?;
+        Ok(path)
+    }
+}
+
+impl AgentRunner for ClaudeCliAdapter {
+    fn provider_kind(&self) -> ProviderKind {
+        ProviderKind::ClaudeCli
+    }
+
+    fn build_command(&self, request: &SessionRequest) -> Result<AgentCommandSpec, String> {
+        let program = request
+            .provider_binary
+            .clone()
+            .unwrap_or_else(|| "claude".to_string());
+
+        let mut env = Vec::new();
+        if let Some(cfg_dir) = &request.provider_config_dir {
+            env.push((
+                "CLAUDE_CONFIG_DIR".to_string(),
+                expand_user_path(cfg_dir).display().to_string(),
+            ));
+        }
+
+        let mut args = vec![
+            "--model".to_string(),
+            request.recommendation.model.clone(),
+            "--effort".to_string(),
+            Self::effort_flag(request.recommendation.effort).to_string(),
+        ];
+
+        // Zero-bloat MCP enforcement when 0 MCPs are required for the task
+        if request.allowed_mcps.is_empty() {
+            let mcp_path = self.write_ephemeral_mcp_config(&request.session_id)?;
+            args.push("--strict-mcp-config".to_string());
+            args.push("--mcp-config".to_string());
+            args.push(mcp_path.display().to_string());
+        }
+
+        match request.mode {
+            ExecutionMode::Orchestrator => {
+                args.push("-p".to_string());
+                args.push(request.context_pack_md.clone());
+                args.push("--output-format".to_string());
+                args.push("stream-json".to_string());
+                args.push("--verbose".to_string());
+            }
+            ExecutionMode::Conductor => {
+                args.push(request.context_pack_md.clone());
+            }
+        }
+
+        let command_preview = format_command_preview(&env, &program, &args);
+        Ok(AgentCommandSpec {
+            program,
+            args,
+            env,
+            working_dir: request.working_dir.clone(),
+            command_preview,
+        })
+    }
+
+    fn launch_session(&self, request: &SessionRequest) -> Result<SessionOutcome, String> {
+        let base_spec = self.build_command(request)?;
+        match request.mode {
+            ExecutionMode::Conductor => {
+                let (tmux_name, wrapped) = wrap_in_tmux_command(&request.session_id, &base_spec);
+                let out = self.executor.execute(&wrapped)?;
+                if out.exit_code == 0 {
+                    Ok(SessionOutcome {
+                        status: SessionStatus::Running,
+                        exit_code: None,
+                        tmux_session: Some(tmux_name.clone()),
+                        output_summary: format!("Conductor session active in tmux '{tmux_name}'."),
+                        raw_lines: vec![format!("Started tmux session {tmux_name}")],
+                    })
+                } else {
+                    Ok(SessionOutcome {
+                        status: SessionStatus::Failed,
+                        exit_code: Some(out.exit_code),
+                        tmux_session: None,
+                        output_summary: out.stderr.trim().to_string(),
+                        raw_lines: vec![out.stderr],
+                    })
+                }
+            }
+            ExecutionMode::Orchestrator => {
+                let out = self.executor.execute(&base_spec)?;
+                let mut raw_lines: Vec<String> = out
+                    .stdout
+                    .lines()
+                    .chain(out.stderr.lines())
+                    .map(|l| l.to_string())
+                    .filter(|l| !l.trim().is_empty())
+                    .collect();
+                if raw_lines.is_empty() {
+                    raw_lines.push("(no output)".to_string());
+                }
+                let summary = raw_lines.last().cloned().unwrap_or_default();
+                let status = if out.exit_code == 0 {
+                    SessionStatus::Completed
+                } else {
+                    SessionStatus::Failed
+                };
+                Ok(SessionOutcome {
+                    status,
+                    exit_code: Some(out.exit_code),
+                    tmux_session: None,
+                    output_summary: summary,
+                    raw_lines,
+                })
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::routing::ModelRecommendation;
+    use crate::infrastructure::agents::executor::ProcessOutput;
+
+    struct StubExec {
+        exit_code: i32,
+        stdout: String,
+        stderr: String,
+    }
+    impl ProcessExecutor for StubExec {
+        fn execute(&self, _: &AgentCommandSpec) -> Result<ProcessOutput, String> {
+            Ok(ProcessOutput {
+                exit_code: self.exit_code,
+                stdout: self.stdout.clone(),
+                stderr: self.stderr.clone(),
+            })
+        }
+    }
+
+    fn sample_request(mode: ExecutionMode) -> SessionRequest {
+        SessionRequest {
+            session_id: "test-claude".into(),
+            working_dir: "~/Projects/demo".into(),
+            mode,
+            recommendation: ModelRecommendation {
+                provider_id: "claude-personal".into(),
+                provider_name: "Claude Code".into(),
+                provider_kind: ProviderKind::ClaudeCli,
+                model: "opus".into(),
+                effort: ModelEffort::High,
+                reason: "Deep task".into(),
+            },
+            context_pack_md: "# Brief".into(),
+            allowed_mcps: vec![],
+            rtk_enabled: true,
+            provider_binary: None,
+            provider_config_dir: Some("~/.claude-personal".into()),
+        }
+    }
+
+    #[test]
+    fn builds_strict_zero_bloat_claude_command_and_launches_both_modes() {
+        let dir = std::env::temp_dir().join("kleiber-claude-adapter-test");
+        let adapter = ClaudeCliAdapter::with_executor(
+            Arc::new(StubExec {
+                exit_code: 0,
+                stdout: "{\"type\":\"result\",\"text\":\"done\"}\n".into(),
+                stderr: String::new(),
+            }),
+            dir.clone(),
+        );
+        assert_eq!(adapter.provider_kind(), ProviderKind::ClaudeCli);
+
+        let orch_req = sample_request(ExecutionMode::Orchestrator);
+        let spec = adapter.build_command(&orch_req).unwrap();
+        assert_eq!(spec.program, "claude");
+        assert!(spec.args.contains(&"--strict-mcp-config".to_string()));
+        assert!(spec.args.contains(&"stream-json".to_string()));
+        assert_eq!(spec.env[0].0, "CLAUDE_CONFIG_DIR");
+
+        let orch_out = adapter.launch_session(&orch_req).unwrap();
+        assert_eq!(orch_out.status, SessionStatus::Completed);
+        assert_eq!(orch_out.exit_code, Some(0));
+
+        let cond_req = sample_request(ExecutionMode::Conductor);
+        let cond_out = adapter.launch_session(&cond_req).unwrap();
+        assert_eq!(cond_out.status, SessionStatus::Running);
+        assert!(cond_out.tmux_session.is_some());
+
+        let failing = ClaudeCliAdapter::with_executor(
+            Arc::new(StubExec {
+                exit_code: 1,
+                stdout: String::new(),
+                stderr: "tmux error".into(),
+            }),
+            dir.clone(),
+        );
+        assert_eq!(
+            failing.launch_session(&cond_req).unwrap().status,
+            SessionStatus::Failed
+        );
+        assert_eq!(
+            failing.launch_session(&orch_req).unwrap().status,
+            SessionStatus::Failed
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

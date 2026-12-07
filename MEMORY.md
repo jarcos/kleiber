@@ -4,8 +4,8 @@
 
 ## Current State
 
-- **Completed**: **Phase 0** (Tauri v2 + Rust + React 19 + Tailwind scaffold, public MIT repo `jarcos/kleiber`, CI, `.gate`) and **Phase 1** (SQLite portfolio & unified Kanban in `~/.kleiber/kleiber.db`, Git + non-code projects, one-shot `FEATURES.json` / Markdown importers, L0 `MEMORY.md` editor, `kanban.md` exporter).
-- **Next**: **Phase 2** — Dual session engine (Conductor `xterm.js` + `tmux` and Orchestrator `stream-json`), Claude Pro (`CLAUDE_CONFIG_DIR`) & Antigravity (`agy`) CLI adapters behind an ACP-ready port, fresh-context Context Pack builder, Zero-Bloat MCP selector, and optional `rtk` integration.
+- **Completed**: **Phase 0** (Tauri v2 + Rust + React 19 + Tailwind scaffold, public MIT repo `jarcos/kleiber`, CI, `.gate`), **Phase 1** (SQLite portfolio & unified Kanban in `~/.kleiber/kleiber.db`, Git + non-code projects, one-shot `FEATURES.json` / Markdown importers, L0 `MEMORY.md` editor, `kanban.md` exporter), and **Phase 2** (provider-agnostic `AgentRunnerRegistry` with `ClaudeCliAdapter` + `AgyCliAdapter` reference adapters, fresh-context `ContextPackBuilder`, `ZeroBloatMcpSelector`, `rtk` integration, append-only `.jsonl` session logs, Conductor `tmux` / Orchestrator `stream-json` modes, Smart Launcher modal, and Sessions inspector).
+- **Next**: **Phase 3** — Multi-subscription quota accounting & automatic rate-limit handoff failover, post-session `.gate` verification + automatic `MEMORY.md` updates, macOS Menu Bar approvals, and `⌘K` command palette.
 - **Main branch**: `main` (direct commits gated by `.gate` + CI).
 
 ## Active Decisions

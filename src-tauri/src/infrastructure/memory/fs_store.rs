@@ -34,6 +34,10 @@ impl MemoryStore for FsMemoryStore {
             .map_err(|e| format!("failed to export '{}': {e}", path.display()))?;
         Ok(path.display().to_string())
     }
+
+    fn has_agents_md(&self, project_path: &str) -> bool {
+        expand_user_path(project_path).join("AGENTS.md").exists()
+    }
 }
 
 #[cfg(test)]

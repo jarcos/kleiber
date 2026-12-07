@@ -18,6 +18,12 @@ import type {
   RegisterProjectCommand,
   Task,
 } from "../domain/portfolio";
+import type {
+  LaunchPlan,
+  LaunchTaskInput,
+  SessionLogEntry,
+  SessionRecord,
+} from "../domain/session";
 
 export type IpcInvoker = <T>(
   command: string,
@@ -105,5 +111,37 @@ export class TauriSystemAdapter implements SystemPort {
 
   exportKanban(projectId: string): Promise<string> {
     return this.call<string>("cmd_export_kanban", { projectId });
+  }
+
+  prepareTaskLaunch(input: LaunchTaskInput): Promise<LaunchPlan> {
+    return this.call<LaunchPlan>("cmd_prepare_task_launch", { input });
+  }
+
+  launchTaskSession(input: LaunchTaskInput): Promise<SessionRecord> {
+    return this.call<SessionRecord>("cmd_launch_task_session", { input });
+  }
+
+  listSessions(projectId?: string | null): Promise<SessionRecord[]> {
+    return this.call<SessionRecord[]>("cmd_list_sessions", {
+      projectId: projectId ?? null,
+    });
+  }
+
+  readSessionLogs(
+    sessionId: string,
+    maxEntries?: number,
+  ): Promise<SessionLogEntry[]> {
+    return this.call<SessionLogEntry[]>("cmd_read_session_logs", {
+      sessionId,
+      maxEntries: maxEntries ?? null,
+    });
+  }
+
+  tmuxCapturePane(tmuxSession: string): Promise<string> {
+    return this.call<string>("cmd_tmux_capture_pane", { tmuxSession });
+  }
+
+  tmuxSendKeys(tmuxSession: string, input: string): Promise<void> {
+    return this.call<void>("cmd_tmux_send_keys", { tmuxSession, input });
   }
 }
