@@ -20,7 +20,10 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
 echo "=== 4/6 · Pruebas y cobertura Rust (trinquete) ==="
 if command -v cargo-llvm-cov >/dev/null 2>&1; then
-  cargo llvm-cov --manifest-path src-tauri/Cargo.toml --lib --fail-under-lines 90 --fail-under-regions 85
+  # Se excluye exclusivamente lib.rs (raiz de arranque Tauri sin logica de negocio)
+  cargo llvm-cov --manifest-path src-tauri/Cargo.toml --lib \
+    --ignore-filename-regex 'src/lib\.rs$' \
+    --fail-under-lines 90 --fail-under-regions 85
 else
   echo "AVISO: cargo-llvm-cov no instalado; ejecutando cargo test --lib"
   cargo test --manifest-path src-tauri/Cargo.toml --lib

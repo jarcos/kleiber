@@ -42,4 +42,4 @@ jobs:
         run: |
           cargo fmt --manifest-path src-tauri/Cargo.toml --check
           cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-          cargo llvm-cov --manifest-path src-tauri/Cargo.toml --lib --fail-under-lines 90 --fail-under-regions 85
+          cargo llvm-cov --manifest-path src-tauri/Cargo.toml --lib --ignore-filename-regex 'src/lib\.rs$' --fail-under-lines 90 --fail-under-regions 85
