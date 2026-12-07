@@ -1,0 +1,28 @@
+# Dependencias y compilaciones frontend
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Rust / Tauri
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# Bases de datos, registros y configuración local de usuario
+*.db
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.log
+*.jsonl
+.env
+.env.*
+!.env.example
+
+# Sistema operativo y editores
+.DS_Store
+._*
+.idea/
+.vscode/
+*.swp
+*.swo

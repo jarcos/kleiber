@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "predeterminada",
+  "description": "Capacidades minimas iniciales de la ventana principal de Kleiber",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

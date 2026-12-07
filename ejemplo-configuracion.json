@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "directorioDatos": "~/.kleiber",
+  "raicesProyectos": [
+    "~/Proyectos"
+  ],
+  "exclusionesProyectos": [
+    "trabajo-empresa-*"
+  ],
+  "maxProyectosPriorizados": 3,
+  "proveedores": {
+    "claude": {
+      "habilitado": true,
+      "binario": "claude",
+      "directorioConfig": "~/.claude-personal",
+      "correoEsperado": "usuario@ejemplo.com"
+    },
+    "antigravity": {
+      "habilitado": true,
+      "binario": "agy"
+    }
+  },
+  "optimizacion": {
+    "usarRtk": true,
+    "mcpsPorDefecto": [],
+    "maxReintentosPuerta": 2
+  }
+}
