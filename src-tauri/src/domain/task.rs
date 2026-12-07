@@ -281,7 +281,7 @@ mod tests {
             status: KanbanStatus::Todo,
             priority: TaskPriority::Medium,
             complexity: TaskComplexity::Standard,
-            verification_command: Some("sh .puerta".to_string()),
+            verification_command: Some("sh .gate".to_string()),
             depends_on: vec![],
             blocked_by: None,
         }

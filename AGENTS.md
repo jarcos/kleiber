@@ -9,7 +9,7 @@ This file is the canonical source of architecture and engineering rules for any 
 
 ## The Engineering Contract
 
-Four rules verified automatically by `.puerta`:
+Four rules verified automatically by `.gate`:
 
 ### 1. TDD — Test First
 - No production code without a test asking for it first (red → green → refactor).
@@ -37,7 +37,7 @@ Four rules verified automatically by `.puerta`:
 
 ## Verification Gate
 
-The only definition of "done" is `sh .puerta` exiting with code `0`:
+The only definition of "done" is `sh .gate` exiting with code `0`:
 1. DDD purity check (`scripts/check-purity.sh`).
 2. Open-source anti-leak guard (`scripts/check-leaks.sh`).
 3. Rust formatting (`rustfmt --check`), linter (`clippy -D warnings`), tests, and coverage (`cargo llvm-cov`).

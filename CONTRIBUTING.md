@@ -1,6 +1,6 @@
 # Contributing to Kleiber
 
-Thank you for your interest in contributing to **Kleiber**. This repository enforces strict engineering standards verified automatically by `.puerta` and GitHub Actions CI.
+Thank you for your interest in contributing to **Kleiber**. This repository enforces strict engineering standards verified automatically by `.gate` and GitHub Actions CI.
 
 ## Language
 
@@ -21,7 +21,7 @@ All public documentation, code, tests, UI copy, comments, and commit messages ar
 Always run the full verification gate:
 
 ```bash
-sh .puerta
+sh .gate
 ```
 
-Only changes that pass `.puerta` with exit code `0` are accepted.
+Only changes that pass `.gate` with exit code `0` are accepted.

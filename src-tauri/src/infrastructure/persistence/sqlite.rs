@@ -310,7 +310,7 @@ mod tests {
             status: KanbanStatus::Todo,
             priority: TaskPriority::High,
             complexity: TaskComplexity::Standard,
-            verification_command: Some("sh .puerta".into()),
+            verification_command: Some("sh .gate".into()),
             depends_on: vec!["k9".into()],
             blocked_by: None,
         })

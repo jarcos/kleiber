@@ -45,7 +45,7 @@ Power users running AI coding agents across multiple projects quickly hit five w
 | **Fresh-Context Markdown Memory** | Every task starts from **0 conversation history**, fed by a deterministic Context Pack assembled from Git-auditable Markdown (`AGENTS.md`, L0 `MEMORY.md` ≤ 80 lines, decisions, and task spec) shared equally by every connected agent. |
 | **Provider-Agnostic Smart Router** | Plug in **any subscription, CLI, API, or ACP agent** (Claude Code, Antigravity `agy`, Codex / ChatGPT, OpenRouter, OpenCode, or local models). Kleiber maps task complexity (`Light` / `Standard` / `Deep`) to each provider's model tiers and balances quotas with automatic failover. *Reference adapters shipping first: Claude Code &amp; Antigravity.* |
 | **Zero-Bloat MCP & CLI Compression** | Starts coding tasks with **0 MCP servers by default**, injecting only task-required servers via `--strict-mcp-config` / scoped profiles, and integrates optionally with [`rtk`](https://github.com/rtk-ai/rtk) (*Rust Token Killer*) to cut noisy shell output by 60–90%. |
-| **Conductor & Orchestrator Modes** | **Conductor mode**: embedded `xterm.js` over real `tmux` sessions (survives app restarts). **Orchestrator mode**: bounded autonomous execution over `stream-json` with deterministic verification gates (`.puerta`) and explicit human-decision blockers (`Awaiting Decision`). |
+| **Conductor & Orchestrator Modes** | **Conductor mode**: embedded `xterm.js` over real `tmux` sessions (survives app restarts). **Orchestrator mode**: bounded autonomous execution over `stream-json` with deterministic verification gates (`.gate`) and explicit human-decision blockers (`Awaiting Decision`). |
 | **One-Shot Importers & Live Export** | Migrate existing `FEATURES.json` or Markdown Kanban boards idempotently with zero duplicates, edit `MEMORY.md` directly in-app, and export clean `kanban.md` snapshots on demand. |
 
 ---
@@ -115,7 +115,7 @@ mkdir -p ~/.kleiber
 cp config.example.json ~/.kleiber/config.json
 
 # 4. Run the full quality gate (DDD purity, anti-leak guard, Rust & TS tests + coverage, build)
-sh .puerta
+sh .gate
 
 # 5. Launch Kleiber in development mode
 pnpm tauri dev
@@ -123,9 +123,9 @@ pnpm tauri dev
 
 ---
 
-## Quality Gate (`.puerta`)
+## Quality Gate (`.gate`)
 
-Nothing ships on red. Running `sh .puerta` executes the entire verification pipeline:
+Nothing ships on red. Running `sh .gate` executes the entire verification pipeline:
 
 1. **DDD Purity Check** — verifies zero external/framework imports inside Rust and TypeScript domain layers.
 2. **Open-Source Anti-Leak Guard** — blocks personal absolute paths and known secret/token patterns.
@@ -141,14 +141,14 @@ Nothing ships on red. Running `sh .puerta` executes the entire verification pipe
 - [x] **Phase 0 — Foundations & Open-Source Gate**: Tauri v2 + Rust + React 19 + Tailwind CSS scaffold, Hexagonal/DDD structure, CI on macOS & Linux, DDD purity check, anti-leak guard, and coverage ratchets.
 - [x] **Phase 1 — Portfolio, Unified Kanban & Shared Markdown Memory**: SQLite persistence (`~/.kleiber/kleiber.db`), Git + non-code project tracking, focus-cap policy, 6-column filterable Kanban with dependency & human-blocker invariants, idempotent one-shot importers (`FEATURES.json` & Markdown), L0 `MEMORY.md` editor, and `kanban.md` exporter.
 - [ ] **Phase 2 — Provider-Agnostic Session Engine & Smart Launcher**: Extensible provider registry &amp; ACP-ready `AgentRunner` port (shipping **Claude Code** + **Antigravity `agy`** as reference adapters, ready for **Codex/ChatGPT**, **OpenRouter**, **OpenCode**, and custom ACP/local adapters), Conductor mode (`xterm.js` + `tmux`), Orchestrator mode (`stream-json` + append-only `.jsonl` logs), deterministic Context Pack builder, Zero-Bloat MCP selector, and optional `rtk` integration.
-- [ ] **Phase 3 — Multi-Subscription Quota Balancing, Failover & macOS Tray**: Configurable quota/budget tracking across any connected providers, automatic rate-limit detection with Markdown handoff failover, post-session `.puerta` verification + automatic `MEMORY.md` updates, macOS Menu Bar approvals, and `⌘K` command palette.
+- [ ] **Phase 3 — Multi-Subscription Quota Balancing, Failover & macOS Tray**: Configurable quota/budget tracking across any connected providers, automatic rate-limit detection with Markdown handoff failover, post-session `.gate` verification + automatic `MEMORY.md` updates, macOS Menu Bar approvals, and `⌘K` command palette.
 - [ ] **Phase 4 — Background Orchestrator & Self-Improvement Loop**: Bounded autonomous queue, execution telemetry per model/module, human-approved improvement proposals for routing rules and skills, `ntfy` mobile notifications, and portable `SKILL.md` sync.
 
 ---
 
 ## Contributing
 
-Contributions are very welcome! Please read [CONTRIBUTING.md](./CONTRIBUTING.md) and [AGENTS.md](./AGENTS.md) before opening a pull request. Every change must pass `sh .puerta` cleanly.
+Contributions are very welcome! Please read [CONTRIBUTING.md](./CONTRIBUTING.md) and [AGENTS.md](./AGENTS.md) before opening a pull request. Every change must pass `sh .gate` cleanly.
 
 ## License
 

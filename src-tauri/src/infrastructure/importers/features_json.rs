@@ -115,7 +115,7 @@ mod tests {
                     "titulo": "First task",
                     "porque": "Reason",
                     "detalle": "Technical detail",
-                    "check": "sh .puerta",
+                    "check": "sh .gate",
                     "depende_de": [],
                     "hecha": true,
                     "prioridad": 1

@@ -13,7 +13,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
-    "gate": "sh .puerta"
+    "gate": "sh .gate"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.5.0",

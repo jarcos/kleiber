@@ -4,7 +4,7 @@
       <stop offset="0%" stop-color="#1c1917" />
       <stop offset="100%" stop-color="#0c0a09" />
     </linearGradient>
-    <linearGradient id="batuta" x1="0%" y1="100%" x2="100%" y2="0%">
+    <linearGradient id="baton" x1="0%" y1="100%" x2="100%" y2="0%">
       <stop offset="0%" stop-color="#f59e0b" />
       <stop offset="100%" stop-color="#fef3c7" />
     </linearGradient>
@@ -12,7 +12,7 @@
   <rect width="1024" height="1024" rx="224" fill="url(#bg)" />
   <circle cx="512" cy="512" r="340" fill="none" stroke="#44403c" stroke-width="18" stroke-dasharray="140 50" />
   <circle cx="512" cy="512" r="240" fill="none" stroke="#78716c" stroke-width="14" stroke-dasharray="90 45" />
-  <line x1="250" y1="774" x2="774" y2="250" stroke="url(#batuta)" stroke-width="44" stroke-linecap="round" />
+  <line x1="250" y1="774" x2="774" y2="250" stroke="url(#baton)" stroke-width="44" stroke-linecap="round" />
   <circle cx="250" cy="774" r="46" fill="#d97706" />
   <circle cx="774" cy="250" r="24" fill="#fef3c7" />
 </svg>

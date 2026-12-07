@@ -1,4 +1,4 @@
-# Dependencias y compilaciones frontend
+# Frontend dependencies and build outputs
 node_modules/
 dist/
 coverage/
@@ -8,7 +8,7 @@ coverage/
 src-tauri/target/
 src-tauri/gen/schemas/
 
-# Bases de datos, registros y configuración local de usuario
+# Local databases, logs, and user-specific secrets
 *.db
 *.sqlite
 *.sqlite-shm
@@ -19,7 +19,7 @@ src-tauri/gen/schemas/
 .env.*
 !.env.example
 
-# Sistema operativo y editores
+# OS and editor artifacts
 .DS_Store
 ._*
 .idea/

@@ -71,12 +71,12 @@ for f in $staged; do
 done
 
 echo "-- 5/6 · Verification gate -----------------------------"
-if [ ! -f .puerta ]; then
-  abort ".puerta file is missing at repo root."
+if [ ! -f .gate ]; then
+  abort ".gate file is missing at repo root."
 fi
-GATE_CMD=$(sed -n '1p' .puerta)
+GATE_CMD=$(sed -n '1p' .gate)
 if [ -z "$GATE_CMD" ]; then
-  abort ".puerta is empty."
+  abort ".gate is empty."
 fi
 if ! sh -c "$GATE_CMD"; then
   abort "gate is red; never commit on red."
