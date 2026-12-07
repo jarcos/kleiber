@@ -4,36 +4,81 @@ use serde::{Deserialize, Serialize};
 
 use crate::domain::routing::{ProviderProfile, TaskComplexity};
 
-/// Tracked remaining quota and session counters for a registered provider.
+/// Rolling 5-hour burst quota window in seconds.
+pub const WINDOW_5H_SECS: u64 = 5 * 3600;
+
+/// Rolling 7-day weekly quota window in seconds.
+pub const WINDOW_WEEKLY_SECS: u64 = 7 * 24 * 3600;
+
+/// Tracked remaining quota across both rolling 5-hour and weekly limits for a provider.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuotaState {
     pub provider_id: String,
+    /// Effective remaining capacity: `min(window_5h_pct, weekly_pct)`, used by routing.
     pub available_pct: u8,
+    /// Remaining capacity in the rolling 5-hour burst window (0..=100).
+    pub window_5h_pct: u8,
+    /// Unix timestamp (seconds) when the active 5-hour window resets (0 when full/idle).
+    pub window_5h_reset_unix: u64,
+    /// Remaining capacity in the rolling 7-day weekly window (0..=100).
+    pub weekly_pct: u8,
+    /// Unix timestamp (seconds) when the active weekly window resets (0 when full/idle).
+    pub weekly_reset_unix: u64,
     pub sessions_launched: u32,
     pub rate_limit_hits: u32,
     pub last_updated_unix: u64,
 }
 
-/// Pure domain service managing quota accounting across any number of providers.
+/// Pure domain service managing dual-window quota accounting across any number of providers.
 pub struct QuotaBalancer;
 
 impl QuotaBalancer {
-    pub fn estimated_cost_pct(complexity: TaskComplexity) -> u8 {
+    pub fn estimated_5h_cost_pct(complexity: TaskComplexity) -> u8 {
         match complexity {
             TaskComplexity::Light => 3,
-            TaskComplexity::Standard => 8,
-            TaskComplexity::Deep => 15,
+            TaskComplexity::Standard => 10,
+            TaskComplexity::Deep => 20,
+        }
+    }
+
+    pub fn estimated_weekly_cost_pct(complexity: TaskComplexity) -> u8 {
+        match complexity {
+            TaskComplexity::Light => 1,
+            TaskComplexity::Standard => 3,
+            TaskComplexity::Deep => 6,
         }
     }
 
     pub fn initial_for(profile: &ProviderProfile, now_unix: u64) -> QuotaState {
+        let pct = profile.available_quota_pct.min(100);
         QuotaState {
             provider_id: profile.id.clone(),
-            available_pct: profile.available_quota_pct.min(100),
+            available_pct: pct,
+            window_5h_pct: pct,
+            window_5h_reset_unix: 0,
+            weekly_pct: pct,
+            weekly_reset_unix: 0,
             sessions_launched: 0,
             rate_limit_hits: 0,
             last_updated_unix: now_unix,
         }
+    }
+
+    /// Auto-resets any rolling window whose reset deadline has elapsed.
+    pub fn refresh_windows(state: &QuotaState, now_unix: u64) -> QuotaState {
+        let mut next = state.clone();
+        if next.window_5h_reset_unix > 0 && now_unix >= next.window_5h_reset_unix {
+            next.window_5h_pct = 100;
+            next.window_5h_reset_unix = 0;
+        }
+        if next.weekly_reset_unix > 0 && now_unix >= next.weekly_reset_unix {
+            next.weekly_pct = 100;
+            next.weekly_reset_unix = 0;
+        }
+        next.window_5h_pct = next.window_5h_pct.min(100);
+        next.weekly_pct = next.weekly_pct.min(100);
+        next.available_pct = next.window_5h_pct.min(next.weekly_pct);
+        next
     }
 
     pub fn record_launch(
@@ -42,27 +87,62 @@ impl QuotaBalancer {
         rate_limited: bool,
         now_unix: u64,
     ) -> QuotaState {
-        let mut next = state.clone();
+        let mut next = Self::refresh_windows(state, now_unix);
         next.sessions_launched = next.sessions_launched.saturating_add(1);
         next.last_updated_unix = now_unix;
+
+        if next.window_5h_reset_unix == 0 {
+            next.window_5h_reset_unix = now_unix.saturating_add(WINDOW_5H_SECS);
+        }
+        if next.weekly_reset_unix == 0 {
+            next.weekly_reset_unix = now_unix.saturating_add(WINDOW_WEEKLY_SECS);
+        }
+
         if rate_limited {
-            next.available_pct = 0;
+            next.window_5h_pct = 0;
             next.rate_limit_hits = next.rate_limit_hits.saturating_add(1);
         } else {
-            let cost = Self::estimated_cost_pct(complexity);
-            next.available_pct = next.available_pct.saturating_sub(cost);
+            next.window_5h_pct = next
+                .window_5h_pct
+                .saturating_sub(Self::estimated_5h_cost_pct(complexity));
+            next.weekly_pct = next
+                .weekly_pct
+                .saturating_sub(Self::estimated_weekly_cost_pct(complexity));
         }
+
+        next.available_pct = next.window_5h_pct.min(next.weekly_pct);
         next
     }
 
-    pub fn set_quota(state: &QuotaState, pct: u8, now_unix: u64) -> QuotaState {
-        let mut next = state.clone();
-        next.available_pct = pct.min(100);
+    /// Manually calibrates or resets the 5-hour and weekly quota percentages.
+    pub fn set_window_quotas(
+        state: &QuotaState,
+        window_5h_pct: u8,
+        weekly_pct: u8,
+        now_unix: u64,
+    ) -> QuotaState {
+        let mut next = Self::refresh_windows(state, now_unix);
+        next.window_5h_pct = window_5h_pct.min(100);
+        next.weekly_pct = weekly_pct.min(100);
+
+        if next.window_5h_pct == 100 {
+            next.window_5h_reset_unix = 0;
+        } else if next.window_5h_reset_unix == 0 {
+            next.window_5h_reset_unix = now_unix.saturating_add(WINDOW_5H_SECS);
+        }
+
+        if next.weekly_pct == 100 {
+            next.weekly_reset_unix = 0;
+        } else if next.weekly_reset_unix == 0 {
+            next.weekly_reset_unix = now_unix.saturating_add(WINDOW_WEEKLY_SECS);
+        }
+
+        next.available_pct = next.window_5h_pct.min(next.weekly_pct);
         next.last_updated_unix = now_unix;
         next
     }
 
-    /// Applies persisted live quotas onto static provider profiles before routing.
+    /// Applies persisted effective live quotas onto static provider profiles before routing.
     pub fn apply_to_profiles(
         profiles: &[ProviderProfile],
         quotas: &[QuotaState],
@@ -90,28 +170,77 @@ mod tests {
     use super::*;
 
     #[test]
-    fn deducts_quota_by_complexity_and_zeroes_on_rate_limit() {
+    fn tracks_5h_and_weekly_windows_and_auto_resets_when_deadlines_pass() {
         let profiles = ProviderProfile::default_reference_profiles();
-        let initial = QuotaBalancer::initial_for(&profiles[0], 100);
-        assert_eq!(initial.available_pct, 70);
+        let initial = QuotaBalancer::initial_for(&profiles[0], 1_000);
+        assert_eq!(initial.available_pct, 100);
+        assert_eq!(initial.window_5h_pct, 100);
+        assert_eq!(initial.weekly_pct, 100);
+        assert_eq!(initial.window_5h_reset_unix, 0);
+        assert_eq!(initial.weekly_reset_unix, 0);
 
-        let after_light = QuotaBalancer::record_launch(&initial, TaskComplexity::Light, false, 110);
-        assert_eq!(after_light.available_pct, 67);
+        let after_light =
+            QuotaBalancer::record_launch(&initial, TaskComplexity::Light, false, 1_000);
+        assert_eq!(after_light.window_5h_pct, 97);
+        assert_eq!(after_light.weekly_pct, 99);
+        assert_eq!(after_light.available_pct, 97);
+        assert_eq!(after_light.window_5h_reset_unix, 1_000 + WINDOW_5H_SECS);
+        assert_eq!(after_light.weekly_reset_unix, 1_000 + WINDOW_WEEKLY_SECS);
         assert_eq!(after_light.sessions_launched, 1);
 
         let after_std =
-            QuotaBalancer::record_launch(&after_light, TaskComplexity::Standard, false, 120);
-        assert_eq!(after_std.available_pct, 59);
+            QuotaBalancer::record_launch(&after_light, TaskComplexity::Standard, false, 1_100);
+        assert_eq!(after_std.window_5h_pct, 87);
+        assert_eq!(after_std.weekly_pct, 96);
 
-        let after_deep = QuotaBalancer::record_launch(&after_std, TaskComplexity::Deep, false, 130);
-        assert_eq!(after_deep.available_pct, 44);
+        let after_deep =
+            QuotaBalancer::record_launch(&after_std, TaskComplexity::Deep, false, 1_200);
+        assert_eq!(after_deep.window_5h_pct, 67);
+        assert_eq!(after_deep.weekly_pct, 90);
+        assert_eq!(after_deep.available_pct, 67);
 
-        let exhausted = QuotaBalancer::record_launch(&after_deep, TaskComplexity::Light, true, 140);
+        let exhausted =
+            QuotaBalancer::record_launch(&after_deep, TaskComplexity::Light, true, 1_300);
+        assert_eq!(exhausted.window_5h_pct, 0);
+        assert_eq!(exhausted.weekly_pct, 90);
         assert_eq!(exhausted.available_pct, 0);
         assert_eq!(exhausted.rate_limit_hits, 1);
 
-        let reset = QuotaBalancer::set_quota(&exhausted, 120, 150);
+        // After 5 hours pass, the 5h window resets to 100%, while weekly stays at 90%.
+        let after_5h = QuotaBalancer::refresh_windows(&exhausted, 1_000 + WINDOW_5H_SECS + 1);
+        assert_eq!(after_5h.window_5h_pct, 100);
+        assert_eq!(after_5h.window_5h_reset_unix, 0);
+        assert_eq!(after_5h.weekly_pct, 90);
+        assert_eq!(after_5h.available_pct, 90);
+
+        // After 7 days pass, the weekly window also resets to 100%.
+        let after_week = QuotaBalancer::refresh_windows(&after_5h, 1_000 + WINDOW_WEEKLY_SECS + 1);
+        assert_eq!(after_week.weekly_pct, 100);
+        assert_eq!(after_week.weekly_reset_unix, 0);
+        assert_eq!(after_week.available_pct, 100);
+    }
+
+    #[test]
+    fn calibrates_and_resets_window_quotas_manually() {
+        let profiles = ProviderProfile::default_reference_profiles();
+        let initial = QuotaBalancer::initial_for(&profiles[0], 500);
+
+        let calibrated = QuotaBalancer::set_window_quotas(&initial, 45, 72, 600);
+        assert_eq!(calibrated.window_5h_pct, 45);
+        assert_eq!(calibrated.weekly_pct, 72);
+        assert_eq!(calibrated.available_pct, 45);
+        assert_eq!(calibrated.window_5h_reset_unix, 600 + WINDOW_5H_SECS);
+        assert_eq!(calibrated.weekly_reset_unix, 600 + WINDOW_WEEKLY_SECS);
+
+        let weekly_bottleneck = QuotaBalancer::set_window_quotas(&calibrated, 90, 20, 700);
+        assert_eq!(weekly_bottleneck.available_pct, 20);
+
+        let reset = QuotaBalancer::set_window_quotas(&weekly_bottleneck, 120, 120, 800);
+        assert_eq!(reset.window_5h_pct, 100);
+        assert_eq!(reset.weekly_pct, 100);
         assert_eq!(reset.available_pct, 100);
+        assert_eq!(reset.window_5h_reset_unix, 0);
+        assert_eq!(reset.weekly_reset_unix, 0);
     }
 
     #[test]
@@ -120,12 +249,16 @@ mod tests {
         let quotas = vec![QuotaState {
             provider_id: "antigravity".into(),
             available_pct: 12,
+            window_5h_pct: 12,
+            window_5h_reset_unix: 19_000,
+            weekly_pct: 64,
+            weekly_reset_unix: 605_000,
             sessions_launched: 4,
             rate_limit_hits: 0,
             last_updated_unix: 200,
         }];
         let merged = QuotaBalancer::apply_to_profiles(&profiles, &quotas);
         assert_eq!(merged[0].available_quota_pct, 12);
-        assert_eq!(merged[1].available_quota_pct, 70);
+        assert_eq!(merged[1].available_quota_pct, 100);
     }
 }

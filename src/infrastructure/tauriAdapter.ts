@@ -197,10 +197,12 @@ export class TauriSystemAdapter implements SystemPort {
   setProviderQuota(
     providerId: string,
     availablePct: number,
+    weeklyPct?: number | null,
   ): Promise<QuotaState> {
     return this.call<QuotaState>("cmd_set_provider_quota", {
       providerId,
       availablePct,
+      weeklyPct: weeklyPct ?? null,
     });
   }
 

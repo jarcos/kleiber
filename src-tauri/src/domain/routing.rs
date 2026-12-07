@@ -79,7 +79,7 @@ impl ProviderProfile {
                 display_name: "Antigravity (Google AI Pro)".to_string(),
                 kind: ProviderKind::AgyCli,
                 enabled: true,
-                available_quota_pct: 70,
+                available_quota_pct: 100,
                 models: ModelTiers {
                     light: "gemini-4-hydrogen-low".to_string(),
                     standard: "gemini-4-carbon-medium".to_string(),
@@ -91,7 +91,7 @@ impl ProviderProfile {
                 display_name: "Claude Code (Claude Pro)".to_string(),
                 kind: ProviderKind::ClaudeCli,
                 enabled: true,
-                available_quota_pct: 70,
+                available_quota_pct: 100,
                 models: ModelTiers {
                     light: "sonnet".to_string(),
                     standard: "sonnet".to_string(),

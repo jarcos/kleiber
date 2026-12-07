@@ -160,11 +160,6 @@ export function TaskListPane({
               >
                 <div className="mb-1.5 flex items-start justify-between gap-2">
                   <span className="text-[12.5px] font-medium leading-[1.35] text-[var(--ink-primary)]">
-                    {row.task.external_code && (
-                      <span className="kleiber-mono mr-1.5 text-[10.5px] text-[var(--ink-muted)]">
-                        {row.task.external_code}
-                      </span>
-                    )}
                     {row.task.title}
                   </span>
                 </div>

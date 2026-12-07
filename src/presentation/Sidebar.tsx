@@ -4,7 +4,7 @@ import type {
   SidebarScope,
 } from "../domain/conductorStage";
 import type { ProviderProfile } from "../domain/health";
-import type { QuotaState } from "../domain/session";
+import { formatResetCountdown, type QuotaState } from "../domain/session";
 
 interface SidebarProps {
   version: string | null;
@@ -258,20 +258,36 @@ export function Sidebar({
       </div>
 
       <div className="mt-auto border-t border-[var(--border-subtle)] pt-3">
-        <div className="px-2 pb-1 text-[10.5px] font-medium uppercase tracking-[0.4px] text-[var(--ink-muted)]">
-          Live Quotas
+        <div className="flex items-center justify-between px-2 pb-1 text-[10.5px] font-medium uppercase tracking-[0.4px] text-[var(--ink-muted)]">
+          <span>Live Quotas</span>
+          <span className="kleiber-mono text-[9.5px] normal-case text-[var(--ink-ghost)]">
+            5h · Weekly
+          </span>
         </div>
         {providers
           .filter((p) => p.enabled)
           .map((provider) => {
             const quota = quotas.find((q) => q.provider_id === provider.id);
-            const pct = quota?.available_pct ?? provider.available_quota_pct;
-            const barColor =
-              pct <= 25
+            const nowUnix = Math.floor(Date.now() / 1000);
+            const pct5h = quota?.window_5h_pct ?? provider.available_quota_pct;
+            const pctWeekly = quota?.weekly_pct ?? provider.available_quota_pct;
+            const reset5h = formatResetCountdown(
+              quota?.window_5h_reset_unix ?? 0,
+              nowUnix,
+            );
+            const resetWeekly = formatResetCountdown(
+              quota?.weekly_reset_unix ?? 0,
+              nowUnix,
+            );
+            const bar5hColor =
+              pct5h <= 25
                 ? "bg-[var(--amber)]"
                 : provider.kind === "agy_cli"
                   ? "bg-[var(--blue)]"
                   : "bg-[var(--green)]";
+            const barWeeklyColor =
+              pctWeekly <= 25 ? "bg-[var(--amber)]" : "bg-[var(--purple)]";
+            const isLow = pct5h <= 25 || pctWeekly <= 25;
             return (
               <div
                 key={provider.id}
@@ -284,22 +300,62 @@ export function Sidebar({
                   <button
                     type="button"
                     aria-label={`Reset quota for ${provider.display_name}`}
-                    title="Click to reset quota to 100%"
+                    title="Reset both 5h and weekly quotas to 100%"
                     onClick={() => onResetQuota(provider.id)}
-                    className={`kleiber-mono shrink-0 text-[10.5px] transition hover:underline ${
-                      pct <= 25
+                    className={`kleiber-mono shrink-0 text-[10px] transition hover:underline ${
+                      isLow
                         ? "text-[var(--amber)]"
-                        : "text-[var(--ink-muted)]"
+                        : "text-[var(--ink-ghost)] hover:text-[var(--ink-secondary)]"
                     }`}
                   >
-                    {pct <= 25 ? `${pct}% · Failover` : `${pct}%`}
+                    {isLow ? "Failover · Reset" : "Reset"}
                   </button>
                 </div>
-                <div className="h-[3px] overflow-hidden rounded-[2px] bg-[var(--bg-btn)]">
-                  <div
-                    className={`h-full rounded-[2px] transition-all duration-300 ${barColor}`}
-                    style={{ width: `${pct}%` }}
-                  />
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span className="kleiber-mono text-[var(--ink-muted)]">
+                      5h{reset5h ? ` · ${reset5h}` : ""}
+                    </span>
+                    <span
+                      className={`kleiber-mono ${
+                        pct5h <= 25
+                          ? "text-[var(--amber)]"
+                          : "text-[var(--ink-body)]"
+                      }`}
+                    >
+                      {pct5h}%
+                    </span>
+                  </div>
+                  <div className="h-[3px] overflow-hidden rounded-[2px] bg-[var(--bg-btn)]">
+                    <div
+                      className={`h-full rounded-[2px] transition-all duration-300 ${bar5hColor}`}
+                      style={{ width: `${pct5h}%` }}
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span className="kleiber-mono text-[var(--ink-muted)]">
+                      Weekly{resetWeekly ? ` · ${resetWeekly}` : ""}
+                    </span>
+                    <span
+                      className={`kleiber-mono ${
+                        pctWeekly <= 25
+                          ? "text-[var(--amber)]"
+                          : "text-[var(--ink-body)]"
+                      }`}
+                    >
+                      {pctWeekly}%
+                    </span>
+                  </div>
+                  <div className="h-[3px] overflow-hidden rounded-[2px] bg-[var(--bg-btn)]">
+                    <div
+                      className={`h-full rounded-[2px] transition-all duration-300 ${barWeeklyColor}`}
+                      style={{ width: `${pctWeekly}%` }}
+                    />
+                  </div>
                 </div>
               </div>
             );

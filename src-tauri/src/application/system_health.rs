@@ -45,6 +45,7 @@ mod tests {
     #[test]
     fn delegates_routing_recommendation_to_domain_policy() {
         let mut profiles = ProviderProfile::default_reference_profiles();
+        profiles[0].available_quota_pct = 80;
         profiles[1].available_quota_pct = 95;
         let rec = recommend_model_for_task(TaskComplexity::Deep, &profiles).unwrap();
         assert_eq!(rec.provider_id, "claude-personal");

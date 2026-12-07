@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import type { ProviderKind } from "../domain/health";
+import type { QuotaState } from "../domain/session";
 import {
   createProviderFromPreset,
   PROVIDER_PRESETS,
@@ -9,7 +10,13 @@ import {
 
 interface SettingsModalProps {
   settings: AppSettings;
+  quotas: QuotaState[];
   onSave: (next: AppSettings) => Promise<void>;
+  onCalibrateQuota: (
+    providerId: string,
+    window5hPct: number,
+    weeklyPct: number,
+  ) => Promise<void>;
   onClose: () => void;
 }
 
@@ -21,7 +28,9 @@ const THEMES: { id: ThemeMode; label: string }[] = [
 
 export function SettingsModal({
   settings,
+  quotas,
   onSave,
+  onCalibrateQuota,
   onClose,
 }: SettingsModalProps) {
   const [draft, setDraft] = useState<AppSettings>(() => ({
@@ -29,6 +38,19 @@ export function SettingsModal({
     providers: settings.providers.map((p) => ({ ...p, models: { ...p.models } })),
     providerRuntime: settings.providerRuntime.map((r) => ({ ...r })),
   }));
+  const [quotaDrafts, setQuotaDrafts] = useState<
+    Record<string, { w5h: number; weekly: number }>
+  >(() => {
+    const initial: Record<string, { w5h: number; weekly: number }> = {};
+    for (const p of settings.providers) {
+      const q = quotas.find((item) => item.provider_id === p.id);
+      initial[p.id] = {
+        w5h: q?.window_5h_pct ?? p.available_quota_pct,
+        weekly: q?.weekly_pct ?? p.available_quota_pct,
+      };
+    }
+    return initial;
+  });
   const [showAddProvider, setShowAddProvider] = useState(false);
   const [newKind, setNewKind] = useState<ProviderKind>("codex_cli");
   const [newName, setNewName] = useState("Codex CLI (ChatGPT)");
@@ -306,6 +328,75 @@ export function SettingsModal({
                       className="kleiber-mono rounded-[5px] border border-[var(--border)] bg-[var(--bg-sidebar)] px-2 py-1 text-[11px] text-[var(--ink-secondary)]"
                     />
                   </div>
+
+                  {quotaDrafts[provider.id] && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2">
+                      <div className="flex flex-wrap items-center gap-3 text-[11px] text-[var(--ink-muted)]">
+                        <label className="flex items-center gap-1.5">
+                          <span>5h %</span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            aria-label={`5h quota for ${provider.display_name}`}
+                            value={quotaDrafts[provider.id]!.w5h}
+                            onChange={(e) => {
+                              const val = Math.max(
+                                0,
+                                Math.min(100, Number(e.target.value) || 0),
+                              );
+                              setQuotaDrafts((prev) => ({
+                                ...prev,
+                                [provider.id]: {
+                                  ...prev[provider.id]!,
+                                  w5h: val,
+                                },
+                              }));
+                            }}
+                            className="kleiber-mono w-14 rounded-[4px] border border-[var(--border)] bg-[var(--bg-sidebar)] px-1.5 py-0.5 text-[11px] text-[var(--ink-primary)]"
+                          />
+                        </label>
+                        <label className="flex items-center gap-1.5">
+                          <span>Weekly %</span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            aria-label={`Weekly quota for ${provider.display_name}`}
+                            value={quotaDrafts[provider.id]!.weekly}
+                            onChange={(e) => {
+                              const val = Math.max(
+                                0,
+                                Math.min(100, Number(e.target.value) || 0),
+                              );
+                              setQuotaDrafts((prev) => ({
+                                ...prev,
+                                [provider.id]: {
+                                  ...prev[provider.id]!,
+                                  weekly: val,
+                                },
+                              }));
+                            }}
+                            className="kleiber-mono w-14 rounded-[4px] border border-[var(--border)] bg-[var(--bg-sidebar)] px-1.5 py-0.5 text-[11px] text-[var(--ink-primary)]"
+                          />
+                        </label>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={`Sync quota for ${provider.display_name}`}
+                        onClick={() =>
+                          void onCalibrateQuota(
+                            provider.id,
+                            quotaDrafts[provider.id]!.w5h,
+                            quotaDrafts[provider.id]!.weekly,
+                          )
+                        }
+                        className="rounded-[4px] border border-[var(--border)] bg-[var(--bg-btn)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--ink-primary)]"
+                      >
+                        Sync Quotas
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             })}

@@ -325,6 +325,10 @@ function createInMemorySystem(): SystemPort {
       {
         provider_id: "antigravity",
         available_pct: 91,
+        window_5h_pct: 91,
+        window_5h_reset_unix: 0,
+        weekly_pct: 96,
+        weekly_reset_unix: 0,
         sessions_launched: 2,
         rate_limit_hits: 0,
         last_updated_unix: 1000,
@@ -332,18 +336,28 @@ function createInMemorySystem(): SystemPort {
       {
         provider_id: "claude-personal",
         available_pct: 18,
+        window_5h_pct: 18,
+        window_5h_reset_unix: Math.floor(Date.now() / 1000) + 7200,
+        weekly_pct: 74,
+        weekly_reset_unix: Math.floor(Date.now() / 1000) + 432000,
         sessions_launched: 5,
         rate_limit_hits: 1,
         last_updated_unix: 1000,
       },
     ]),
-    setProviderQuota: vi.fn().mockImplementation(async (providerId, pct) => ({
-      provider_id: providerId,
-      available_pct: pct,
-      sessions_launched: 0,
-      rate_limit_hits: 0,
-      last_updated_unix: 2000,
-    })),
+    setProviderQuota: vi
+      .fn()
+      .mockImplementation(async (providerId, pct, weeklyPct) => ({
+        provider_id: providerId,
+        available_pct: Math.min(pct, weeklyPct ?? pct),
+        window_5h_pct: pct,
+        window_5h_reset_unix: 0,
+        weekly_pct: weeklyPct ?? pct,
+        weekly_reset_unix: 0,
+        sessions_launched: 0,
+        rate_limit_hits: 0,
+        last_updated_unix: 2000,
+      })),
     failoverSession: vi.fn().mockImplementation(async () => {
       const next: SessionRecord = {
         id: "sess-failover-2",
@@ -465,6 +479,9 @@ describe("Kleiber 3-Pane Conductor App", () => {
     expect(
       await screen.findByText("Choose weak ref or teardown"),
     ).toBeInTheDocument();
+    expect(screen.queryByText("k1")).not.toBeInTheDocument();
+    expect(await screen.findByText("91%")).toBeInTheDocument();
+    expect(await screen.findByText("96%")).toBeInTheDocument();
     expect(await screen.findByText(/0 MCP \(-48k tok\)/)).toBeInTheDocument();
 
     await user.click(
@@ -667,7 +684,7 @@ describe("Kleiber 3-Pane Conductor App", () => {
       }),
     );
     expect(
-      await screen.findByText(/Quota reset to 100% for claude-personal/),
+      await screen.findByText(/Quotas reset to 100% for claude-personal/),
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /Done \(1\)/ }));
@@ -747,6 +764,29 @@ describe("Kleiber 3-Pane Conductor App", () => {
     await user.click(
       screen.getByRole("button", { name: "Remove OpenRouter Personal" }),
     );
+    await user.clear(
+      screen.getByLabelText("5h quota for Antigravity (Google AI Pro)"),
+    );
+    await user.type(
+      screen.getByLabelText("5h quota for Antigravity (Google AI Pro)"),
+      "65",
+    );
+    await user.clear(
+      screen.getByLabelText("Weekly quota for Antigravity (Google AI Pro)"),
+    );
+    await user.type(
+      screen.getByLabelText("Weekly quota for Antigravity (Google AI Pro)"),
+      "80",
+    );
+    await user.click(
+      screen.getByRole("button", {
+        name: "Sync quota for Antigravity (Google AI Pro)",
+      }),
+    );
+    expect(
+      await screen.findByText(/Synced antigravity: 65% \(5h\) · 80% \(weekly\)/),
+    ).toBeInTheDocument();
+
     await user.type(
       screen.getByLabelText("Binary for Antigravity (Google AI Pro)"),
       " ",

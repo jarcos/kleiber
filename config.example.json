@@ -17,7 +17,7 @@
       "display_name": "Antigravity (Google AI Pro)",
       "kind": "agy_cli",
       "enabled": true,
-      "available_quota_pct": 70,
+      "available_quota_pct": 100,
       "models": {
         "light": "gemini-4-hydrogen-low",
         "standard": "gemini-4-carbon-medium",
@@ -29,7 +29,7 @@
       "display_name": "Claude Code (Claude Pro)",
       "kind": "claude_cli",
       "enabled": true,
-      "available_quota_pct": 70,
+      "available_quota_pct": 100,
       "models": {
         "light": "sonnet",
         "standard": "sonnet",

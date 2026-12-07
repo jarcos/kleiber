@@ -148,6 +148,10 @@ impl SqliteRepository {
              CREATE TABLE IF NOT EXISTS provider_quotas (
                  provider_id TEXT PRIMARY KEY,
                  available_pct INTEGER NOT NULL,
+                 window_5h_pct INTEGER NOT NULL DEFAULT 100,
+                 window_5h_reset_unix INTEGER NOT NULL DEFAULT 0,
+                 weekly_pct INTEGER NOT NULL DEFAULT 100,
+                 weekly_reset_unix INTEGER NOT NULL DEFAULT 0,
                  sessions_launched INTEGER NOT NULL,
                  rate_limit_hits INTEGER NOT NULL,
                  last_updated_unix INTEGER NOT NULL
@@ -181,6 +185,15 @@ impl SqliteRepository {
              );",
         )
         .map_err(|e| format!("SQLite schema migration failed: {e}"))?;
+
+        for migration in [
+            "ALTER TABLE provider_quotas ADD COLUMN window_5h_pct INTEGER NOT NULL DEFAULT 100",
+            "ALTER TABLE provider_quotas ADD COLUMN window_5h_reset_unix INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE provider_quotas ADD COLUMN weekly_pct INTEGER NOT NULL DEFAULT 100",
+            "ALTER TABLE provider_quotas ADD COLUMN weekly_reset_unix INTEGER NOT NULL DEFAULT 0",
+        ] {
+            let _ = conn.execute(migration, []);
+        }
 
         Ok(Self {
             conn: Mutex::new(conn),
@@ -312,9 +325,13 @@ impl SqliteRepository {
         Ok(QuotaState {
             provider_id: row.get(0)?,
             available_pct: row.get(1)?,
-            sessions_launched: row.get(2)?,
-            rate_limit_hits: row.get(3)?,
-            last_updated_unix: row.get(4)?,
+            window_5h_pct: row.get(2)?,
+            window_5h_reset_unix: row.get(3)?,
+            weekly_pct: row.get(4)?,
+            weekly_reset_unix: row.get(5)?,
+            sessions_launched: row.get(6)?,
+            rate_limit_hits: row.get(7)?,
+            last_updated_unix: row.get(8)?,
         })
     }
 
@@ -566,7 +583,9 @@ impl QuotaRepository for SqliteRepository {
     fn list(&self) -> Result<Vec<QuotaState>, String> {
         let conn = self.conn.lock().unwrap();
         conn.prepare(
-            "SELECT provider_id, available_pct, sessions_launched, rate_limit_hits, last_updated_unix
+            "SELECT provider_id, available_pct, window_5h_pct, window_5h_reset_unix,
+                    weekly_pct, weekly_reset_unix, sessions_launched, rate_limit_hits,
+                    last_updated_unix
              FROM provider_quotas",
         )
         .and_then(|mut s| s.query_map([], Self::read_quota_row)?.collect())
@@ -576,7 +595,9 @@ impl QuotaRepository for SqliteRepository {
     fn find_by_provider(&self, provider_id: &str) -> Result<Option<QuotaState>, String> {
         let conn = self.conn.lock().unwrap();
         conn.prepare(
-            "SELECT provider_id, available_pct, sessions_launched, rate_limit_hits, last_updated_unix
+            "SELECT provider_id, available_pct, window_5h_pct, window_5h_reset_unix,
+                    weekly_pct, weekly_reset_unix, sessions_launched, rate_limit_hits,
+                    last_updated_unix
              FROM provider_quotas WHERE provider_id = ?1",
         )
         .and_then(|mut s| s.query_row([provider_id], Self::read_quota_row).optional())
@@ -587,16 +608,26 @@ impl QuotaRepository for SqliteRepository {
         let conn = self.conn.lock().unwrap();
         conn.execute(
             "INSERT INTO provider_quotas (
-                 provider_id, available_pct, sessions_launched, rate_limit_hits, last_updated_unix
-             ) VALUES (?1, ?2, ?3, ?4, ?5)
+                 provider_id, available_pct, window_5h_pct, window_5h_reset_unix,
+                 weekly_pct, weekly_reset_unix, sessions_launched, rate_limit_hits,
+                 last_updated_unix
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT(provider_id) DO UPDATE SET
                  available_pct = excluded.available_pct,
+                 window_5h_pct = excluded.window_5h_pct,
+                 window_5h_reset_unix = excluded.window_5h_reset_unix,
+                 weekly_pct = excluded.weekly_pct,
+                 weekly_reset_unix = excluded.weekly_reset_unix,
                  sessions_launched = excluded.sessions_launched,
                  rate_limit_hits = excluded.rate_limit_hits,
                  last_updated_unix = excluded.last_updated_unix",
             params![
                 state.provider_id,
                 state.available_pct,
+                state.window_5h_pct,
+                state.window_5h_reset_unix,
+                state.weekly_pct,
+                state.weekly_reset_unix,
                 state.sessions_launched,
                 state.rate_limit_hits,
                 state.last_updated_unix,
@@ -813,19 +844,22 @@ mod tests {
         let quota = QuotaState {
             provider_id: "claude-personal".into(),
             available_pct: 62,
+            window_5h_pct: 62,
+            window_5h_reset_unix: 19_000,
+            weekly_pct: 88,
+            weekly_reset_unix: 605_800,
             sessions_launched: 2,
             rate_limit_hits: 0,
             last_updated_unix: 1000,
         };
         QuotaRepository::save(&repo, &quota).unwrap();
         assert_eq!(QuotaRepository::list(&repo).unwrap().len(), 1);
-        assert_eq!(
-            QuotaRepository::find_by_provider(&repo, "claude-personal")
-                .unwrap()
-                .unwrap()
-                .available_pct,
-            62
-        );
+        let loaded_quota = QuotaRepository::find_by_provider(&repo, "claude-personal")
+            .unwrap()
+            .unwrap();
+        assert_eq!(loaded_quota.available_pct, 62);
+        assert_eq!(loaded_quota.window_5h_pct, 62);
+        assert_eq!(loaded_quota.weekly_pct, 88);
         assert!(QuotaRepository::find_by_provider(&repo, "missing")
             .unwrap()
             .is_none());
@@ -873,13 +907,34 @@ mod tests {
     }
 
     #[test]
-    fn opens_file_backed_sqlite_database() {
+    fn opens_file_backed_sqlite_database_and_migrates_legacy_quota_columns() {
         let path = std::env::temp_dir()
             .join("kleiber-sqlite-en-test")
             .join("test.db");
         let _ = fs::remove_file(&path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        {
+            let legacy = Connection::open(&path).unwrap();
+            legacy
+                .execute_batch(
+                    "CREATE TABLE provider_quotas (
+                         provider_id TEXT PRIMARY KEY,
+                         available_pct INTEGER NOT NULL,
+                         sessions_launched INTEGER NOT NULL,
+                         rate_limit_hits INTEGER NOT NULL,
+                         last_updated_unix INTEGER NOT NULL
+                     );
+                     INSERT INTO provider_quotas VALUES ('antigravity', 70, 1, 0, 100);",
+                )
+                .unwrap();
+        }
         let repo = SqliteRepository::open_file(&path).unwrap();
         assert!(ProjectRepository::list(&repo).unwrap().is_empty());
+        let migrated = QuotaRepository::find_by_provider(&repo, "antigravity")
+            .unwrap()
+            .unwrap();
+        assert_eq!(migrated.window_5h_pct, 100);
+        assert_eq!(migrated.weekly_pct, 100);
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 }

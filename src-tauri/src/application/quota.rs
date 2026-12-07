@@ -24,7 +24,7 @@ fn now_unix() -> u64 {
         .unwrap_or(0)
 }
 
-/// Lists live quotas for every configured provider, seeding defaults when absent.
+/// Lists live quotas for every configured provider, auto-resetting expired rolling windows.
 pub fn list_provider_quotas(
     repo: &dyn QuotaRepository,
     profiles: &[ProviderProfile],
@@ -34,7 +34,11 @@ pub fn list_provider_quotas(
     let mut result = Vec::with_capacity(profiles.len());
     for profile in profiles {
         if let Some(found) = saved.iter().find(|q| q.provider_id == profile.id) {
-            result.push(found.clone());
+            let refreshed = QuotaBalancer::refresh_windows(found, now);
+            if &refreshed != found {
+                repo.save(&refreshed)?;
+            }
+            result.push(refreshed);
         } else {
             result.push(QuotaBalancer::initial_for(profile, now));
         }
@@ -42,12 +46,13 @@ pub fn list_provider_quotas(
     Ok(result)
 }
 
-/// Updates or resets the remaining quota percentage for a configured provider.
+/// Updates or resets the remaining 5-hour and weekly quota percentages for a configured provider.
 pub fn set_provider_quota(
     repo: &dyn QuotaRepository,
     profiles: &[ProviderProfile],
     provider_id: &str,
-    available_pct: u8,
+    window_5h_pct: u8,
+    weekly_pct: Option<u8>,
 ) -> Result<QuotaState, String> {
     let profile = profiles
         .iter()
@@ -57,8 +62,14 @@ pub fn set_provider_quota(
     let now = now_unix();
     let current = repo
         .find_by_provider(provider_id)?
+        .map(|s| QuotaBalancer::refresh_windows(&s, now))
         .unwrap_or_else(|| QuotaBalancer::initial_for(profile, now));
-    let updated = QuotaBalancer::set_quota(&current, available_pct, now);
+    let target_weekly = weekly_pct.unwrap_or(if window_5h_pct >= 100 {
+        100
+    } else {
+        current.weekly_pct
+    });
+    let updated = QuotaBalancer::set_window_quotas(&current, window_5h_pct, target_weekly, now);
     repo.save(&updated)?;
     Ok(updated)
 }
@@ -120,8 +131,8 @@ pub fn failover_session(
         .find_by_id(&old_session.task_id)?
         .ok_or_else(|| format!("task '{}' does not exist", old_session.task_id))?;
 
-    // Mark exhausted provider at 0% and close previous running state so collision guard clears.
-    set_provider_quota(quota_repo, ctx.providers, &old_session.provider_id, 0)?;
+    // Mark exhausted provider's 5h window at 0% (preserving weekly remaining) and close session.
+    set_provider_quota(quota_repo, ctx.providers, &old_session.provider_id, 0, None)?;
     if old_session.status == SessionStatus::Running {
         old_session.status = SessionStatus::RateLimited;
         old_session.finished_at_unix = Some(now_unix());
@@ -349,9 +360,35 @@ mod tests {
         let initial = list_provider_quotas(&quota_repo, &profiles).unwrap();
         assert_eq!(initial.len(), 2);
 
-        let updated = set_provider_quota(&quota_repo, &profiles, "antigravity", 85).unwrap();
+        let updated =
+            set_provider_quota(&quota_repo, &profiles, "antigravity", 85, Some(92)).unwrap();
+        assert_eq!(updated.window_5h_pct, 85);
+        assert_eq!(updated.weekly_pct, 92);
         assert_eq!(updated.available_pct, 85);
-        assert!(set_provider_quota(&quota_repo, &profiles, "missing", 50).is_err());
+        assert!(set_provider_quota(&quota_repo, &profiles, "missing", 50, None).is_err());
+
+        // Resetting with 100 and weekly_pct=None resets both windows to 100%.
+        let reset = set_provider_quota(&quota_repo, &profiles, "antigravity", 100, None).unwrap();
+        assert_eq!(reset.window_5h_pct, 100);
+        assert_eq!(reset.weekly_pct, 100);
+
+        // Expired windows saved in persistence auto-reset when listing quotas.
+        quota_repo
+            .save(&QuotaState {
+                provider_id: "antigravity".into(),
+                available_pct: 10,
+                window_5h_pct: 10,
+                window_5h_reset_unix: 1,
+                weekly_pct: 80,
+                weekly_reset_unix: 1,
+                sessions_launched: 1,
+                rate_limit_hits: 0,
+                last_updated_unix: 1,
+            })
+            .unwrap();
+        let refreshed = list_provider_quotas(&quota_repo, &profiles).unwrap();
+        assert_eq!(refreshed[0].window_5h_pct, 100);
+        assert_eq!(refreshed[0].weekly_pct, 100);
 
         let project = Project::new(
             "p1",
@@ -436,7 +473,15 @@ mod tests {
                 .unwrap()
                 .unwrap()
                 .available_pct,
-            62
+            90
+        );
+        assert_eq!(
+            quota_repo
+                .find_by_provider("claude-personal")
+                .unwrap()
+                .unwrap()
+                .weekly_pct,
+            97
         );
     }
 }

@@ -87,6 +87,7 @@ export interface SystemPort {
   setProviderQuota(
     providerId: string,
     availablePct: number,
+    weeklyPct?: number | null,
   ): Promise<QuotaState>;
   failoverSession(sessionId: string): Promise<FailoverResult>;
   verifySessionGate(sessionId: string): Promise<VerificationOutcome>;

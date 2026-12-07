@@ -476,9 +476,24 @@ export function App({ system }: AppProps) {
 
   async function resetQuota(providerId: string) {
     await runAction(async () => {
-      await system.setProviderQuota(providerId, 100);
+      await system.setProviderQuota(providerId, 100, 100);
       setHealth(await system.getHealth());
-      setNotice(`Quota reset to 100% for ${providerId}.`);
+      setNotice(`Quotas reset to 100% for ${providerId}.`);
+      await reloadAll();
+    });
+  }
+
+  async function calibrateQuota(
+    providerId: string,
+    window5hPct: number,
+    weeklyPct: number,
+  ) {
+    await runAction(async () => {
+      await system.setProviderQuota(providerId, window5hPct, weeklyPct);
+      setHealth(await system.getHealth());
+      setNotice(
+        `Synced ${providerId}: ${window5hPct}% (5h) · ${weeklyPct}% (weekly).`,
+      );
       await reloadAll();
     });
   }
@@ -742,7 +757,9 @@ export function App({ system }: AppProps) {
       {settingsOpen && settings && (
         <SettingsModal
           settings={settings}
+          quotas={quotas}
           onSave={saveSettings}
+          onCalibrateQuota={calibrateQuota}
           onClose={() => setSettingsOpen(false)}
         />
       )}

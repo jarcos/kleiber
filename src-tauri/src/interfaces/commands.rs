@@ -439,6 +439,7 @@ pub fn cmd_set_provider_quota(
     state: State<'_, AppState>,
     provider_id: String,
     available_pct: u8,
+    weekly_pct: Option<u8>,
 ) -> Result<QuotaState, String> {
     let cfg = state.current_config();
     set_provider_quota(
@@ -446,6 +447,7 @@ pub fn cmd_set_provider_quota(
         &cfg.providers,
         &provider_id,
         available_pct,
+        weekly_pct,
     )
 }
 
@@ -618,6 +620,7 @@ mod tests {
             &initial_cfg.providers,
             "antigravity",
             25,
+            Some(80),
         )
         .unwrap();
         let updated_live = state.live_providers(&initial_cfg);

@@ -78,6 +78,10 @@ export interface SessionLogEntry {
 export interface QuotaState {
   provider_id: string;
   available_pct: number;
+  window_5h_pct: number;
+  window_5h_reset_unix: number;
+  weekly_pct: number;
+  weekly_reset_unix: number;
   sessions_launched: number;
   rate_limit_hits: number;
   last_updated_unix: number;
@@ -137,4 +141,25 @@ export function gateVerdictLabel(verdict: GateVerdict): string {
     case "not_configured":
       return "No Gate";
   }
+}
+
+export function formatResetCountdown(
+  resetUnix: number,
+  nowUnix: number,
+): string {
+  if (resetUnix <= 0 || resetUnix <= nowUnix) {
+    return "";
+  }
+  const diff = resetUnix - nowUnix;
+  if (diff >= 86_400) {
+    const days = Math.floor(diff / 86_400);
+    const hours = Math.floor((diff % 86_400) / 3_600);
+    return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+  }
+  if (diff >= 3_600) {
+    const hours = Math.floor(diff / 3_600);
+    const mins = Math.floor((diff % 3_600) / 60);
+    return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+  }
+  return `${Math.max(1, Math.ceil(diff / 60))}m`;
 }
