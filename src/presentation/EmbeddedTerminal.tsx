@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal, type ITheme } from "@xterm/xterm";
+import { resolveCustomTerminalKeySequence } from "../domain/session";
 
 export interface EmbeddedTerminalProps {
   tmuxSession: string;
@@ -103,6 +104,23 @@ export function EmbeddedTerminal({
 
     const dataDisposable = term.onData((chunk) => {
       void onWrite(tmuxSession, chunk).catch(() => {});
+    });
+
+    term.attachCustomKeyEventHandler((event) => {
+      const decision = resolveCustomTerminalKeySequence(
+        event.type,
+        event.key,
+        event.shiftKey,
+        event.ctrlKey,
+        event.metaKey,
+      );
+      if (decision.handled) {
+        if (decision.sequence) {
+          void onWrite(tmuxSession, decision.sequence).catch(() => {});
+        }
+        return false;
+      }
+      return true;
     });
 
     const cols = Math.max(40, term.cols || 96);

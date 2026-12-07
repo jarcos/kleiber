@@ -191,6 +191,18 @@ export function App({ system }: AppProps) {
   }, [system]);
 
   useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 4500);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  useEffect(() => {
+    if (!error) return;
+    const timer = window.setTimeout(() => setError(null), 8000);
+    return () => window.clearTimeout(timer);
+  }, [error]);
+
+  useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
@@ -773,21 +785,37 @@ export function App({ system }: AppProps) {
       )}
 
       {(error || notice) && (
-        <div className="pointer-events-none fixed bottom-5 right-6 z-40 flex max-w-md flex-col gap-2">
+        <div className="pointer-events-none fixed bottom-4 right-5 z-40 flex max-w-md flex-col gap-2">
           {error && (
             <div
               role="alert"
-              className="pointer-events-auto rounded-[8px] border border-[var(--amber)]/40 bg-[var(--bg-emblem)] px-3.5 py-2.5 text-[12px] text-[var(--amber)] shadow-xl"
+              className="pointer-events-auto flex items-start justify-between gap-3 rounded-[8px] border border-[var(--amber)]/40 bg-[var(--bg-emblem)] px-3.5 py-2.5 text-[12px] text-[var(--amber)] shadow-xl"
             >
-              {error}
+              <span className="leading-snug">{error}</span>
+              <button
+                type="button"
+                aria-label="Dismiss error"
+                onClick={() => setError(null)}
+                className="shrink-0 rounded px-1 text-[13px] leading-none text-[var(--amber)]/75 transition hover:bg-[var(--bg-hover)] hover:text-[var(--amber)]"
+              >
+                ×
+              </button>
             </div>
           )}
           {notice && (
             <div
               role="status"
-              className="pointer-events-auto rounded-[8px] border border-[var(--green)]/40 bg-[var(--bg-emblem)] px-3.5 py-2.5 text-[12px] text-[var(--green)] shadow-xl"
+              className="pointer-events-auto flex items-start justify-between gap-3 rounded-[8px] border border-[var(--green)]/40 bg-[var(--bg-emblem)] px-3.5 py-2.5 text-[12px] text-[var(--green)] shadow-xl"
             >
-              {notice}
+              <span className="leading-snug">{notice}</span>
+              <button
+                type="button"
+                aria-label="Dismiss notice"
+                onClick={() => setNotice(null)}
+                className="shrink-0 rounded px-1 text-[13px] leading-none text-[var(--green)]/75 transition hover:bg-[var(--bg-hover)] hover:text-[var(--green)]"
+              >
+                ×
+              </button>
             </div>
           )}
         </div>

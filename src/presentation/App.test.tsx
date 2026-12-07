@@ -713,6 +713,8 @@ describe("Kleiber 3-Pane Conductor App", () => {
     expect(
       await screen.findByText(/Live quotas synced from connected CLIs/),
     ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Dismiss notice" }));
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
 
     await user.click(
       screen.getByRole("button", {
@@ -846,5 +848,8 @@ describe("Kleiber 3-Pane Conductor App", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Backend string error",
     );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Dismiss error" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });

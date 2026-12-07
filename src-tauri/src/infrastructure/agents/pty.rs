@@ -47,6 +47,11 @@ impl PtySessionManager {
     ) -> Result<(), String> {
         let args = vec![
             "set-option".to_string(),
+            "-s".to_string(),
+            "escape-time".to_string(),
+            "10".to_string(),
+            ";".to_string(),
+            "set-option".to_string(),
             "-t".to_string(),
             tmux_session.to_string(),
             "status".to_string(),

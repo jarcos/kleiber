@@ -223,6 +223,32 @@ export function mapKeyboardEventToTmux(
   return null;
 }
 
+export interface CustomTerminalKeyDecision {
+  handled: boolean;
+  sequence: string | null;
+}
+
+/**
+ * Intercepts terminal key combos that xterm.js does not distinguish by default.
+ * Shift+Enter emits ESC+CR (`\x1b\r`, universal multiline newline in Claude/agy/Ink TUIs)
+ * while suppressing the subsequent keypress/keyup so the prompt is never submitted.
+ */
+export function resolveCustomTerminalKeySequence(
+  eventType: string,
+  key: string,
+  shiftKey: boolean,
+  ctrlKey: boolean,
+  metaKey: boolean,
+): CustomTerminalKeyDecision {
+  if (key === "Enter" && shiftKey && !ctrlKey && !metaKey) {
+    return {
+      handled: true,
+      sequence: eventType === "keydown" ? "\x1b\r" : null,
+    };
+  }
+  return { handled: false, sequence: null };
+}
+
 export interface TextSegment {
   text: string;
   isUrl: boolean;

@@ -5,6 +5,7 @@ import {
   formatResetCountdown,
   gateVerdictLabel,
   mapKeyboardEventToTmux,
+  resolveCustomTerminalKeySequence,
   sessionStatusLabel,
   splitTextWithUrls,
 } from "./session";
@@ -84,5 +85,15 @@ describe("session domain labels", () => {
       { text: "https://claude.ai/oauth?x=1", isUrl: true },
       { text: " to login", isUrl: false },
     ]);
+
+    expect(
+      resolveCustomTerminalKeySequence("keydown", "Enter", true, false, false),
+    ).toEqual({ handled: true, sequence: "\x1b\r" });
+    expect(
+      resolveCustomTerminalKeySequence("keypress", "Enter", true, false, false),
+    ).toEqual({ handled: true, sequence: null });
+    expect(
+      resolveCustomTerminalKeySequence("keydown", "Enter", false, false, false),
+    ).toEqual({ handled: false, sequence: null });
   });
 });
