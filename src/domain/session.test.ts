@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   executionModeLabel,
+  extractErrorMessage,
   formatResetCountdown,
   gateVerdictLabel,
   sessionStatusLabel,
@@ -34,5 +35,12 @@ describe("session domain labels", () => {
     expect(formatResetCountdown(1000 + 6 * 86_400 + 12 * 3600, 1000)).toBe(
       "6d 12h",
     );
+
+    expect(extractErrorMessage("tmux session exited")).toBe(
+      "tmux session exited",
+    );
+    expect(extractErrorMessage(new Error("boom"))).toBe("boom");
+    expect(extractErrorMessage("", "Fallback")).toBe("Fallback");
+    expect(extractErrorMessage(null)).toBe("Operation failed");
   });
 });

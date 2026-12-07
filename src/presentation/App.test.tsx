@@ -798,15 +798,13 @@ describe("Kleiber 3-Pane Conductor App", () => {
     expect(document.documentElement.dataset.theme).toBe("light");
   });
 
-  it("displays an alert when core communication fails", async () => {
+  it("displays an alert when core communication fails with Error or Tauri string", async () => {
     const system = createInMemorySystem();
-    system.getHealth = vi
-      .fn()
-      .mockRejectedValue(new Error("Connection failed"));
+    system.getHealth = vi.fn().mockRejectedValue("Backend string error");
 
     render(<App system={system} />);
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Connection failed",
+      "Backend string error",
     );
   });
 });

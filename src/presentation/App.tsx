@@ -27,13 +27,14 @@ import type {
   RegisterProjectCommand,
   Task,
 } from "../domain/portfolio";
-import type {
-  ExecutionMode,
-  LaunchPlan,
-  QuotaState,
-  SessionLogEntry,
-  SessionRecord,
-  VerificationOutcome,
+import {
+  extractErrorMessage,
+  type ExecutionMode,
+  type LaunchPlan,
+  type QuotaState,
+  type SessionLogEntry,
+  type SessionRecord,
+  type VerificationOutcome,
 } from "../domain/session";
 import {
   resolveEffectiveTheme,
@@ -136,11 +137,7 @@ export function App({ system }: AppProps) {
       })
       .catch((err: unknown) => {
         if (active) {
-          setError(
-            err instanceof Error
-              ? err.message
-              : "Failed to read Kleiber health",
-          );
+          setError(extractErrorMessage(err, "Failed to read Kleiber health"));
         }
       });
     return () => {
@@ -167,9 +164,7 @@ export function App({ system }: AppProps) {
     let active = true;
     reloadAll().catch((err: unknown) => {
       if (active) {
-        setError(
-          err instanceof Error ? err.message : "Failed to load portfolio",
-        );
+        setError(extractErrorMessage(err, "Failed to load portfolio"));
       }
     });
     return () => {
@@ -294,7 +289,7 @@ export function App({ system }: AppProps) {
       setError(null);
       await action();
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Operation failed");
+      setError(extractErrorMessage(err));
     }
   }
 
@@ -366,7 +361,14 @@ export function App({ system }: AppProps) {
         );
         await reloadAll();
         setSessionLogs(await system.readSessionLogs(record.id, 100));
-        setTmuxOutput(null);
+        if (record.tmux_session) {
+          const captured = await system
+            .tmuxCapturePane(record.tmux_session)
+            .catch(() => "");
+          setTmuxOutput(captured.trim() ? captured : null);
+        } else {
+          setTmuxOutput(null);
+        }
       } finally {
         setLaunching(false);
       }
@@ -413,7 +415,14 @@ export function App({ system }: AppProps) {
         );
         await reloadAll();
         setSessionLogs(await system.readSessionLogs(record.id, 100));
-        setTmuxOutput(null);
+        if (record.tmux_session) {
+          const captured = await system
+            .tmuxCapturePane(record.tmux_session)
+            .catch(() => "");
+          setTmuxOutput(captured.trim() ? captured : null);
+        } else {
+          setTmuxOutput(null);
+        }
       } finally {
         setLaunching(false);
       }

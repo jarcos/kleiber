@@ -89,6 +89,9 @@ impl AgentRunner for ClaudeCliAdapter {
                 args.push("--verbose".to_string());
             }
             ExecutionMode::Conductor => {
+                // Terminate variadic `--mcp-config <configs...>` so Claude treats the
+                // brief as the interactive prompt rather than another MCP config path.
+                args.push("--".to_string());
                 args.push(request.context_pack_md.clone());
             }
         }
@@ -224,6 +227,16 @@ mod tests {
         assert_eq!(orch_out.exit_code, Some(0));
 
         let cond_req = sample_request(ExecutionMode::Conductor);
+        let cond_spec = adapter.build_command(&cond_req).unwrap();
+        let mcp_idx = cond_spec
+            .args
+            .iter()
+            .position(|a| a == "--mcp-config")
+            .unwrap();
+        let sep_idx = cond_spec.args.iter().position(|a| a == "--").unwrap();
+        assert!(sep_idx > mcp_idx);
+        assert_eq!(cond_spec.args[sep_idx + 1], "# Brief");
+
         let cond_out = adapter.launch_session(&cond_req).unwrap();
         assert_eq!(cond_out.status, SessionStatus::Running);
         assert!(cond_out.tmux_session.is_some());

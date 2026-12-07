@@ -1,5 +1,6 @@
 use crate::application::ports::AgentCommandSpec;
 use crate::infrastructure::agents::executor::{shell_quote, ProcessExecutor};
+use crate::infrastructure::config::expand_user_path;
 
 /// Sanitizes a session id for safe use as a `tmux` session name.
 pub fn tmux_session_name(session_id: &str) -> String {
@@ -32,21 +33,28 @@ pub fn wrap_in_tmux_command(
     }
     let joined = shell_cmd.join(" ");
 
+    let expanded_dir = expand_user_path(&inner.working_dir).display().to_string();
     let args = vec![
         "new-session".to_string(),
         "-d".to_string(),
         "-s".to_string(),
         name.clone(),
         "-c".to_string(),
-        inner.working_dir.clone(),
+        expanded_dir.clone(),
         joined,
+        ";".to_string(),
+        "set-option".to_string(),
+        "-t".to_string(),
+        name.clone(),
+        "remain-on-exit".to_string(),
+        "on".to_string(),
     ];
 
     let spec = AgentCommandSpec {
         program: "tmux".to_string(),
         args,
         env: vec![],
-        working_dir: inner.working_dir.clone(),
+        working_dir: expanded_dir,
         command_preview: format!("tmux new-session -d -s {name} -- {}", inner.command_preview),
     };
     (name, spec)
@@ -92,14 +100,20 @@ pub fn send_tmux_keys(
         program: "tmux".into(),
         args: vec![
             "send-keys".into(),
+            "-l".into(),
             "-t".into(),
             tmux_session.to_string(),
+            "--".into(),
             input.to_string(),
+            ";".into(),
+            "send-keys".into(),
+            "-t".into(),
+            tmux_session.to_string(),
             "Enter".into(),
         ],
         env: vec![],
         working_dir: ".".into(),
-        command_preview: format!("tmux send-keys -t {tmux_session}"),
+        command_preview: format!("tmux send-keys -l -t {tmux_session}"),
     };
     let out = executor.execute(&spec)?;
     if out.exit_code != 0 {
@@ -172,7 +186,9 @@ mod tests {
         assert_eq!(name, "kleiber-sess-1");
         assert_eq!(wrapped.program, "tmux");
         assert_eq!(wrapped.args[0], "new-session");
-        assert!(wrapped.args.last().unwrap().contains("CLAUDE_CONFIG_DIR="));
+        assert!(!wrapped.args[5].starts_with('~'));
+        assert!(wrapped.args[6].contains("CLAUDE_CONFIG_DIR="));
+        assert!(wrapped.args.contains(&"remain-on-exit".to_string()));
     }
 
     #[test]

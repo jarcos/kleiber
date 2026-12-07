@@ -163,3 +163,16 @@ export function formatResetCountdown(
   }
   return `${Math.max(1, Math.ceil(diff / 60))}m`;
 }
+
+export function extractErrorMessage(
+  err: unknown,
+  fallback = "Operation failed",
+): string {
+  if (typeof err === "string" && err.trim().length > 0) {
+    return err;
+  }
+  if (err instanceof Error && err.message.trim().length > 0) {
+    return err.message;
+  }
+  return fallback;
+}
