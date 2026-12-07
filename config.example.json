@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "dataDir": "~/.kleiber",
+  "projectRoots": [
+    "~/Projects"
+  ],
+  "projectExclusions": [
+    "work-company-*"
+  ],
+  "maxPrioritizedProjects": 3,
+  "providers": [
+    {
+      "id": "antigravity",
+      "display_name": "Antigravity (Google AI Pro)",
+      "kind": "agy_cli",
+      "enabled": true,
+      "available_quota_pct": 70,
+      "models": {
+        "light": "gemini-4-hydrogen-low",
+        "standard": "gemini-4-carbon-medium",
+        "deep": "gemini-4-neon-high"
+      }
+    },
+    {
+      "id": "claude-personal",
+      "display_name": "Claude Code (Claude Pro)",
+      "kind": "claude_cli",
+      "enabled": true,
+      "available_quota_pct": 70,
+      "models": {
+        "light": "sonnet",
+        "standard": "sonnet",
+        "deep": "opus"
+      }
+    },
+    {
+      "id": "codex",
+      "display_name": "Codex CLI (ChatGPT)",
+      "kind": "codex_cli",
+      "enabled": false,
+      "available_quota_pct": 100,
+      "models": {
+        "light": "gpt-5-mini",
+        "standard": "gpt-5",
+        "deep": "gpt-5-pro"
+      }
+    },
+    {
+      "id": "openrouter",
+      "display_name": "OpenRouter API",
+      "kind": "open_ai_compatible_api",
+      "enabled": false,
+      "available_quota_pct": 100,
+      "models": {
+        "light": "google/gemini-2.5-flash",
+        "standard": "anthropic/claude-sonnet-4",
+        "deep": "anthropic/claude-opus-4"
+      }
+    }
+  ]
+}

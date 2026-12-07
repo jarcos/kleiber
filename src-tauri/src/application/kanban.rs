@@ -1,0 +1,534 @@
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
+
+use crate::application::ports::{MemoryStore, ProjectRepository, TaskImporter, TaskRepository};
+use crate::domain::memory::{render_kanban_markdown, MemoryDocument};
+use crate::domain::task::{KanbanStatus, NewTaskInput, Task, TaskPriority};
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct KanbanFilter {
+    pub project_id: Option<String>,
+    pub status: Option<KanbanStatus>,
+    pub priority: Option<TaskPriority>,
+    pub prioritized_only: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImportSummary {
+    pub imported: usize,
+    pub skipped_duplicates: usize,
+}
+
+pub fn list_tasks(
+    project_repo: &dyn ProjectRepository,
+    task_repo: &dyn TaskRepository,
+    filter: &KanbanFilter,
+) -> Result<Vec<Task>, String> {
+    let prioritized_ids: HashSet<String> = if filter.prioritized_only {
+        project_repo
+            .list()?
+            .into_iter()
+            .filter(|p| p.is_prioritized())
+            .map(|p| p.id().to_string())
+            .collect()
+    } else {
+        HashSet::new()
+    };
+
+    let mut tasks = match &filter.project_id {
+        Some(project_id) => task_repo.list_by_project(project_id)?,
+        None => task_repo.list_all()?,
+    };
+
+    tasks.retain(|t| {
+        if filter.prioritized_only && !prioritized_ids.contains(t.project_id()) {
+            return false;
+        }
+        if let Some(status) = filter.status {
+            if t.status() != status {
+                return false;
+            }
+        }
+        if let Some(priority) = filter.priority {
+            if t.priority() != priority {
+                return false;
+            }
+        }
+        true
+    });
+
+    tasks.sort_by_key(|t| t.priority());
+    Ok(tasks)
+}
+
+pub fn create_task(
+    project_repo: &dyn ProjectRepository,
+    task_repo: &dyn TaskRepository,
+    input: NewTaskInput,
+) -> Result<Task, String> {
+    if project_repo.find_by_id(&input.project_id)?.is_none() {
+        return Err(format!("project '{}' does not exist", input.project_id));
+    }
+    let task = Task::new(input).map_err(|e| e.to_string())?;
+    task_repo.save(&task)?;
+    Ok(task)
+}
+
+pub fn move_task(
+    task_repo: &dyn TaskRepository,
+    task_id: &str,
+    next_status: KanbanStatus,
+) -> Result<Task, String> {
+    let mut task = task_repo
+        .find_by_id(task_id)?
+        .ok_or_else(|| format!("task '{task_id}' does not exist"))?;
+
+    let project_tasks = task_repo.list_by_project(task.project_id())?;
+    let done_ids: HashSet<String> = project_tasks
+        .iter()
+        .filter(|t| t.is_done())
+        .flat_map(|t| {
+            let mut keys = vec![t.id().to_string()];
+            if let Some(code) = t.external_code() {
+                keys.push(code.to_string());
+            }
+            keys
+        })
+        .collect();
+
+    task.move_to(next_status, &done_ids)
+        .map_err(|e| e.to_string())?;
+    task_repo.save(&task)?;
+    Ok(task)
+}
+
+pub fn block_task(
+    task_repo: &dyn TaskRepository,
+    task_id: &str,
+    reason: &str,
+) -> Result<Task, String> {
+    let mut task = task_repo
+        .find_by_id(task_id)?
+        .ok_or_else(|| format!("task '{task_id}' does not exist"))?;
+    task.block(reason).map_err(|e| e.to_string())?;
+    task_repo.save(&task)?;
+    Ok(task)
+}
+
+pub fn unblock_task(task_repo: &dyn TaskRepository, task_id: &str) -> Result<Task, String> {
+    let mut task = task_repo
+        .find_by_id(task_id)?
+        .ok_or_else(|| format!("task '{task_id}' does not exist"))?;
+    task.unblock();
+    task_repo.save(&task)?;
+    Ok(task)
+}
+
+/// Idempotent one-shot import: never duplicates tasks already imported by id, code, or title.
+pub fn import_tasks_from_source(
+    project_repo: &dyn ProjectRepository,
+    task_repo: &dyn TaskRepository,
+    importer: &dyn TaskImporter,
+    project_id: &str,
+    file_path: &str,
+) -> Result<ImportSummary, String> {
+    if project_repo.find_by_id(project_id)?.is_none() {
+        return Err(format!("project '{project_id}' does not exist"));
+    }
+
+    let existing = task_repo.list_by_project(project_id)?;
+    let mut seen_keys: HashSet<String> = existing
+        .iter()
+        .flat_map(|t| {
+            let mut keys = vec![t.id().to_string(), t.title().to_lowercase()];
+            if let Some(code) = t.external_code() {
+                keys.push(code.to_string());
+            }
+            keys
+        })
+        .collect();
+
+    let candidates = importer.read_from_path(project_id, file_path)?;
+    let mut imported = 0;
+    let mut skipped_duplicates = 0;
+
+    for input in candidates {
+        let ext = input.external_code.clone();
+        let title_key = input.title.trim().to_lowercase();
+        let duplicated = seen_keys.contains(&input.id)
+            || ext.as_ref().is_some_and(|code| seen_keys.contains(code))
+            || seen_keys.contains(&title_key);
+
+        if duplicated {
+            skipped_duplicates += 1;
+            continue;
+        }
+
+        let task = Task::new(input).map_err(|e| e.to_string())?;
+        task_repo.save(&task)?;
+        seen_keys.insert(task.id().to_string());
+        seen_keys.insert(title_key);
+        if let Some(code) = task.external_code() {
+            seen_keys.insert(code.to_string());
+        }
+        imported += 1;
+    }
+
+    Ok(ImportSummary {
+        imported,
+        skipped_duplicates,
+    })
+}
+
+pub fn read_project_memory(
+    project_repo: &dyn ProjectRepository,
+    store: &dyn MemoryStore,
+    project_id: &str,
+) -> Result<MemoryDocument, String> {
+    let project = project_repo
+        .find_by_id(project_id)?
+        .ok_or_else(|| format!("project '{project_id}' does not exist"))?;
+
+    match store.read_memory(project.relative_path())? {
+        Some(content) => Ok(MemoryDocument::from_content(project.id(), content)),
+        None => Ok(MemoryDocument::initial_template(&project)),
+    }
+}
+
+pub fn save_project_memory(
+    project_repo: &dyn ProjectRepository,
+    store: &dyn MemoryStore,
+    project_id: &str,
+    content: &str,
+) -> Result<MemoryDocument, String> {
+    let project = project_repo
+        .find_by_id(project_id)?
+        .ok_or_else(|| format!("project '{project_id}' does not exist"))?;
+
+    store.save_memory(project.relative_path(), content)?;
+    Ok(MemoryDocument::from_content(project.id(), content))
+}
+
+pub fn export_project_kanban(
+    project_repo: &dyn ProjectRepository,
+    task_repo: &dyn TaskRepository,
+    store: &dyn MemoryStore,
+    project_id: &str,
+) -> Result<String, String> {
+    let project = project_repo
+        .find_by_id(project_id)?
+        .ok_or_else(|| format!("project '{project_id}' does not exist"))?;
+    let tasks = task_repo.list_by_project(project_id)?;
+    let markdown = render_kanban_markdown(&project, &tasks);
+    store.save_kanban_md(project.relative_path(), &markdown)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::domain::project::{Project, ProjectKind, ProjectPhase};
+    use crate::domain::routing::TaskComplexity;
+
+    struct FakeProjectRepo(Mutex<Vec<Project>>);
+    impl ProjectRepository for FakeProjectRepo {
+        fn list(&self) -> Result<Vec<Project>, String> {
+            Ok(self.0.lock().unwrap().clone())
+        }
+        fn find_by_id(&self, id: &str) -> Result<Option<Project>, String> {
+            Ok(self
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|p| p.id() == id)
+                .cloned())
+        }
+        fn save(&self, project: &Project) -> Result<(), String> {
+            self.0.lock().unwrap().push(project.clone());
+            Ok(())
+        }
+    }
+
+    struct FakeTaskRepo(Mutex<Vec<Task>>);
+    impl TaskRepository for FakeTaskRepo {
+        fn list_all(&self) -> Result<Vec<Task>, String> {
+            Ok(self.0.lock().unwrap().clone())
+        }
+        fn list_by_project(&self, project_id: &str) -> Result<Vec<Task>, String> {
+            Ok(self
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|t| t.project_id() == project_id)
+                .cloned()
+                .collect())
+        }
+        fn find_by_id(&self, id: &str) -> Result<Option<Task>, String> {
+            Ok(self
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|t| t.id() == id)
+                .cloned())
+        }
+        fn save(&self, task: &Task) -> Result<(), String> {
+            let mut guard = self.0.lock().unwrap();
+            guard.retain(|t| t.id() != task.id());
+            guard.push(task.clone());
+            Ok(())
+        }
+    }
+
+    struct FakeMemoryStore {
+        memories: Mutex<HashMap<String, String>>,
+        kanbans: Mutex<HashMap<String, String>>,
+    }
+    impl MemoryStore for FakeMemoryStore {
+        fn read_memory(&self, project_path: &str) -> Result<Option<String>, String> {
+            Ok(self.memories.lock().unwrap().get(project_path).cloned())
+        }
+        fn save_memory(&self, project_path: &str, content: &str) -> Result<(), String> {
+            self.memories
+                .lock()
+                .unwrap()
+                .insert(project_path.to_string(), content.to_string());
+            Ok(())
+        }
+        fn save_kanban_md(&self, project_path: &str, content: &str) -> Result<String, String> {
+            self.kanbans
+                .lock()
+                .unwrap()
+                .insert(project_path.to_string(), content.to_string());
+            Ok(format!("{project_path}/kanban.md"))
+        }
+    }
+
+    struct FakeImporter(Vec<NewTaskInput>);
+    impl TaskImporter for FakeImporter {
+        fn read_from_path(
+            &self,
+            _project_id: &str,
+            _file_path: &str,
+        ) -> Result<Vec<NewTaskInput>, String> {
+            Ok(self.0.clone())
+        }
+    }
+
+    fn sample_projects() -> FakeProjectRepo {
+        let p1 = Project::new(
+            "p1",
+            "Focus App",
+            "~/Projects/one",
+            ProjectKind::GitRepository,
+            ProjectPhase::Prioritized,
+        )
+        .unwrap();
+        let p2 = Project::new(
+            "p2",
+            "Notes",
+            "~/Projects/two",
+            ProjectKind::NonCodeWorkspace,
+            ProjectPhase::Queue,
+        )
+        .unwrap();
+        FakeProjectRepo(Mutex::new(vec![p1, p2]))
+    }
+
+    #[test]
+    fn handles_full_task_lifecycle_filters_blockers_and_dependencies() {
+        let project_repo = sample_projects();
+        let task_repo = FakeTaskRepo(Mutex::new(vec![]));
+
+        let t1 = create_task(
+            &project_repo,
+            &task_repo,
+            NewTaskInput {
+                id: "t1".into(),
+                project_id: "p1".into(),
+                external_code: Some("k1".into()),
+                title: "Base".into(),
+                description: String::new(),
+                status: KanbanStatus::Todo,
+                priority: TaskPriority::High,
+                complexity: TaskComplexity::Light,
+                verification_command: None,
+                depends_on: vec![],
+                blocked_by: None,
+            },
+        )
+        .unwrap();
+
+        create_task(
+            &project_repo,
+            &task_repo,
+            NewTaskInput {
+                id: "t2".into(),
+                project_id: "p1".into(),
+                external_code: None,
+                title: "Dependent".into(),
+                description: String::new(),
+                status: KanbanStatus::Todo,
+                priority: TaskPriority::Medium,
+                complexity: TaskComplexity::Standard,
+                verification_command: None,
+                depends_on: vec!["k1".into()],
+                blocked_by: None,
+            },
+        )
+        .unwrap();
+
+        create_task(
+            &project_repo,
+            &task_repo,
+            NewTaskInput {
+                id: "t3".into(),
+                project_id: "p2".into(),
+                external_code: None,
+                title: "Secondary".into(),
+                description: String::new(),
+                status: KanbanStatus::Backlog,
+                priority: TaskPriority::Low,
+                complexity: TaskComplexity::Light,
+                verification_command: None,
+                depends_on: vec![],
+                blocked_by: None,
+            },
+        )
+        .unwrap();
+
+        assert!(move_task(&task_repo, "t2", KanbanStatus::InProgress).is_err());
+
+        move_task(&task_repo, t1.id(), KanbanStatus::Done).unwrap();
+        let active = move_task(&task_repo, "t2", KanbanStatus::InProgress).unwrap();
+        assert_eq!(active.status(), KanbanStatus::InProgress);
+
+        let blocked = block_task(&task_repo, "t2", "Needs decision").unwrap();
+        assert_eq!(blocked.status(), KanbanStatus::AwaitingDecision);
+        let unblocked = unblock_task(&task_repo, "t2").unwrap();
+        assert_eq!(unblocked.status(), KanbanStatus::Todo);
+
+        let filtered = list_tasks(
+            &project_repo,
+            &task_repo,
+            &KanbanFilter {
+                prioritized_only: true,
+                status: Some(KanbanStatus::Todo),
+                priority: Some(TaskPriority::Medium),
+                project_id: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].id(), "t2");
+    }
+
+    #[test]
+    fn imports_idempotently_manages_memory_and_validates_missing_entities() {
+        let project_repo = sample_projects();
+        let task_repo = FakeTaskRepo(Mutex::new(vec![]));
+        let store = FakeMemoryStore {
+            memories: Mutex::new(HashMap::new()),
+            kanbans: Mutex::new(HashMap::new()),
+        };
+
+        let importer = FakeImporter(vec![NewTaskInput {
+            id: "imp-1".into(),
+            project_id: "p1".into(),
+            external_code: Some("ext-1".into()),
+            title: "Migrate board".into(),
+            description: "Detail".into(),
+            status: KanbanStatus::Todo,
+            priority: TaskPriority::High,
+            complexity: TaskComplexity::Standard,
+            verification_command: None,
+            depends_on: vec![],
+            blocked_by: None,
+        }]);
+
+        assert_eq!(
+            import_tasks_from_source(&project_repo, &task_repo, &importer, "p1", "f.json").unwrap(),
+            ImportSummary {
+                imported: 1,
+                skipped_duplicates: 0
+            }
+        );
+        assert_eq!(
+            import_tasks_from_source(&project_repo, &task_repo, &importer, "p1", "f.json").unwrap(),
+            ImportSummary {
+                imported: 0,
+                skipped_duplicates: 1
+            }
+        );
+
+        let initial = read_project_memory(&project_repo, &store, "p1").unwrap();
+        assert!(initial.content.contains("# MEMORY.md — Focus App"));
+
+        save_project_memory(&project_repo, &store, "p1", "# MEMORY.md\n- Updated").unwrap();
+        assert!(read_project_memory(&project_repo, &store, "p1")
+            .unwrap()
+            .content
+            .contains("Updated"));
+
+        let path = export_project_kanban(&project_repo, &task_repo, &store, "p1").unwrap();
+        assert_eq!(path, "~/Projects/one/kanban.md");
+        assert!(store
+            .kanbans
+            .lock()
+            .unwrap()
+            .get("~/Projects/one")
+            .unwrap()
+            .contains("Migrate board"));
+
+        assert!(create_task(
+            &project_repo,
+            &task_repo,
+            NewTaskInput {
+                id: "x".into(),
+                project_id: "missing".into(),
+                external_code: None,
+                title: "X".into(),
+                description: String::new(),
+                status: KanbanStatus::Todo,
+                priority: TaskPriority::Low,
+                complexity: TaskComplexity::Light,
+                verification_command: None,
+                depends_on: vec![],
+                blocked_by: None,
+            }
+        )
+        .is_err());
+        assert!(move_task(&task_repo, "missing", KanbanStatus::Done).is_err());
+        assert!(block_task(&task_repo, "missing", "reason").is_err());
+        assert!(unblock_task(&task_repo, "missing").is_err());
+        assert!(import_tasks_from_source(
+            &project_repo,
+            &task_repo,
+            &importer,
+            "missing",
+            "f.json"
+        )
+        .is_err());
+        assert!(read_project_memory(&project_repo, &store, "missing").is_err());
+        assert!(save_project_memory(&project_repo, &store, "missing", "").is_err());
+        assert!(export_project_kanban(&project_repo, &task_repo, &store, "missing").is_err());
+
+        let by_proj = list_tasks(
+            &project_repo,
+            &task_repo,
+            &KanbanFilter {
+                project_id: Some("p1".into()),
+                status: None,
+                priority: None,
+                prioritized_only: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(by_proj.len(), 1);
+    }
+}

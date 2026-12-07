@@ -1,13 +1,13 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import "./estilos.css";
-import { AdaptadorSistemaTauri } from "./infraestructura/adaptadorTauri";
-import { Aplicacion } from "./presentacion/Aplicacion";
+import "./styles.css";
+import { TauriSystemAdapter } from "./infrastructure/tauriAdapter";
+import { App } from "./presentation/App";
 
-const adaptador = new AdaptadorSistemaTauri();
+const adapter = new TauriSystemAdapter();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <Aplicacion sistema={adaptador} />
+    <App system={adapter} />
   </StrictMode>,
 );

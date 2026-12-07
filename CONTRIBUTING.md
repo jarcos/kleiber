@@ -13,7 +13,7 @@ All public documentation, code, tests, UI copy, comments, and commit messages ar
    - Dependencies always point inward: `interfaces`/`presentation` → `application` → `domain`.
    - Domain layers (in both Rust and TypeScript) must have **zero** imports of frameworks, I/O, databases, async runtimes, or external processes.
 3. **SOLID & Narrow Ports**: Every external integration (agent CLIs, SQLite, Git, filesystem, notifications) lives behind a narrow port trait/interface.
-4. **Coverage Ratchet**: Declared coverage thresholds in `vitest.config.ts` and `herramientas/puerta.sh` only go up. New code in domain and application layers should target 100% coverage.
+4. **Coverage Ratchet**: Declared coverage thresholds in `vitest.config.ts` and `scripts/gate.sh` only go up. New code in domain and application layers should target 100% coverage.
 5. **Open-Source Hygiene (Zero Leaks)**: Never include personal absolute paths, private emails, private project names, or secrets in code, fixtures, or docs. All user-specific state belongs in `~/.kleiber/`.
 
 ## Verification Before Committing

@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "identifier": "dev.kleiber.app",
   "build": {
-    "beforeDevCommand": "pnpm run desarrollo",
+    "beforeDevCommand": "pnpm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "pnpm run compilar",
+    "beforeBuildCommand": "pnpm run build",
     "frontendDist": "../dist"
   },
   "app": {

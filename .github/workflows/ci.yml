@@ -7,8 +7,8 @@ on:
     branches: [main]
 
 jobs:
-  puerta-frontend-y-guardias:
-    name: Pureza, anti-fugas y frontend
+  frontend-and-guards:
+    name: DDD Purity, Anti-Leak & Frontend
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -17,20 +17,20 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - name: Pureza DDD y guardia anti-fugas
+      - name: DDD purity and anti-leak guard
         run: |
-          sh herramientas/comprobar-pureza.sh
-          sh herramientas/comprobar-fugas.sh
-      - name: Instalar dependencias
+          sh scripts/check-purity.sh
+          sh scripts/check-leaks.sh
+      - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Tipos, pruebas con cobertura y compilacion
+      - name: Typecheck, tests with coverage, and build
         run: |
-          pnpm run verificar:tipos
-          pnpm run pruebas:cobertura
-          pnpm run compilar
+          pnpm run typecheck
+          pnpm run test:coverage
+          pnpm run build
 
-  puerta-rust-macos:
-    name: Nucleo Rust y Tauri (macOS)
+  rust-core-macos:
+    name: Rust Core & Tauri (macOS)
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -38,7 +38,7 @@ jobs:
         with:
           components: clippy, rustfmt, llvm-tools-preview
       - uses: taiki-e/install-action@cargo-llvm-cov
-      - name: Formato, clippy y pruebas con cobertura Rust
+      - name: Format, clippy, and Rust coverage ratchet
         run: |
           cargo fmt --manifest-path src-tauri/Cargo.toml --check
           cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings

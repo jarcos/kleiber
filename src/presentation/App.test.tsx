@@ -1,0 +1,285 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import type { SystemPort } from "../application/systemPort";
+import type { Project, Task } from "../domain/portfolio";
+import { App } from "./App";
+
+function createInMemorySystem(): SystemPort {
+  const projects: Project[] = [
+    {
+      id: "p1",
+      name: "Alpha Project",
+      relative_path: "~/Projects/alpha",
+      kind: "git_repository",
+      phase: "prioritized",
+    },
+  ];
+  const tasks: Task[] = [
+    {
+      id: "t1",
+      project_id: "p1",
+      external_code: "a1",
+      title: "Define contract",
+      description: "",
+      status: "awaiting_decision",
+      priority: "high",
+      complexity: "standard",
+      verification_command: null,
+      depends_on: [],
+      blocked_by: "Confirm schema",
+    },
+  ];
+  const memories = new Map<string, string>([
+    ["p1", "# MEMORY.md — Alpha Project\n- Ready"],
+  ]);
+
+  return {
+    getHealth: vi.fn().mockResolvedValue({
+      app_name: "Kleiber",
+      version: "0.1.0",
+      configured_providers: [
+        {
+          id: "antigravity",
+          display_name: "Antigravity (Google AI Pro)",
+          kind: "agy_cli",
+          enabled: true,
+          available_quota_pct: 70,
+          models: {
+            light: "gemini-4-hydrogen-low",
+            standard: "gemini-4-carbon-medium",
+            deep: "gemini-4-neon-high",
+          },
+        },
+        {
+          id: "claude-personal",
+          display_name: "Claude Code (Claude Pro)",
+          kind: "claude_cli",
+          enabled: true,
+          available_quota_pct: 70,
+          models: {
+            light: "sonnet",
+            standard: "sonnet",
+            deep: "opus",
+          },
+        },
+      ],
+      open_source_mode: true,
+    }),
+    recommendRouting: vi.fn().mockImplementation(async (complexity) => ({
+      provider_id: complexity === "deep" ? "claude-personal" : "antigravity",
+      provider_name:
+        complexity === "deep"
+          ? "Claude Code (Claude Pro)"
+          : "Antigravity (Google AI Pro)",
+      provider_kind: complexity === "deep" ? "claude_cli" : "agy_cli",
+      model:
+        complexity === "deep"
+          ? "opus"
+          : complexity === "light"
+            ? "gemini-4-hydrogen-low"
+            : "gemini-4-carbon-medium",
+      effort:
+        complexity === "deep"
+          ? "high"
+          : complexity === "light"
+            ? "low"
+            : "medium",
+      reason: `Recommendation for ${complexity}`,
+    })),
+    listProjects: vi.fn().mockImplementation(async () => [...projects]),
+    registerProject: vi.fn().mockImplementation(async (cmd) => {
+      projects.push(cmd);
+      return cmd;
+    }),
+    changeProjectPhase: vi.fn().mockImplementation(async (id, phase) => {
+      const p = projects.find((item) => item.id === id)!;
+      p.phase = phase;
+      return { ...p };
+    }),
+    listTasks: vi.fn().mockImplementation(async (filter) =>
+      tasks.filter((t) => {
+        if (filter.project_id && t.project_id !== filter.project_id) {
+          return false;
+        }
+        return true;
+      }),
+    ),
+    createTask: vi.fn().mockImplementation(async (input) => {
+      tasks.push(input);
+      return input;
+    }),
+    moveTask: vi.fn().mockImplementation(async (id, status) => {
+      const t = tasks.find((item) => item.id === id)!;
+      t.status = status;
+      return { ...t };
+    }),
+    blockTask: vi.fn().mockImplementation(async (id, reason) => {
+      const t = tasks.find((item) => item.id === id)!;
+      t.blocked_by = reason;
+      t.status = "awaiting_decision";
+      return { ...t };
+    }),
+    unblockTask: vi.fn().mockImplementation(async (id) => {
+      const t = tasks.find((item) => item.id === id)!;
+      t.blocked_by = null;
+      t.status = "todo";
+      return { ...t };
+    }),
+    importTasks: vi.fn().mockResolvedValue({
+      imported: 2,
+      skipped_duplicates: 1,
+    }),
+    readMemory: vi.fn().mockImplementation(async (id) => {
+      const content = memories.get(id) ?? "# MEMORY.md";
+      return {
+        project_id: id,
+        content,
+        total_lines: content.split("\n").length,
+        exceeds_l0_limit: false,
+      };
+    }),
+    saveMemory: vi.fn().mockImplementation(async (id, content) => {
+      memories.set(id, content);
+      return {
+        project_id: id,
+        content,
+        total_lines: content.split("\n").length,
+        exceeds_l0_limit: false,
+      };
+    }),
+    exportKanban: vi.fn().mockResolvedValue("~/Projects/alpha/kanban.md"),
+  };
+}
+
+describe("Kleiber App", () => {
+  it("renders Cockpit, unblocks human decisions, tests router, and opens board", async () => {
+    const system = createInMemorySystem();
+    const user = userEvent.setup();
+
+    render(<App system={system} />);
+
+    expect(
+      await screen.findByText(/v0\.1\.0 · Open Source MIT/),
+    ).toBeInTheDocument();
+    expect(await screen.findByText("Confirm schema")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Unblock" }));
+    await waitFor(() => {
+      expect(
+        screen.getByText(/No human decisions are blocking tasks/),
+      ).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("button", { name: "Deep" }));
+    expect(await screen.findByText("opus")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Open board/ }));
+    expect(screen.getByLabelText("Filter by project")).toBeInTheDocument();
+  });
+
+  it("operates Unified Kanban: filter, create, move, block, unblock, and import", async () => {
+    const system = createInMemorySystem();
+    const user = userEvent.setup();
+
+    render(<App system={system} />);
+    await screen.findByText("Alpha Project");
+
+    await user.click(screen.getByRole("button", { name: "Unified Kanban" }));
+
+    await user.selectOptions(
+      screen.getByLabelText("Filter by project"),
+      "p1",
+    );
+    await user.click(screen.getByLabelText("Prioritized projects only"));
+
+    await user.selectOptions(screen.getByLabelText("New task project"), "p1");
+    await user.selectOptions(screen.getByLabelText("Priority"), "high");
+    await user.selectOptions(screen.getByLabelText("Complexity"), "deep");
+    await user.type(
+      screen.getByPlaceholderText("Task title..."),
+      "Write tests",
+    );
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    expect(await screen.findByText("Write tests")).toBeInTheDocument();
+
+    await user.selectOptions(
+      screen.getByLabelText("Status of Write tests"),
+      "in_progress",
+    );
+    expect(system.moveTask).toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Block" }));
+    expect(system.blockTask).toHaveBeenCalled();
+
+    const unblockButtons = await screen.findAllByRole("button", {
+      name: "Unblock",
+    });
+    await user.click(unblockButtons[0]!);
+    expect(system.unblockTask).toHaveBeenCalled();
+
+    await user.selectOptions(
+      screen.getByLabelText("Import format"),
+      "markdown_kanban",
+    );
+    await user.type(
+      screen.getByPlaceholderText("~/Projects/demo/FEATURES.json"),
+      "~/Projects/alpha/BOARD.md",
+    );
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    expect(
+      await screen.findByText(/2 imported, 1 duplicates skipped/),
+    ).toBeInTheDocument();
+  });
+
+  it("manages Portfolio, edits MEMORY.md, and exports kanban.md", async () => {
+    const system = createInMemorySystem();
+    const user = userEvent.setup();
+
+    render(<App system={system} />);
+    await screen.findByText("Alpha Project");
+
+    await user.click(
+      screen.getByRole("button", { name: "Portfolio & Memory" }),
+    );
+
+    await user.type(screen.getByPlaceholderText("Project name"), "Studies");
+    await user.type(
+      screen.getByPlaceholderText("~/Projects/my-app"),
+      "~/Documents/studies",
+    );
+    await user.selectOptions(
+      screen.getByLabelText("Project kind"),
+      "non_code_workspace",
+    );
+    await user.click(screen.getByRole("button", { name: "Add project" }));
+    expect(await screen.findByText("Studies")).toBeInTheDocument();
+
+    await user.selectOptions(
+      screen.getByLabelText("Phase of Alpha Project"),
+      "active",
+    );
+    expect(system.changeProjectPhase).toHaveBeenCalledWith("p1", "active");
+
+    await user.click(screen.getByText("Alpha Project"));
+    const editor = await screen.findByLabelText("MEMORY.md editor");
+    await user.type(editor, "\n- New decision");
+    await user.click(screen.getByRole("button", { name: "Save MEMORY.md" }));
+    expect(await screen.findByText(/MEMORY\.md saved/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Export kanban.md" }));
+    expect(await screen.findByText(/Kanban exported/)).toBeInTheDocument();
+  });
+
+  it("displays an alert when core communication fails", async () => {
+    const system = createInMemorySystem();
+    system.getHealth = vi
+      .fn()
+      .mockRejectedValue(new Error("Connection failed"));
+
+    render(<App system={system} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Connection failed",
+    );
+  });
+});

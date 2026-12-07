@@ -1,1 +1,1 @@
-sh herramientas/puerta.sh
+sh scripts/gate.sh

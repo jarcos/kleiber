@@ -31,14 +31,14 @@ Four rules verified automatically by `.puerta`:
 - **D**: Dependency Inversion (wired only at the composition root).
 
 ### 4. Coverage — A Ratchet, Not an Aspiration
-- Coverage floors are declared in executable config (`vitest.config.ts` and `herramientas/puerta.sh` via `cargo llvm-cov`).
+- Coverage floors are declared in executable config (`vitest.config.ts` and `scripts/gate.sh` via `cargo llvm-cov`).
 - Floors **only go up**. Lowering a floor requires an explicit, justified decision.
 - New code in domain and application layers should cover all critical branches and error paths at 100%.
 
 ## Verification Gate
 
 The only definition of "done" is `sh .puerta` exiting with code `0`:
-1. DDD purity check (`herramientas/comprobar-pureza.sh`).
-2. Open-source anti-leak guard (`herramientas/comprobar-fugas.sh`).
+1. DDD purity check (`scripts/check-purity.sh`).
+2. Open-source anti-leak guard (`scripts/check-leaks.sh`).
 3. Rust formatting (`rustfmt --check`), linter (`clippy -D warnings`), tests, and coverage (`cargo llvm-cov`).
 4. TypeScript typecheck (`tsc --noEmit`), tests + coverage (`vitest --coverage`), and production build (`vite build`).

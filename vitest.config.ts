@@ -5,17 +5,17 @@ export default defineConfig({
   plugins: [react()],
   test: {
     environment: "jsdom",
-    setupFiles: ["./src/pruebas/configuracion.ts"],
+    setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
     coverage: {
       provider: "v8",
       reporter: ["text", "lcov"],
       include: ["src/**/*.ts", "src/**/*.tsx"],
       exclude: [
-        // Raiz de arranque DOM y ficheros de configuracion de pruebas
+        // DOM bootstrap root and test setup files
         "src/main.tsx",
         "src/vite-env.d.ts",
-        "src/pruebas/configuracion.ts",
+        "src/test/setup.ts",
         "src/**/*.test.ts",
         "src/**/*.test.tsx",
       ],

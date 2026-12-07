@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="./recursos/kleiber-icono.svg" alt="Kleiber logo" width="112" height="112" />
+  <img src="./assets/kleiber-icon.svg" alt="Kleiber logo" width="112" height="112" />
   <h1>Kleiber</h1>
   <p>
     <strong>Local-first, provider-agnostic multi-agent project manager &amp; orchestrator built with Tauri v2.</strong><br />
@@ -45,7 +45,7 @@ Power users running AI coding agents across multiple projects quickly hit five w
 | **Fresh-Context Markdown Memory** | Every task starts from **0 conversation history**, fed by a deterministic Context Pack assembled from Git-auditable Markdown (`AGENTS.md`, L0 `MEMORY.md` ≤ 80 lines, decisions, and task spec) shared equally by every connected agent. |
 | **Provider-Agnostic Smart Router** | Plug in **any subscription, CLI, API, or ACP agent** (Claude Code, Antigravity `agy`, Codex / ChatGPT, OpenRouter, OpenCode, or local models). Kleiber maps task complexity (`Light` / `Standard` / `Deep`) to each provider's model tiers and balances quotas with automatic failover. *Reference adapters shipping first: Claude Code &amp; Antigravity.* |
 | **Zero-Bloat MCP & CLI Compression** | Starts coding tasks with **0 MCP servers by default**, injecting only task-required servers via `--strict-mcp-config` / scoped profiles, and integrates optionally with [`rtk`](https://github.com/rtk-ai/rtk) (*Rust Token Killer*) to cut noisy shell output by 60–90%. |
-| **Conductor & Orchestrator Modes** | **Conductor mode**: embedded `xterm.js` over real `tmux` sessions (survives app restarts). **Orchestrator mode**: bounded autonomous execution over `stream-json` with deterministic verification gates (`.puerta`) and explicit human-decision blockers (`Esperando decisión`). |
+| **Conductor & Orchestrator Modes** | **Conductor mode**: embedded `xterm.js` over real `tmux` sessions (survives app restarts). **Orchestrator mode**: bounded autonomous execution over `stream-json` with deterministic verification gates (`.puerta`) and explicit human-decision blockers (`Awaiting Decision`). |
 | **One-Shot Importers & Live Export** | Migrate existing `FEATURES.json` or Markdown Kanban boards idempotently with zero duplicates, edit `MEMORY.md` directly in-app, and export clean `kanban.md` snapshots on demand. |
 
 ---
@@ -85,8 +85,8 @@ flowchart TB
 ### Privacy & Open-Source Hygiene by Design
 
 - **Zero personal data in Git**: All user paths, exclusions, CLI profiles, SQLite databases, and session logs live outside the repository in `~/.kleiber/`.
-- **Automated Anti-Leak Guard**: `herramientas/comprobar-fugas.sh` runs on every local gate and CI build to block accidental absolute home paths or API keys/tokens.
-- **Automated DDD Purity Check**: `herramientas/comprobar-pureza.sh` enforces zero framework, persistence, async runtime, or I/O imports inside `domain` layers.
+- **Automated Anti-Leak Guard**: `scripts/check-leaks.sh` runs on every local gate and CI build to block accidental absolute home paths or API keys/tokens.
+- **Automated DDD Purity Check**: `scripts/check-purity.sh` enforces zero framework, persistence, async runtime, or I/O imports inside `domain` layers.
 
 ---
 
@@ -112,7 +112,7 @@ pnpm install
 
 # 3. (Optional) Create your local configuration outside Git
 mkdir -p ~/.kleiber
-cp ejemplo-configuracion.json ~/.kleiber/configuracion.json
+cp config.example.json ~/.kleiber/config.json
 
 # 4. Run the full quality gate (DDD purity, anti-leak guard, Rust & TS tests + coverage, build)
 sh .puerta

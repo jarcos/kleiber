@@ -1,19 +1,19 @@
 {
   "name": "kleiber",
   "version": "0.1.0",
-  "description": "Kleiber: gestor de proyectos y orquestador multi-agente nativo en Tauri v2",
+  "description": "Kleiber: local-first, provider-agnostic multi-agent project manager and orchestrator built with Tauri v2",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.26.0",
   "scripts": {
-    "desarrollo": "vite",
-    "compilar": "tsc --noEmit && vite build",
-    "vista-previa": "vite preview",
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
     "tauri": "tauri",
-    "verificar:tipos": "tsc --noEmit",
-    "pruebas": "vitest run",
-    "pruebas:cobertura": "vitest run --coverage",
-    "puerta": "sh .puerta"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "gate": "sh .puerta"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.5.0",
