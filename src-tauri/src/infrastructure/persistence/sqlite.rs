@@ -4,8 +4,11 @@ use std::sync::Mutex;
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
-use crate::application::ports::{ProjectRepository, SessionRepository, TaskRepository};
+use crate::application::ports::{
+    ProjectRepository, QuotaRepository, SessionRepository, TaskRepository,
+};
 use crate::domain::project::{Project, ProjectKind, ProjectPhase};
+use crate::domain::quota::QuotaState;
 use crate::domain::routing::{ModelEffort, ProviderKind, TaskComplexity};
 use crate::domain::session::{ExecutionMode, SessionRecord, SessionStatus};
 use crate::domain::task::{KanbanStatus, NewTaskInput, Task, TaskPriority};
@@ -137,6 +140,14 @@ impl SqliteRepository {
                  output_summary TEXT NOT NULL,
                  FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE,
                  FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE CASCADE
+             );
+
+             CREATE TABLE IF NOT EXISTS provider_quotas (
+                 provider_id TEXT PRIMARY KEY,
+                 available_pct INTEGER NOT NULL,
+                 sessions_launched INTEGER NOT NULL,
+                 rate_limit_hits INTEGER NOT NULL,
+                 last_updated_unix INTEGER NOT NULL
              );",
         )
         .map_err(|e| format!("SQLite schema migration failed: {e}"))?;
@@ -264,6 +275,16 @@ impl SqliteRepository {
             finished_at_unix: raw.finished_at_unix,
             exit_code: raw.exit_code,
             output_summary: raw.output_summary,
+        })
+    }
+
+    fn read_quota_row(row: &Row<'_>) -> rusqlite::Result<QuotaState> {
+        Ok(QuotaState {
+            provider_id: row.get(0)?,
+            available_pct: row.get(1)?,
+            sessions_launched: row.get(2)?,
+            rate_limit_hits: row.get(3)?,
+            last_updated_unix: row.get(4)?,
         })
     }
 }
@@ -400,6 +421,16 @@ impl SessionRepository for SqliteRepository {
         rows.into_iter().map(Self::to_session).collect()
     }
 
+    fn find_by_id(&self, id: &str) -> Result<Option<SessionRecord>, String> {
+        let conn = self.conn.lock().unwrap();
+        let query = format!("{SELECT_SESSIONS} WHERE id = ?1");
+        let row = conn
+            .prepare(&query)
+            .and_then(|mut s| s.query_row([id], Self::read_session_row).optional())
+            .map_err(|e| e.to_string())?;
+        row.map(Self::to_session).transpose()
+    }
+
     fn save(&self, record: &SessionRecord) -> Result<(), String> {
         let conn = self.conn.lock().unwrap();
         let provider_kind = Self::encode_enum(&record.provider_kind)?;
@@ -441,6 +472,51 @@ impl SessionRepository for SqliteRepository {
                 record.finished_at_unix,
                 record.exit_code,
                 record.output_summary,
+            ],
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    }
+}
+
+impl QuotaRepository for SqliteRepository {
+    fn list(&self) -> Result<Vec<QuotaState>, String> {
+        let conn = self.conn.lock().unwrap();
+        conn.prepare(
+            "SELECT provider_id, available_pct, sessions_launched, rate_limit_hits, last_updated_unix
+             FROM provider_quotas",
+        )
+        .and_then(|mut s| s.query_map([], Self::read_quota_row)?.collect())
+        .map_err(|e| e.to_string())
+    }
+
+    fn find_by_provider(&self, provider_id: &str) -> Result<Option<QuotaState>, String> {
+        let conn = self.conn.lock().unwrap();
+        conn.prepare(
+            "SELECT provider_id, available_pct, sessions_launched, rate_limit_hits, last_updated_unix
+             FROM provider_quotas WHERE provider_id = ?1",
+        )
+        .and_then(|mut s| s.query_row([provider_id], Self::read_quota_row).optional())
+        .map_err(|e| e.to_string())
+    }
+
+    fn save(&self, state: &QuotaState) -> Result<(), String> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO provider_quotas (
+                 provider_id, available_pct, sessions_launched, rate_limit_hits, last_updated_unix
+             ) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(provider_id) DO UPDATE SET
+                 available_pct = excluded.available_pct,
+                 sessions_launched = excluded.sessions_launched,
+                 rate_limit_hits = excluded.rate_limit_hits,
+                 last_updated_unix = excluded.last_updated_unix",
+            params![
+                state.provider_id,
+                state.available_pct,
+                state.sessions_launched,
+                state.rate_limit_hits,
+                state.last_updated_unix,
             ],
         )
         .map(|_| ())
@@ -537,6 +613,36 @@ mod tests {
                 .len(),
             1
         );
+        assert_eq!(
+            SessionRepository::find_by_id(&repo, "sess-1")
+                .unwrap()
+                .unwrap()
+                .model,
+            "sonnet"
+        );
+        assert!(SessionRepository::find_by_id(&repo, "missing")
+            .unwrap()
+            .is_none());
+
+        let quota = QuotaState {
+            provider_id: "claude-personal".into(),
+            available_pct: 62,
+            sessions_launched: 2,
+            rate_limit_hits: 0,
+            last_updated_unix: 1000,
+        };
+        QuotaRepository::save(&repo, &quota).unwrap();
+        assert_eq!(QuotaRepository::list(&repo).unwrap().len(), 1);
+        assert_eq!(
+            QuotaRepository::find_by_provider(&repo, "claude-personal")
+                .unwrap()
+                .unwrap()
+                .available_pct,
+            62
+        );
+        assert!(QuotaRepository::find_by_provider(&repo, "missing")
+            .unwrap()
+            .is_none());
     }
 
     #[test]

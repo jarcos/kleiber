@@ -83,6 +83,10 @@ describe("TauriSystemAdapter", () => {
     await adapter.readSessionLogs("sess-1", 50);
     await adapter.tmuxCapturePane("kleiber-s1");
     await adapter.tmuxSendKeys("kleiber-s1", "status");
+    await adapter.listQuotas();
+    await adapter.setProviderQuota("antigravity", 100);
+    await adapter.failoverSession("sess-1");
+    await adapter.verifySessionGate("sess-1");
 
     expect(call.mock.calls.map((c) => c[0])).toEqual([
       "cmd_list_projects",
@@ -103,6 +107,10 @@ describe("TauriSystemAdapter", () => {
       "cmd_read_session_logs",
       "cmd_tmux_capture_pane",
       "cmd_tmux_send_keys",
+      "cmd_list_quotas",
+      "cmd_set_provider_quota",
+      "cmd_failover_session",
+      "cmd_verify_session_gate",
     ]);
   });
 });

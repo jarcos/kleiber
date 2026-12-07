@@ -4,8 +4,8 @@
 
 ## Current State
 
-- **Completed**: **Phase 0** (Tauri v2 + Rust + React 19 + Tailwind scaffold, public MIT repo `jarcos/kleiber`, CI, `.gate`), **Phase 1** (SQLite portfolio & unified Kanban in `~/.kleiber/kleiber.db`, Git + non-code projects, one-shot `FEATURES.json` / Markdown importers, L0 `MEMORY.md` editor, `kanban.md` exporter), and **Phase 2** (provider-agnostic `AgentRunnerRegistry` with `ClaudeCliAdapter` + `AgyCliAdapter` reference adapters, fresh-context `ContextPackBuilder`, `ZeroBloatMcpSelector`, `rtk` integration, append-only `.jsonl` session logs, Conductor `tmux` / Orchestrator `stream-json` modes, Smart Launcher modal, and Sessions inspector).
-- **Next**: **Phase 3** — Multi-subscription quota accounting & automatic rate-limit handoff failover, post-session `.gate` verification + automatic `MEMORY.md` updates, macOS Menu Bar approvals, and `⌘K` command palette.
+- **Completed**: **Phase 0** (Tauri v2 + Rust + React 19 + Tailwind scaffold, public MIT repo `jarcos/kleiber`, CI, `.gate`), **Phase 1** (SQLite portfolio & unified Kanban in `~/.kleiber/kleiber.db`, Git + non-code projects, one-shot `FEATURES.json` / Markdown importers, L0 `MEMORY.md` editor, `kanban.md` exporter), **Phase 2** (provider-agnostic `AgentRunnerRegistry` with `ClaudeCliAdapter` + `AgyCliAdapter` reference adapters, fresh-context `ContextPackBuilder`, `ZeroBloatMcpSelector`, `rtk` integration, append-only `.jsonl` session logs, Conductor `tmux` / Orchestrator `stream-json` modes, Smart Launcher modal, and Sessions inspector), and **Phase 3** (live multi-provider quota balancing in SQLite, automatic failover with Git-auditable `docs/handoffs/` Markdown handoff, post-session `.gate` verification with automatic `MEMORY.md` updates, macOS Menu Bar tray, and `⌘K` Command Palette).
+- **Next**: **Phase 4** — Background autonomous orchestrator queue, execution telemetry per model/module, human-approved improvement proposals for routing rules and skills, `ntfy` mobile notifications, and portable `SKILL.md` sync.
 - **Main branch**: `main` (direct commits gated by `.gate` + CI).
 
 ## Active Decisions

@@ -35,6 +35,21 @@ impl MemoryStore for FsMemoryStore {
         Ok(path.display().to_string())
     }
 
+    fn save_handoff_md(
+        &self,
+        project_path: &str,
+        filename: &str,
+        content: &str,
+    ) -> Result<String, String> {
+        let dir = expand_user_path(project_path).join("docs").join("handoffs");
+        fs::create_dir_all(&dir)
+            .map_err(|e| format!("failed to prepare '{}': {e}", dir.display()))?;
+        let path = dir.join(filename);
+        fs::write(&path, content)
+            .map_err(|e| format!("failed to write '{}': {e}", path.display()))?;
+        Ok(path.display().to_string())
+    }
+
     fn has_agents_md(&self, project_path: &str) -> bool {
         expand_user_path(project_path).join("AGENTS.md").exists()
     }
@@ -66,6 +81,16 @@ mod tests {
             .unwrap();
         assert!(exported.ends_with("kanban.md"));
         assert!(dir.join("kanban.md").exists());
+
+        let handoff = store
+            .save_handoff_md(dir_str, "t1-failover.md", "# Handoff\n")
+            .unwrap();
+        assert!(handoff.ends_with("t1-failover.md"));
+        assert!(dir.join("docs/handoffs/t1-failover.md").exists());
+
+        assert!(!store.has_agents_md(dir_str));
+        fs::write(dir.join("AGENTS.md"), "# Contract\n").unwrap();
+        assert!(store.has_agents_md(dir_str));
 
         let _ = fs::remove_dir_all(&dir);
     }

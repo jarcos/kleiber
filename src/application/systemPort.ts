@@ -17,10 +17,13 @@ import type {
   Task,
 } from "../domain/portfolio";
 import type {
+  FailoverResult,
   LaunchPlan,
   LaunchTaskInput,
+  QuotaState,
   SessionLogEntry,
   SessionRecord,
+  VerificationOutcome,
 } from "../domain/session";
 
 /** Narrow application port bridging the UI to Kleiber's Rust core. */
@@ -58,4 +61,11 @@ export interface SystemPort {
   ): Promise<SessionLogEntry[]>;
   tmuxCapturePane(tmuxSession: string): Promise<string>;
   tmuxSendKeys(tmuxSession: string, input: string): Promise<void>;
+  listQuotas(): Promise<QuotaState[]>;
+  setProviderQuota(
+    providerId: string,
+    availablePct: number,
+  ): Promise<QuotaState>;
+  failoverSession(sessionId: string): Promise<FailoverResult>;
+  verifySessionGate(sessionId: string): Promise<VerificationOutcome>;
 }

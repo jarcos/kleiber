@@ -1,7 +1,10 @@
 pub mod context_pack;
+pub mod gate;
+pub mod handoff;
 pub mod mcp;
 pub mod memory;
 pub mod project;
+pub mod quota;
 pub mod routing;
 pub mod session;
 pub mod task;

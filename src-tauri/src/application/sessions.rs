@@ -398,6 +398,9 @@ mod tests {
                 .cloned()
                 .collect())
         }
+        fn find_by_id(&self, id: &str) -> Result<Option<SessionRecord>, String> {
+            Ok(self.0.lock().unwrap().iter().find(|s| s.id == id).cloned())
+        }
         fn save(&self, record: &SessionRecord) -> Result<(), String> {
             let mut guard = self.0.lock().unwrap();
             guard.retain(|s| s.id != record.id);

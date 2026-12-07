@@ -10,7 +10,13 @@ use crate::application::kanban::{
 use crate::application::portfolio::{
     change_project_phase, list_projects, register_project, RegisterProjectCommand,
 };
-use crate::application::ports::{MemoryStore, RunnerResolver, SessionLogStore, TaskImporter};
+use crate::application::ports::{
+    GateRunner, MemoryStore, RunnerResolver, SessionLogStore, TaskImporter, TaskRepository,
+};
+use crate::application::quota::{
+    failover_session, list_provider_quotas, profiles_with_live_quotas, record_launch_quota,
+    set_provider_quota, FailoverResult,
+};
 use crate::application::sessions::{
     launch_task_session, list_sessions, prepare_task_launch, read_session_logs, LaunchPlan,
     LaunchTaskInput, ProviderRuntimeSettings, SessionUseCaseContext,
@@ -18,16 +24,19 @@ use crate::application::sessions::{
 use crate::application::system_health::{
     get_health_summary, recommend_model_for_task, HealthSummary,
 };
+use crate::application::verification::{verify_and_complete_session, VerificationOutcome};
 use crate::domain::mcp::McpServerSpec;
 use crate::domain::memory::MemoryDocument;
 use crate::domain::project::{Project, ProjectPhase};
+use crate::domain::quota::QuotaState;
 use crate::domain::routing::{ModelRecommendation, ProviderProfile, TaskComplexity};
-use crate::domain::session::{SessionLogEntry, SessionRecord};
+use crate::domain::session::{SessionLogEntry, SessionRecord, SessionStatus};
 use crate::domain::task::{KanbanStatus, NewTaskInput, Task};
 use crate::infrastructure::agents::executor::SystemProcessExecutor;
 use crate::infrastructure::agents::registry::AgentRunnerRegistry;
 use crate::infrastructure::agents::tmux::{capture_tmux_pane, send_tmux_keys};
 use crate::infrastructure::config::LocalConfig;
+use crate::infrastructure::git::gate_runner::ShellGateRunner;
 use crate::infrastructure::importers::features_json::FeaturesJsonImporter;
 use crate::infrastructure::importers::markdown_kanban::MarkdownKanbanImporter;
 use crate::infrastructure::logs::jsonl_store::JsonlSessionLogStore;
@@ -47,6 +56,7 @@ pub struct AppState {
     pub memory: Arc<dyn MemoryStore>,
     pub logs: Arc<dyn SessionLogStore>,
     pub runners: Arc<dyn RunnerResolver>,
+    pub gate_runner: Arc<dyn GateRunner>,
     pub max_prioritized: usize,
     pub providers: Vec<ProviderProfile>,
     pub provider_runtime: Vec<ProviderRuntimeSettings>,
@@ -66,6 +76,7 @@ impl AppState {
             memory: Arc::new(FsMemoryStore),
             logs,
             runners,
+            gate_runner: Arc::new(ShellGateRunner::system()),
             max_prioritized: cfg.max_prioritized_projects,
             providers: cfg.providers.clone(),
             provider_runtime: cfg.provider_runtime.clone(),
@@ -85,6 +96,7 @@ impl AppState {
             runners: Arc::new(AgentRunnerRegistry::with_reference_adapters(
                 temp.join("mcp"),
             )),
+            gate_runner: Arc::new(ShellGateRunner::system()),
             max_prioritized: cfg.max_prioritized_projects,
             providers: cfg.providers,
             provider_runtime: cfg.provider_runtime,
@@ -93,7 +105,15 @@ impl AppState {
         }
     }
 
-    pub fn session_context(&self) -> SessionUseCaseContext<'_> {
+    pub fn live_providers(&self) -> Vec<ProviderProfile> {
+        profiles_with_live_quotas(self.sqlite.as_ref(), &self.providers)
+            .unwrap_or_else(|_| self.providers.clone())
+    }
+
+    pub fn session_context<'a>(
+        &'a self,
+        providers: &'a [ProviderProfile],
+    ) -> SessionUseCaseContext<'a> {
         SessionUseCaseContext {
             projects: self.sqlite.as_ref(),
             tasks: self.sqlite.as_ref(),
@@ -101,7 +121,7 @@ impl AppState {
             sessions: self.sqlite.as_ref(),
             logs: self.logs.as_ref(),
             runners: self.runners.as_ref(),
-            providers: &self.providers,
+            providers,
             runtime_settings: &self.provider_runtime,
             mcp_catalog: &self.mcp_catalog,
             rtk_enabled: self.use_rtk,
@@ -130,7 +150,7 @@ impl AppState {
 
 #[tauri::command]
 pub fn get_health(state: State<'_, AppState>) -> HealthSummary {
-    get_health_summary(state.providers.clone())
+    get_health_summary(state.live_providers())
 }
 
 #[tauri::command]
@@ -139,7 +159,8 @@ pub fn recommend_routing(
     complexity: TaskComplexity,
     providers: Option<Vec<ProviderProfile>>,
 ) -> Result<ModelRecommendation, String> {
-    let pool = providers.as_deref().unwrap_or(&state.providers);
+    let live = state.live_providers();
+    let pool = providers.as_deref().unwrap_or(&live);
     recommend_model_for_task(complexity, pool).map_err(|e| e.to_string())
 }
 
@@ -253,7 +274,8 @@ pub fn cmd_prepare_task_launch(
     state: State<'_, AppState>,
     input: LaunchTaskInput,
 ) -> Result<LaunchPlan, String> {
-    let ctx = state.session_context();
+    let live = state.live_providers();
+    let ctx = state.session_context(&live);
     prepare_task_launch(&ctx, &input)
 }
 
@@ -262,8 +284,20 @@ pub fn cmd_launch_task_session(
     state: State<'_, AppState>,
     input: LaunchTaskInput,
 ) -> Result<SessionRecord, String> {
-    let ctx = state.session_context();
-    launch_task_session(&ctx, &input)
+    let live = state.live_providers();
+    let ctx = state.session_context(&live);
+    let complexity = TaskRepository::find_by_id(state.sqlite.as_ref(), &input.task_id)?
+        .map(|t| t.complexity())
+        .unwrap_or(TaskComplexity::Standard);
+    let record = launch_task_session(&ctx, &input)?;
+    record_launch_quota(
+        state.sqlite.as_ref(),
+        &state.providers,
+        &record.provider_id,
+        complexity,
+        record.status == SessionStatus::RateLimited,
+    )?;
+    Ok(record)
 }
 
 #[tauri::command]
@@ -291,6 +325,50 @@ pub fn cmd_tmux_capture_pane(tmux_session: String) -> Result<String, String> {
 #[tauri::command]
 pub fn cmd_tmux_send_keys(tmux_session: String, input: String) -> Result<(), String> {
     send_tmux_keys(&SystemProcessExecutor, &tmux_session, &input)
+}
+
+#[tauri::command]
+pub fn cmd_list_quotas(state: State<'_, AppState>) -> Result<Vec<QuotaState>, String> {
+    list_provider_quotas(state.sqlite.as_ref(), &state.providers)
+}
+
+#[tauri::command]
+pub fn cmd_set_provider_quota(
+    state: State<'_, AppState>,
+    provider_id: String,
+    available_pct: u8,
+) -> Result<QuotaState, String> {
+    set_provider_quota(
+        state.sqlite.as_ref(),
+        &state.providers,
+        &provider_id,
+        available_pct,
+    )
+}
+
+#[tauri::command]
+pub fn cmd_failover_session(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<FailoverResult, String> {
+    let live = state.live_providers();
+    let ctx = state.session_context(&live);
+    failover_session(&ctx, state.sqlite.as_ref(), &session_id)
+}
+
+#[tauri::command]
+pub fn cmd_verify_session_gate(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<VerificationOutcome, String> {
+    verify_and_complete_session(
+        state.sqlite.as_ref(),
+        state.sqlite.as_ref(),
+        state.sqlite.as_ref(),
+        state.memory.as_ref(),
+        state.gate_runner.as_ref(),
+        &session_id,
+    )
 }
 
 #[cfg(test)]
@@ -343,7 +421,8 @@ mod tests {
             .unwrap();
         assert_eq!(res_md.imported, 1);
 
-        let ctx = state.session_context();
+        let live = state.live_providers();
+        let ctx = state.session_context(&live);
         let plan = prepare_task_launch(
             &ctx,
             &LaunchTaskInput {
@@ -356,6 +435,10 @@ mod tests {
         .unwrap();
         assert_eq!(plan.recommendation.provider_id, "claude-personal");
         assert!(plan.command_preview.contains("--strict-mcp-config"));
+
+        set_provider_quota(state.sqlite.as_ref(), &state.providers, "antigravity", 25).unwrap();
+        let updated_live = state.live_providers();
+        assert_eq!(updated_live[0].available_quota_pct, 25);
 
         let cfg = LocalConfig {
             data_dir: dir.join("data").to_str().unwrap().to_string(),

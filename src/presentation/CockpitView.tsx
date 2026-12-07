@@ -12,27 +12,32 @@ import {
   type ModelRecommendation,
   type TaskComplexity,
 } from "../domain/health";
+import type { QuotaState } from "../domain/session";
 
 const COMPLEXITIES: TaskComplexity[] = ["light", "standard", "deep"];
 
 interface CockpitViewProps {
   health: HealthSummary | null;
+  quotas: QuotaState[];
   projects: Project[];
   tasks: Task[];
   complexity: TaskComplexity;
   recommendation: ModelRecommendation | null;
   onChangeComplexity: (level: TaskComplexity) => void;
+  onResetQuota: (providerId: string) => void;
   onUnblockTask: (taskId: string) => void;
   onOpenKanban: () => void;
 }
 
 export function CockpitView({
   health,
+  quotas,
   projects,
   tasks,
   complexity,
   recommendation,
   onChangeComplexity,
+  onResetQuota,
   onUnblockTask,
   onOpenKanban,
 }: CockpitViewProps) {
@@ -151,27 +156,62 @@ export function CockpitView({
       <section className="grid gap-4 sm:grid-cols-2">
         <article className="rounded-2xl border border-stone-800 bg-stone-900/70 p-5">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-stone-400">
-            Connected Providers
+            Connected Providers &amp; Live Quotas
           </h2>
-          <ul className="mt-3 space-y-2">
-            {(health?.configured_providers ?? []).map((provider) => (
-              <li
-                key={provider.id}
-                className="flex items-center justify-between gap-2 text-sm text-stone-200"
-              >
-                <span className="flex items-center gap-2">
-                  <span
-                    className={`h-2 w-2 rounded-full ${
-                      provider.enabled ? "bg-emerald-400" : "bg-stone-600"
-                    }`}
-                  />
-                  {provider.display_name}
-                </span>
-                <span className="text-xs text-stone-500">
-                  {providerKindLabel(provider.kind)}
-                </span>
-              </li>
-            ))}
+          <ul className="mt-3 space-y-3">
+            {(health?.configured_providers ?? []).map((provider) => {
+              const quota = quotas.find((q) => q.provider_id === provider.id);
+              const pct = quota?.available_pct ?? provider.available_quota_pct;
+              const barColor =
+                pct <= 15
+                  ? "bg-rose-500"
+                  : pct <= 45
+                    ? "bg-amber-400"
+                    : "bg-emerald-400";
+              return (
+                <li
+                  key={provider.id}
+                  className="space-y-1.5 rounded-xl border border-stone-800 bg-stone-950/60 p-3 text-sm text-stone-200"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-2 font-medium">
+                      <span
+                        className={`h-2 w-2 rounded-full ${
+                          provider.enabled ? "bg-emerald-400" : "bg-stone-600"
+                        }`}
+                      />
+                      {provider.display_name}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-semibold text-amber-200">
+                        {pct}%
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`Reset quota for ${provider.display_name}`}
+                        onClick={() => onResetQuota(provider.id)}
+                        className="rounded bg-stone-800 px-2 py-0.5 text-[11px] text-stone-300 hover:bg-stone-700"
+                      >
+                        Reset 100%
+                      </button>
+                    </div>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-stone-800">
+                    <div
+                      className={`h-full transition-all ${barColor}`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-stone-500">
+                    <span>{providerKindLabel(provider.kind)}</span>
+                    <span>
+                      {quota?.sessions_launched ?? 0} launches ·{" "}
+                      {quota?.rate_limit_hits ?? 0} rate-limits
+                    </span>
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         </article>
 

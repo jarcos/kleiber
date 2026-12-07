@@ -1,9 +1,11 @@
 import { useState, type FormEvent } from "react";
 import {
   executionModeLabel,
+  gateVerdictLabel,
   sessionStatusLabel,
   type SessionLogEntry,
   type SessionRecord,
+  type VerificationOutcome,
 } from "../domain/session";
 
 interface SessionsViewProps {
@@ -11,9 +13,12 @@ interface SessionsViewProps {
   selectedSessionId: string | null;
   logs: SessionLogEntry[];
   tmuxOutput: string | null;
+  lastVerification: VerificationOutcome | null;
   onSelectSession: (session: SessionRecord) => Promise<void>;
   onRefreshTmux: (tmuxSession: string) => Promise<void>;
   onSendTmuxInput: (tmuxSession: string, input: string) => Promise<void>;
+  onVerifyGate: (sessionId: string) => Promise<void>;
+  onFailoverSession: (sessionId: string) => Promise<void>;
 }
 
 export function SessionsView({
@@ -21,9 +26,12 @@ export function SessionsView({
   selectedSessionId,
   logs,
   tmuxOutput,
+  lastVerification,
   onSelectSession,
   onRefreshTmux,
   onSendTmuxInput,
+  onVerifyGate,
+  onFailoverSession,
 }: SessionsViewProps) {
   const [tmuxInput, setTmuxInput] = useState("");
   const selected = sessions.find((s) => s.id === selectedSessionId) ?? null;
@@ -89,6 +97,38 @@ export function SessionsView({
 
         {selected ? (
           <>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onVerifyGate(selected.id)}
+                className="rounded-lg bg-emerald-500/20 px-3 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/30"
+              >
+                Verify Gate &amp; Close
+              </button>
+              <button
+                type="button"
+                onClick={() => onFailoverSession(selected.id)}
+                className="rounded-lg bg-amber-500/20 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/30"
+              >
+                Failover Provider
+              </button>
+            </div>
+
+            {lastVerification &&
+              lastVerification.session_id === selected.id && (
+                <div className="rounded-xl border border-stone-800 bg-stone-950/80 p-3 text-xs">
+                  <p className="font-semibold text-amber-200">
+                    {gateVerdictLabel(lastVerification.evaluation.verdict)}
+                    {lastVerification.evaluation.command
+                      ? ` · ${lastVerification.evaluation.command}`
+                      : ""}
+                  </p>
+                  <pre className="mt-1.5 max-h-28 overflow-y-auto font-mono text-[11px] text-stone-300 whitespace-pre-wrap">
+                    {lastVerification.evaluation.tail_output}
+                  </pre>
+                </div>
+              )}
+
             <p className="font-mono text-[11px] text-stone-500 break-all">
               $ {selected.command_preview}
             </p>

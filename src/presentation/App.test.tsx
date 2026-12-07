@@ -216,6 +216,71 @@ function createInMemorySystem(): SystemPort {
     ]),
     tmuxCapturePane: vi.fn().mockResolvedValue("claude> Ready for input\n"),
     tmuxSendKeys: vi.fn().mockResolvedValue(undefined),
+    listQuotas: vi.fn().mockResolvedValue([
+      {
+        provider_id: "antigravity",
+        available_pct: 40,
+        sessions_launched: 3,
+        rate_limit_hits: 0,
+        last_updated_unix: 1000,
+      },
+      {
+        provider_id: "claude-personal",
+        available_pct: 12,
+        sessions_launched: 5,
+        rate_limit_hits: 1,
+        last_updated_unix: 1000,
+      },
+    ]),
+    setProviderQuota: vi.fn().mockImplementation(async (providerId, pct) => ({
+      provider_id: providerId,
+      available_pct: pct,
+      sessions_launched: 0,
+      rate_limit_hits: 0,
+      last_updated_unix: 2000,
+    })),
+    failoverSession: vi.fn().mockImplementation(async () => {
+      const next: SessionRecord = {
+        id: "sess-failover-2",
+        project_id: "p1",
+        task_id: "t1",
+        provider_id: "antigravity",
+        provider_name: "Antigravity (Google AI Pro)",
+        provider_kind: "agy_cli",
+        model: "gemini-4-carbon-medium",
+        effort: "medium",
+        mode: "conductor",
+        status: "running",
+        allowed_mcps: [],
+        estimated_mcp_tokens_saved: 38000,
+        rtk_enabled: true,
+        log_path: "~/.kleiber/logs/sess-failover-2.jsonl",
+        tmux_session: "kleiber-failover-2",
+        command_preview: "agy",
+        started_at_unix: 2000,
+        finished_at_unix: null,
+        exit_code: null,
+        output_summary: "Resumed on alternate provider",
+      };
+      sessions.push(next);
+      return {
+        handoff_path: "~/Projects/alpha/docs/handoffs/t1-failover.md",
+        previous_provider: "Claude Code (Claude Pro)",
+        new_session: next,
+      };
+    }),
+    verifySessionGate: vi.fn().mockResolvedValue({
+      session_id: "sess-t1-1",
+      task_id: "t1",
+      evaluation: {
+        verdict: "passed",
+        command: "sh .gate",
+        exit_code: 0,
+        tail_output: "=== GATE GREEN ===",
+      },
+      task_closed: true,
+      memory_updated: true,
+    }),
   };
 }
 
@@ -350,6 +415,69 @@ describe("Kleiber App", () => {
       "kleiber-sess-t1-1",
       "run tests",
     );
+
+    await user.click(
+      screen.getByRole("button", { name: "Verify Gate & Close" }),
+    );
+    expect(
+      await screen.findByText(/Gate passed: task closed and MEMORY\.md updated/),
+    ).toBeInTheDocument();
+    expect(await screen.findByText(/=== GATE GREEN ===/)).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: "Failover Provider" }),
+    );
+    expect(
+      await screen.findByText(/Failover from Claude Code/),
+    ).toBeInTheDocument();
+  });
+
+  it("resets live provider quotas and navigates with Cmd+K Command Palette", async () => {
+    const system = createInMemorySystem();
+    const user = userEvent.setup();
+
+    render(<App system={system} />);
+    await screen.findByText("Alpha Project");
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Reset quota for Claude Code (Claude Pro)",
+      }),
+    );
+    expect(
+      await screen.findByText(/Quota reset to 100% for claude-personal/),
+    ).toBeInTheDocument();
+
+    await user.keyboard("{Meta>}k{/Meta}");
+    expect(
+      await screen.findByRole("dialog", { name: "Command Palette" }),
+    ).toBeInTheDocument();
+
+    const search = screen.getByLabelText("Command Palette search");
+    await user.type(search, "~/Projects/alpha");
+    await user.click(screen.getByRole("button", { name: /~\/Projects\/alpha/ }));
+    expect(await screen.findByLabelText("MEMORY.md editor")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Quick jump/ }));
+    await user.type(screen.getByLabelText("Command Palette search"), "Go to Cockpit");
+    await user.click(screen.getByRole("button", { name: /Go to Cockpit/ }));
+    expect(await screen.findByText(/Connected Providers/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Quick jump/ }));
+    await user.keyboard("{Escape}");
+    expect(
+      screen.queryByRole("dialog", { name: "Command Palette" }),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Quick jump/ }));
+    await user.type(
+      screen.getByLabelText("Command Palette search"),
+      "Define contract",
+    );
+    await user.click(screen.getByRole("button", { name: /Define contract/ }));
+    expect(
+      await screen.findByRole("dialog", { name: "Smart Task Launcher" }),
+    ).toBeInTheDocument();
   });
 
   it("manages Portfolio, edits MEMORY.md, and exports kanban.md", async () => {

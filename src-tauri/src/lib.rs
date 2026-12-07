@@ -3,8 +3,20 @@ pub mod domain;
 pub mod infrastructure;
 pub mod interfaces;
 
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::Manager;
+
 use crate::infrastructure::config::LocalConfig;
 use crate::interfaces::commands::AppState;
+
+fn focus_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -14,6 +26,36 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(state)
+        .setup(|app| {
+            let show_item = MenuItem::with_id(app, "show", "Show Kleiber", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Quit Kleiber", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
+
+            let mut builder = TrayIconBuilder::new()
+                .menu(&menu)
+                .tooltip("Kleiber — Multi-Agent Orchestrator")
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "show" => focus_main_window(app),
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        focus_main_window(tray.app_handle());
+                    }
+                });
+
+            if let Some(icon) = app.default_window_icon().cloned() {
+                builder = builder.icon(icon);
+            }
+            let _ = builder.build(app)?;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             interfaces::commands::get_health,
             interfaces::commands::recommend_routing,
@@ -35,6 +77,10 @@ pub fn run() {
             interfaces::commands::cmd_read_session_logs,
             interfaces::commands::cmd_tmux_capture_pane,
             interfaces::commands::cmd_tmux_send_keys,
+            interfaces::commands::cmd_list_quotas,
+            interfaces::commands::cmd_set_provider_quota,
+            interfaces::commands::cmd_failover_session,
+            interfaces::commands::cmd_verify_session_gate,
         ])
         .run(tauri::generate_context!())
         .expect("failed to launch Kleiber");

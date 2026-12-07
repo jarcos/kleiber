@@ -19,10 +19,13 @@ import type {
   Task,
 } from "../domain/portfolio";
 import type {
+  FailoverResult,
   LaunchPlan,
   LaunchTaskInput,
+  QuotaState,
   SessionLogEntry,
   SessionRecord,
+  VerificationOutcome,
 } from "../domain/session";
 
 export type IpcInvoker = <T>(
@@ -143,5 +146,29 @@ export class TauriSystemAdapter implements SystemPort {
 
   tmuxSendKeys(tmuxSession: string, input: string): Promise<void> {
     return this.call<void>("cmd_tmux_send_keys", { tmuxSession, input });
+  }
+
+  listQuotas(): Promise<QuotaState[]> {
+    return this.call<QuotaState[]>("cmd_list_quotas");
+  }
+
+  setProviderQuota(
+    providerId: string,
+    availablePct: number,
+  ): Promise<QuotaState> {
+    return this.call<QuotaState>("cmd_set_provider_quota", {
+      providerId,
+      availablePct,
+    });
+  }
+
+  failoverSession(sessionId: string): Promise<FailoverResult> {
+    return this.call<FailoverResult>("cmd_failover_session", { sessionId });
+  }
+
+  verifySessionGate(sessionId: string): Promise<VerificationOutcome> {
+    return this.call<VerificationOutcome>("cmd_verify_session_gate", {
+      sessionId,
+    });
   }
 }

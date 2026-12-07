@@ -75,6 +75,37 @@ export interface SessionLogEntry {
   message: string;
 }
 
+export interface QuotaState {
+  provider_id: string;
+  available_pct: number;
+  sessions_launched: number;
+  rate_limit_hits: number;
+  last_updated_unix: number;
+}
+
+export type GateVerdict = "passed" | "failed" | "not_configured";
+
+export interface GateEvaluation {
+  verdict: GateVerdict;
+  command: string | null;
+  exit_code: number | null;
+  tail_output: string;
+}
+
+export interface VerificationOutcome {
+  session_id: string;
+  task_id: string;
+  evaluation: GateEvaluation;
+  task_closed: boolean;
+  memory_updated: boolean;
+}
+
+export interface FailoverResult {
+  handoff_path: string;
+  previous_provider: string;
+  new_session: SessionRecord;
+}
+
 export function executionModeLabel(mode: ExecutionMode): string {
   switch (mode) {
     case "conductor":
@@ -94,5 +125,16 @@ export function sessionStatusLabel(status: SessionStatus): string {
       return "Failed";
     case "rate_limited":
       return "Rate Limited";
+  }
+}
+
+export function gateVerdictLabel(verdict: GateVerdict): string {
+  switch (verdict) {
+    case "passed":
+      return "Gate Green";
+    case "failed":
+      return "Gate Red";
+    case "not_configured":
+      return "No Gate";
   }
 }

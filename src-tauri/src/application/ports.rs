@@ -1,4 +1,6 @@
+use crate::domain::gate::GateEvaluation;
 use crate::domain::project::Project;
+use crate::domain::quota::QuotaState;
 use crate::domain::routing::{ModelRecommendation, ProviderKind};
 use crate::domain::session::{ExecutionMode, SessionLogEntry, SessionRecord, SessionStatus};
 use crate::domain::task::{NewTaskInput, Task};
@@ -18,11 +20,20 @@ pub trait TaskRepository: Send + Sync {
     fn save(&self, task: &Task) -> Result<(), String>;
 }
 
-/// Narrow port for reading/writing MEMORY.md, detecting AGENTS.md, and exporting kanban.md.
+/// Narrow port for reading/writing MEMORY.md, detecting AGENTS.md, handoffs, and kanban.md.
 pub trait MemoryStore: Send + Sync {
     fn read_memory(&self, project_path: &str) -> Result<Option<String>, String>;
     fn save_memory(&self, project_path: &str, content: &str) -> Result<(), String>;
     fn save_kanban_md(&self, project_path: &str, content: &str) -> Result<String, String>;
+    fn save_handoff_md(
+        &self,
+        project_path: &str,
+        filename: &str,
+        content: &str,
+    ) -> Result<String, String> {
+        let _ = content;
+        Ok(format!("{project_path}/docs/handoffs/{filename}"))
+    }
     fn has_agents_md(&self, project_path: &str) -> bool {
         let _ = project_path;
         false
@@ -87,6 +98,7 @@ pub trait RunnerResolver: Send + Sync {
 /// Narrow persistence port for session metadata (full output lives in append-only `.jsonl`).
 pub trait SessionRepository: Send + Sync {
     fn list(&self, project_id: Option<&str>) -> Result<Vec<SessionRecord>, String>;
+    fn find_by_id(&self, id: &str) -> Result<Option<SessionRecord>, String>;
     fn save(&self, record: &SessionRecord) -> Result<(), String>;
 }
 
@@ -99,4 +111,17 @@ pub trait SessionLogStore: Send + Sync {
         session_id: &str,
         max_entries: usize,
     ) -> Result<Vec<SessionLogEntry>, String>;
+}
+
+/// Narrow persistence port for live subscription/provider quota accounting.
+pub trait QuotaRepository: Send + Sync {
+    fn list(&self) -> Result<Vec<QuotaState>, String>;
+    fn find_by_provider(&self, provider_id: &str) -> Result<Option<QuotaState>, String>;
+    fn save(&self, state: &QuotaState) -> Result<(), String>;
+}
+
+/// Narrow port for detecting and running deterministic project verification gates (`.gate` / `.puerta`).
+pub trait GateRunner: Send + Sync {
+    fn detect_gate_command(&self, project_path: &str) -> Option<String>;
+    fn run_gate(&self, project_path: &str, command: &str) -> Result<GateEvaluation, String>;
 }

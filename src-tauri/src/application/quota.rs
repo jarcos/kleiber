@@ -1,0 +1,442 @@
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+use crate::application::ports::QuotaRepository;
+use crate::application::sessions::{launch_task_session, LaunchTaskInput, SessionUseCaseContext};
+use crate::domain::handoff::{render_handoff_markdown, HandoffDraft};
+use crate::domain::quota::{QuotaBalancer, QuotaState};
+use crate::domain::routing::{ProviderProfile, RoutingPolicy, TaskComplexity};
+use crate::domain::session::{SessionRecord, SessionStatus};
+
+/// Result of failing over a rate-limited or stalled session to another provider.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FailoverResult {
+    pub handoff_path: String,
+    pub previous_provider: String,
+    pub new_session: SessionRecord,
+}
+
+fn now_unix() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Lists live quotas for every configured provider, seeding defaults when absent.
+pub fn list_provider_quotas(
+    repo: &dyn QuotaRepository,
+    profiles: &[ProviderProfile],
+) -> Result<Vec<QuotaState>, String> {
+    let saved = repo.list()?;
+    let now = now_unix();
+    let mut result = Vec::with_capacity(profiles.len());
+    for profile in profiles {
+        if let Some(found) = saved.iter().find(|q| q.provider_id == profile.id) {
+            result.push(found.clone());
+        } else {
+            result.push(QuotaBalancer::initial_for(profile, now));
+        }
+    }
+    Ok(result)
+}
+
+/// Updates or resets the remaining quota percentage for a configured provider.
+pub fn set_provider_quota(
+    repo: &dyn QuotaRepository,
+    profiles: &[ProviderProfile],
+    provider_id: &str,
+    available_pct: u8,
+) -> Result<QuotaState, String> {
+    let profile = profiles
+        .iter()
+        .find(|p| p.id == provider_id)
+        .ok_or_else(|| format!("provider '{provider_id}' is not configured"))?;
+
+    let now = now_unix();
+    let current = repo
+        .find_by_provider(provider_id)?
+        .unwrap_or_else(|| QuotaBalancer::initial_for(profile, now));
+    let updated = QuotaBalancer::set_quota(&current, available_pct, now);
+    repo.save(&updated)?;
+    Ok(updated)
+}
+
+/// Deducts estimated quota after a session launch (or zeroes on rate-limit).
+pub fn record_launch_quota(
+    repo: &dyn QuotaRepository,
+    profiles: &[ProviderProfile],
+    provider_id: &str,
+    complexity: TaskComplexity,
+    rate_limited: bool,
+) -> Result<QuotaState, String> {
+    let now = now_unix();
+    let current = match repo.find_by_provider(provider_id)? {
+        Some(existing) => existing,
+        None => {
+            let profile = profiles
+                .iter()
+                .find(|p| p.id == provider_id)
+                .ok_or_else(|| format!("provider '{provider_id}' is not configured"))?;
+            QuotaBalancer::initial_for(profile, now)
+        }
+    };
+    let updated = QuotaBalancer::record_launch(&current, complexity, rate_limited, now);
+    repo.save(&updated)?;
+    Ok(updated)
+}
+
+/// Returns provider profiles enriched with live persisted quota percentages.
+pub fn profiles_with_live_quotas(
+    repo: &dyn QuotaRepository,
+    profiles: &[ProviderProfile],
+) -> Result<Vec<ProviderProfile>, String> {
+    let quotas = list_provider_quotas(repo, profiles)?;
+    Ok(QuotaBalancer::apply_to_profiles(profiles, &quotas))
+}
+
+/// Fails over a rate-limited or failed session to the highest-quota alternate provider:
+/// 1. Marks the exhausted provider's quota to 0% and closes the old session status if needed.
+/// 2. Writes a Git-auditable Markdown handoff file under `docs/handoffs/`.
+/// 3. Launches a clean fresh-context session on the alternate subscription.
+pub fn failover_session(
+    ctx: &SessionUseCaseContext<'_>,
+    quota_repo: &dyn QuotaRepository,
+    session_id: &str,
+) -> Result<FailoverResult, String> {
+    let mut old_session = ctx
+        .sessions
+        .find_by_id(session_id)?
+        .ok_or_else(|| format!("session '{session_id}' does not exist"))?;
+
+    let project = ctx
+        .projects
+        .find_by_id(&old_session.project_id)?
+        .ok_or_else(|| format!("project '{}' does not exist", old_session.project_id))?;
+
+    let task = ctx
+        .tasks
+        .find_by_id(&old_session.task_id)?
+        .ok_or_else(|| format!("task '{}' does not exist", old_session.task_id))?;
+
+    // Mark exhausted provider at 0% and close previous running state so collision guard clears.
+    set_provider_quota(quota_repo, ctx.providers, &old_session.provider_id, 0)?;
+    if old_session.status == SessionStatus::Running {
+        old_session.status = SessionStatus::RateLimited;
+        old_session.finished_at_unix = Some(now_unix());
+        ctx.sessions.save(&old_session)?;
+    }
+
+    let live_profiles = profiles_with_live_quotas(quota_repo, ctx.providers)?;
+    let alternate = RoutingPolicy::recommend(task.complexity(), &live_profiles)
+        .map_err(|_| "no alternate provider has remaining quota for failover".to_string())?;
+
+    let handoff_md = render_handoff_markdown(&HandoffDraft {
+        project_name: project.name(),
+        task_id: task.id(),
+        task_title: task.title(),
+        from_provider: &old_session.provider_name,
+        to_provider: &alternate.provider_name,
+        reason: "Automatic failover after rate limit / session stop",
+        output_summary: &old_session.output_summary,
+    });
+    let filename = format!("{}-failover-{}.md", task.id(), now_unix());
+    let handoff_path =
+        ctx.memory
+            .save_handoff_md(project.relative_path(), &filename, &handoff_md)?;
+
+    let live_ctx = SessionUseCaseContext {
+        providers: &live_profiles,
+        ..*ctx
+    };
+
+    let new_session = launch_task_session(
+        &live_ctx,
+        &LaunchTaskInput {
+            task_id: task.id().to_string(),
+            mode: old_session.mode,
+            required_capabilities: vec![],
+            provider_override: Some(alternate.provider_id.clone()),
+        },
+    )?;
+
+    record_launch_quota(
+        quota_repo,
+        ctx.providers,
+        &new_session.provider_id,
+        task.complexity(),
+        new_session.status == SessionStatus::RateLimited,
+    )?;
+
+    Ok(FailoverResult {
+        handoff_path,
+        previous_provider: old_session.provider_name,
+        new_session,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::application::ports::{
+        AgentCommandSpec, AgentRunner, MemoryStore, ProjectRepository, RunnerResolver,
+        SessionLogStore, SessionOutcome, SessionRepository, SessionRequest, TaskRepository,
+    };
+    use crate::domain::mcp::ZeroBloatMcpSelector;
+    use crate::domain::project::{Project, ProjectKind, ProjectPhase};
+    use crate::domain::routing::{ModelEffort, ProviderKind};
+    use crate::domain::session::{ExecutionMode, SessionLogEntry};
+    use crate::domain::task::{KanbanStatus, NewTaskInput, Task, TaskPriority};
+
+    struct FakeQuotaRepo(Mutex<HashMap<String, QuotaState>>);
+    impl QuotaRepository for FakeQuotaRepo {
+        fn list(&self) -> Result<Vec<QuotaState>, String> {
+            Ok(self.0.lock().unwrap().values().cloned().collect())
+        }
+        fn find_by_provider(&self, provider_id: &str) -> Result<Option<QuotaState>, String> {
+            Ok(self.0.lock().unwrap().get(provider_id).cloned())
+        }
+        fn save(&self, state: &QuotaState) -> Result<(), String> {
+            self.0
+                .lock()
+                .unwrap()
+                .insert(state.provider_id.clone(), state.clone());
+            Ok(())
+        }
+    }
+
+    struct FakeProjects(Vec<Project>);
+    impl ProjectRepository for FakeProjects {
+        fn list(&self) -> Result<Vec<Project>, String> {
+            Ok(self.0.clone())
+        }
+        fn find_by_id(&self, id: &str) -> Result<Option<Project>, String> {
+            Ok(self.0.iter().find(|p| p.id() == id).cloned())
+        }
+        fn save(&self, _: &Project) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    struct FakeTasks(Mutex<Vec<Task>>);
+    impl TaskRepository for FakeTasks {
+        fn list_all(&self) -> Result<Vec<Task>, String> {
+            Ok(self.0.lock().unwrap().clone())
+        }
+        fn list_by_project(&self, pid: &str) -> Result<Vec<Task>, String> {
+            Ok(self
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|t| t.project_id() == pid)
+                .cloned()
+                .collect())
+        }
+        fn find_by_id(&self, id: &str) -> Result<Option<Task>, String> {
+            Ok(self
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|t| t.id() == id)
+                .cloned())
+        }
+        fn save(&self, task: &Task) -> Result<(), String> {
+            let mut g = self.0.lock().unwrap();
+            g.retain(|t| t.id() != task.id());
+            g.push(task.clone());
+            Ok(())
+        }
+    }
+
+    struct FakeSessions(Mutex<Vec<SessionRecord>>);
+    impl SessionRepository for FakeSessions {
+        fn list(&self, pid: Option<&str>) -> Result<Vec<SessionRecord>, String> {
+            Ok(self
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|s| pid.is_none_or(|p| s.project_id == p))
+                .cloned()
+                .collect())
+        }
+        fn find_by_id(&self, id: &str) -> Result<Option<SessionRecord>, String> {
+            Ok(self.0.lock().unwrap().iter().find(|s| s.id == id).cloned())
+        }
+        fn save(&self, r: &SessionRecord) -> Result<(), String> {
+            let mut g = self.0.lock().unwrap();
+            g.retain(|s| s.id != r.id);
+            g.push(r.clone());
+            Ok(())
+        }
+    }
+
+    struct FakeMemory;
+    impl MemoryStore for FakeMemory {
+        fn read_memory(&self, _: &str) -> Result<Option<String>, String> {
+            Ok(Some("# MEMORY.md".into()))
+        }
+        fn save_memory(&self, _: &str, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn save_kanban_md(&self, _: &str, _: &str) -> Result<String, String> {
+            Ok("kanban.md".into())
+        }
+    }
+
+    struct FakeLogs;
+    impl SessionLogStore for FakeLogs {
+        fn log_path_for(&self, id: &str) -> String {
+            format!("{id}.jsonl")
+        }
+        fn append(&self, _: &str, _: &SessionLogEntry) -> Result<(), String> {
+            Ok(())
+        }
+        fn read_recent(&self, _: &str, _: usize) -> Result<Vec<SessionLogEntry>, String> {
+            Ok(vec![])
+        }
+    }
+
+    struct FakeRunner(ProviderKind);
+    impl AgentRunner for FakeRunner {
+        fn provider_kind(&self) -> ProviderKind {
+            self.0.clone()
+        }
+        fn build_command(&self, req: &SessionRequest) -> Result<AgentCommandSpec, String> {
+            Ok(AgentCommandSpec {
+                program: "cli".into(),
+                args: vec![],
+                env: vec![],
+                working_dir: req.working_dir.clone(),
+                command_preview: format!("cli {}", req.recommendation.model),
+            })
+        }
+        fn launch_session(&self, _: &SessionRequest) -> Result<SessionOutcome, String> {
+            Ok(SessionOutcome {
+                status: SessionStatus::Running,
+                exit_code: None,
+                tmux_session: Some("kleiber-failover".into()),
+                output_summary: "Continued on alternate provider".into(),
+                raw_lines: vec!["ok".into()],
+            })
+        }
+    }
+
+    struct FakeResolver {
+        claude: FakeRunner,
+        agy: FakeRunner,
+    }
+    impl RunnerResolver for FakeResolver {
+        fn resolve(&self, kind: &ProviderKind) -> Result<&dyn AgentRunner, String> {
+            match kind {
+                ProviderKind::ClaudeCli => Ok(&self.claude),
+                _ => Ok(&self.agy),
+            }
+        }
+    }
+
+    #[test]
+    fn tracks_quotas_and_fails_over_rate_limited_session_to_alternate_provider() {
+        let profiles = ProviderProfile::default_reference_profiles();
+        let quota_repo = FakeQuotaRepo(Mutex::new(HashMap::new()));
+
+        let initial = list_provider_quotas(&quota_repo, &profiles).unwrap();
+        assert_eq!(initial.len(), 2);
+
+        let updated = set_provider_quota(&quota_repo, &profiles, "antigravity", 85).unwrap();
+        assert_eq!(updated.available_pct, 85);
+        assert!(set_provider_quota(&quota_repo, &profiles, "missing", 50).is_err());
+
+        let project = Project::new(
+            "p1",
+            "Kleiber",
+            "~/Projects/kleiber",
+            ProjectKind::GitRepository,
+            ProjectPhase::Prioritized,
+        )
+        .unwrap();
+        let task = Task::new(NewTaskInput {
+            id: "t1".into(),
+            project_id: "p1".into(),
+            external_code: None,
+            title: "Build failover".into(),
+            description: String::new(),
+            status: KanbanStatus::InProgress,
+            priority: TaskPriority::High,
+            complexity: TaskComplexity::Standard,
+            verification_command: None,
+            depends_on: vec![],
+            blocked_by: None,
+        })
+        .unwrap();
+        let old_session = SessionRecord {
+            id: "s-old".into(),
+            project_id: "p1".into(),
+            task_id: "t1".into(),
+            provider_id: "antigravity".into(),
+            provider_name: "Antigravity (Google AI Pro)".into(),
+            provider_kind: ProviderKind::AgyCli,
+            model: "gemini-4-carbon-medium".into(),
+            effort: ModelEffort::Medium,
+            mode: ExecutionMode::Conductor,
+            status: SessionStatus::Running,
+            allowed_mcps: vec![],
+            estimated_mcp_tokens_saved: 38_000,
+            rtk_enabled: true,
+            log_path: "s-old.jsonl".into(),
+            tmux_session: Some("kleiber-s-old".into()),
+            command_preview: "agy".into(),
+            started_at_unix: 100,
+            finished_at_unix: None,
+            exit_code: None,
+            output_summary: "Quota hit".into(),
+        };
+
+        let projects = FakeProjects(vec![project]);
+        let tasks = FakeTasks(Mutex::new(vec![task]));
+        let sessions = FakeSessions(Mutex::new(vec![old_session]));
+        let resolver = FakeResolver {
+            claude: FakeRunner(ProviderKind::ClaudeCli),
+            agy: FakeRunner(ProviderKind::AgyCli),
+        };
+        let mcps = ZeroBloatMcpSelector::default_catalog();
+        let ctx = SessionUseCaseContext {
+            projects: &projects,
+            tasks: &tasks,
+            memory: &FakeMemory,
+            sessions: &sessions,
+            logs: &FakeLogs,
+            runners: &resolver,
+            providers: &profiles,
+            runtime_settings: &[],
+            mcp_catalog: &mcps,
+            rtk_enabled: true,
+        };
+
+        let res = failover_session(&ctx, &quota_repo, "s-old").unwrap();
+        assert!(res.handoff_path.contains("docs/handoffs/t1-failover-"));
+        assert_eq!(res.new_session.provider_id, "claude-personal");
+        assert_eq!(
+            quota_repo
+                .find_by_provider("antigravity")
+                .unwrap()
+                .unwrap()
+                .available_pct,
+            0
+        );
+        assert_eq!(
+            quota_repo
+                .find_by_provider("claude-personal")
+                .unwrap()
+                .unwrap()
+                .available_pct,
+            62
+        );
+    }
+}

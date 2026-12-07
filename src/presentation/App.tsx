@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import type { SystemPort } from "../application/systemPort";
+import {
+  buildPaletteItems,
+  type PaletteItem,
+} from "../domain/commandPalette";
 import type {
   HealthSummary,
   ModelRecommendation,
@@ -18,10 +22,13 @@ import type {
 import type {
   ExecutionMode,
   LaunchPlan,
+  QuotaState,
   SessionLogEntry,
   SessionRecord,
+  VerificationOutcome,
 } from "../domain/session";
 import { CockpitView } from "./CockpitView";
+import { CommandPalette } from "./CommandPalette";
 import { KanbanView } from "./KanbanView";
 import { LaunchModal } from "./LaunchModal";
 import { PortfolioView } from "./PortfolioView";
@@ -36,6 +43,7 @@ interface AppProps {
 export function App({ system }: AppProps) {
   const [tab, setTab] = useState<ActiveTab>("cockpit");
   const [health, setHealth] = useState<HealthSummary | null>(null);
+  const [quotas, setQuotas] = useState<QuotaState[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
@@ -59,24 +67,41 @@ export function App({ system }: AppProps) {
   );
   const [sessionLogs, setSessionLogs] = useState<SessionLogEntry[]>([]);
   const [tmuxOutput, setTmuxOutput] = useState<string | null>(null);
+  const [lastVerification, setLastVerification] =
+    useState<VerificationOutcome | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const reloadPortfolio = useCallback(async () => {
-    const [nextProjects, nextTasks, nextSessions] = await Promise.all([
-      system.listProjects(),
-      system.listTasks({
-        project_id: projectFilter || null,
-        status: null,
-        priority: null,
-        prioritized_only: prioritizedOnly,
-      }),
-      system.listSessions(null),
-    ]);
+    const [nextProjects, nextTasks, nextSessions, nextQuotas] =
+      await Promise.all([
+        system.listProjects(),
+        system.listTasks({
+          project_id: projectFilter || null,
+          status: null,
+          priority: null,
+          prioritized_only: prioritizedOnly,
+        }),
+        system.listSessions(null),
+        system.listQuotas(),
+      ]);
     setProjects(nextProjects);
     setTasks(nextTasks);
     setSessions(nextSessions);
+    setQuotas(nextQuotas);
   }, [prioritizedOnly, projectFilter, system]);
+
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPaletteOpen((open) => !open);
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -296,6 +321,66 @@ export function App({ system }: AppProps) {
     });
   }
 
+  async function resetQuota(providerId: string) {
+    await runAction(async () => {
+      await system.setProviderQuota(providerId, 100);
+      setHealth(await system.getHealth());
+      setRecommendation(await system.recommendRouting(complexity));
+      setNotice(`Quota reset to 100% for ${providerId}.`);
+      await reloadPortfolio();
+    });
+  }
+
+  async function verifySessionGate(sessionId: string) {
+    await runAction(async () => {
+      const outcome = await system.verifySessionGate(sessionId);
+      setLastVerification(outcome);
+      setNotice(
+        outcome.task_closed
+          ? "Gate passed: task closed and MEMORY.md updated."
+          : "Gate failed: task stays open in Verification.",
+      );
+      await reloadPortfolio();
+    });
+  }
+
+  async function failoverSession(sessionId: string) {
+    await runAction(async () => {
+      const res = await system.failoverSession(sessionId);
+      setNotice(
+        `Failover from ${res.previous_provider} to ${res.new_session.provider_name} (handoff: ${res.handoff_path}).`,
+      );
+      await reloadPortfolio();
+      setSelectedSessionId(res.new_session.id);
+      setSessionLogs(await system.readSessionLogs(res.new_session.id, 100));
+      setTmuxOutput(null);
+    });
+  }
+
+  async function handlePaletteSelect(item: PaletteItem) {
+    setPaletteOpen(false);
+    switch (item.kind) {
+      case "navigate":
+        setTab(item.targetId as ActiveTab);
+        break;
+      case "select_project":
+        setTab("portfolio");
+        await selectProjectMemory(item.targetId);
+        break;
+      case "start_task":
+        await openTaskLauncher(item.targetId);
+        break;
+      case "inspect_session": {
+        const found = sessions.find((s) => s.id === item.targetId);
+        if (found) {
+          setTab("sessions");
+          await selectSession(found);
+        }
+        break;
+      }
+    }
+  }
+
   async function importTasks(
     projectId: string,
     filePath: string,
@@ -313,7 +398,7 @@ export function App({ system }: AppProps) {
   return (
     <div className="flex min-h-screen bg-stone-950 text-stone-100">
       <aside className="w-56 shrink-0 border-r border-stone-800 bg-stone-950/90 p-4">
-        <div className="mb-6">
+        <div className="mb-4">
           <h1 className="text-xl font-semibold tracking-tight text-amber-50">
             {health?.app_name ?? "Kleiber"}
           </h1>
@@ -321,6 +406,17 @@ export function App({ system }: AppProps) {
             {health ? `v${health.version} · Open Source MIT` : "Orchestrator"}
           </p>
         </div>
+
+        <button
+          type="button"
+          onClick={() => setPaletteOpen(true)}
+          className="mb-4 flex w-full items-center justify-between rounded-xl border border-stone-800 bg-stone-900/70 px-3 py-1.5 text-xs text-stone-400 hover:border-stone-700 hover:text-stone-200"
+        >
+          <span>Quick jump...</span>
+          <kbd className="rounded bg-stone-800 px-1.5 py-0.5 text-[10px] text-amber-300">
+            ⌘K
+          </kbd>
+        </button>
 
         <nav className="space-y-1">
           {(
@@ -369,11 +465,13 @@ export function App({ system }: AppProps) {
           {tab === "cockpit" && (
             <CockpitView
               health={health}
+              quotas={quotas}
               projects={projects}
               tasks={tasks}
               complexity={complexity}
               recommendation={recommendation}
               onChangeComplexity={setComplexity}
+              onResetQuota={resetQuota}
               onUnblockTask={unblockTask}
               onOpenKanban={() => setTab("kanban")}
             />
@@ -402,9 +500,12 @@ export function App({ system }: AppProps) {
               selectedSessionId={selectedSessionId}
               logs={sessionLogs}
               tmuxOutput={tmuxOutput}
+              lastVerification={lastVerification}
               onSelectSession={selectSession}
               onRefreshTmux={refreshTmux}
               onSendTmuxInput={sendTmuxInput}
+              onVerifyGate={verifySessionGate}
+              onFailoverSession={failoverSession}
             />
           )}
 
@@ -439,6 +540,13 @@ export function App({ system }: AppProps) {
             setLaunchTaskId(null);
             setLaunchPlan(null);
           }}
+        />
+      )}
+      {paletteOpen && (
+        <CommandPalette
+          items={buildPaletteItems(projects, tasks, sessions)}
+          onSelect={handlePaletteSelect}
+          onClose={() => setPaletteOpen(false)}
         />
       )}
     </div>

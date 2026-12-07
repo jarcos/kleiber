@@ -1,0 +1,334 @@
+use std::collections::HashSet;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+use crate::application::kanban::{read_project_memory, save_project_memory};
+use crate::application::ports::{
+    GateRunner, MemoryStore, ProjectRepository, SessionRepository, TaskRepository,
+};
+use crate::domain::gate::{GateEvaluation, GateVerdict};
+use crate::domain::handoff::append_milestone_to_memory;
+use crate::domain::session::SessionStatus;
+use crate::domain::task::KanbanStatus;
+
+/// Outcome of verifying a session against the project's deterministic gate (`.gate` / `.puerta`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VerificationOutcome {
+    pub session_id: String,
+    pub task_id: String,
+    pub evaluation: GateEvaluation,
+    pub task_closed: bool,
+    pub memory_updated: bool,
+}
+
+fn now_unix() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Runs the objective verification gate for a session.
+/// On green (or when no gate exists for non-code projects), marks the task Done,
+/// completes the session, and appends a concise milestone entry to `MEMORY.md`.
+/// On red, never falsely closes the task.
+pub fn verify_and_complete_session(
+    projects: &dyn ProjectRepository,
+    tasks: &dyn TaskRepository,
+    sessions: &dyn SessionRepository,
+    memory: &dyn MemoryStore,
+    gate_runner: &dyn GateRunner,
+    session_id: &str,
+) -> Result<VerificationOutcome, String> {
+    let mut session = sessions
+        .find_by_id(session_id)?
+        .ok_or_else(|| format!("session '{session_id}' does not exist"))?;
+
+    let project = projects
+        .find_by_id(&session.project_id)?
+        .ok_or_else(|| format!("project '{}' does not exist", session.project_id))?;
+
+    let mut task = tasks
+        .find_by_id(&session.task_id)?
+        .ok_or_else(|| format!("task '{}' does not exist", session.task_id))?;
+
+    let command = task
+        .verification_command()
+        .map(|c| c.to_string())
+        .or_else(|| gate_runner.detect_gate_command(project.relative_path()));
+
+    let evaluation = match command {
+        Some(cmd) => gate_runner.run_gate(project.relative_path(), &cmd)?,
+        None => GateEvaluation {
+            verdict: GateVerdict::NotConfigured,
+            command: None,
+            exit_code: None,
+            tail_output: "No .gate or verification command configured.".to_string(),
+        },
+    };
+
+    let done_ids: HashSet<String> = tasks
+        .list_by_project(project.id())?
+        .iter()
+        .filter(|t| t.is_done())
+        .flat_map(|t| {
+            let mut keys = vec![t.id().to_string()];
+            if let Some(code) = t.external_code() {
+                keys.push(code.to_string());
+            }
+            keys
+        })
+        .collect();
+
+    match evaluation.verdict {
+        GateVerdict::Passed | GateVerdict::NotConfigured => {
+            task.move_to(KanbanStatus::Done, &done_ids)
+                .map_err(|e| e.to_string())?;
+            tasks.save(&task)?;
+
+            session.status = SessionStatus::Completed;
+            session.finished_at_unix = Some(now_unix());
+            session.exit_code = evaluation.exit_code.or(Some(0));
+            session.output_summary = if evaluation.verdict == GateVerdict::Passed {
+                "Verification gate passed; task closed and MEMORY.md updated.".to_string()
+            } else {
+                "Task closed (no gate configured) and MEMORY.md updated.".to_string()
+            };
+            sessions.save(&session)?;
+
+            let current_mem = read_project_memory(projects, memory, project.id())?;
+            let updated_mem = append_milestone_to_memory(
+                &current_mem.content,
+                task.external_code(),
+                task.title(),
+                &session.provider_name,
+                evaluation.verdict == GateVerdict::Passed,
+            );
+            save_project_memory(projects, memory, project.id(), &updated_mem)?;
+
+            Ok(VerificationOutcome {
+                session_id: session.id,
+                task_id: task.id().to_string(),
+                evaluation,
+                task_closed: true,
+                memory_updated: true,
+            })
+        }
+        GateVerdict::Failed => {
+            task.move_to(KanbanStatus::Verification, &done_ids)
+                .map_err(|e| e.to_string())?;
+            tasks.save(&task)?;
+
+            session.status = SessionStatus::Failed;
+            session.finished_at_unix = Some(now_unix());
+            session.exit_code = evaluation.exit_code;
+            session.output_summary = "Verification gate failed; task remains open.".to_string();
+            sessions.save(&session)?;
+
+            Ok(VerificationOutcome {
+                session_id: session.id,
+                task_id: task.id().to_string(),
+                evaluation,
+                task_closed: false,
+                memory_updated: false,
+            })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::domain::project::{Project, ProjectKind, ProjectPhase};
+    use crate::domain::routing::{ModelEffort, ProviderKind, TaskComplexity};
+    use crate::domain::session::{ExecutionMode, SessionRecord};
+    use crate::domain::task::{NewTaskInput, Task, TaskPriority};
+
+    struct FakeProjects(Vec<Project>);
+    impl ProjectRepository for FakeProjects {
+        fn list(&self) -> Result<Vec<Project>, String> {
+            Ok(self.0.clone())
+        }
+        fn find_by_id(&self, id: &str) -> Result<Option<Project>, String> {
+            Ok(self.0.iter().find(|p| p.id() == id).cloned())
+        }
+        fn save(&self, _: &Project) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    struct FakeTasks(Mutex<Vec<Task>>);
+    impl TaskRepository for FakeTasks {
+        fn list_all(&self) -> Result<Vec<Task>, String> {
+            Ok(self.0.lock().unwrap().clone())
+        }
+        fn list_by_project(&self, pid: &str) -> Result<Vec<Task>, String> {
+            Ok(self
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|t| t.project_id() == pid)
+                .cloned()
+                .collect())
+        }
+        fn find_by_id(&self, id: &str) -> Result<Option<Task>, String> {
+            Ok(self
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|t| t.id() == id)
+                .cloned())
+        }
+        fn save(&self, task: &Task) -> Result<(), String> {
+            let mut g = self.0.lock().unwrap();
+            g.retain(|t| t.id() != task.id());
+            g.push(task.clone());
+            Ok(())
+        }
+    }
+
+    struct FakeSessions(Mutex<Vec<SessionRecord>>);
+    impl SessionRepository for FakeSessions {
+        fn list(&self, _: Option<&str>) -> Result<Vec<SessionRecord>, String> {
+            Ok(self.0.lock().unwrap().clone())
+        }
+        fn find_by_id(&self, id: &str) -> Result<Option<SessionRecord>, String> {
+            Ok(self.0.lock().unwrap().iter().find(|s| s.id == id).cloned())
+        }
+        fn save(&self, r: &SessionRecord) -> Result<(), String> {
+            let mut g = self.0.lock().unwrap();
+            g.retain(|s| s.id != r.id);
+            g.push(r.clone());
+            Ok(())
+        }
+    }
+
+    struct FakeMemory(Mutex<String>);
+    impl MemoryStore for FakeMemory {
+        fn read_memory(&self, _: &str) -> Result<Option<String>, String> {
+            Ok(Some(self.0.lock().unwrap().clone()))
+        }
+        fn save_memory(&self, _: &str, c: &str) -> Result<(), String> {
+            *self.0.lock().unwrap() = c.to_string();
+            Ok(())
+        }
+        fn save_kanban_md(&self, _: &str, _: &str) -> Result<String, String> {
+            Ok("kanban.md".into())
+        }
+    }
+
+    struct FakeGate(Option<GateVerdict>);
+    impl GateRunner for FakeGate {
+        fn detect_gate_command(&self, _: &str) -> Option<String> {
+            self.0.map(|_| "sh .gate".into())
+        }
+        fn run_gate(&self, _: &str, cmd: &str) -> Result<GateEvaluation, String> {
+            let verdict = self.0.unwrap_or(GateVerdict::NotConfigured);
+            Ok(GateEvaluation {
+                verdict,
+                command: Some(cmd.to_string()),
+                exit_code: Some(if verdict == GateVerdict::Passed { 0 } else { 1 }),
+                tail_output: "gate output".into(),
+            })
+        }
+    }
+
+    fn base_state() -> (FakeProjects, FakeTasks, FakeSessions, FakeMemory) {
+        let project = Project::new(
+            "p1",
+            "Kleiber",
+            "~/Projects/kleiber",
+            ProjectKind::GitRepository,
+            ProjectPhase::Prioritized,
+        )
+        .unwrap();
+        let task = Task::new(NewTaskInput {
+            id: "t1".into(),
+            project_id: "p1".into(),
+            external_code: Some("k7".into()),
+            title: "Ship Phase 3".into(),
+            description: String::new(),
+            status: KanbanStatus::InProgress,
+            priority: TaskPriority::High,
+            complexity: TaskComplexity::Standard,
+            verification_command: None,
+            depends_on: vec![],
+            blocked_by: None,
+        })
+        .unwrap();
+        let session = SessionRecord {
+            id: "s1".into(),
+            project_id: "p1".into(),
+            task_id: "t1".into(),
+            provider_id: "claude-personal".into(),
+            provider_name: "Claude Code".into(),
+            provider_kind: ProviderKind::ClaudeCli,
+            model: "sonnet".into(),
+            effort: ModelEffort::Medium,
+            mode: ExecutionMode::Conductor,
+            status: SessionStatus::Running,
+            allowed_mcps: vec![],
+            estimated_mcp_tokens_saved: 38_000,
+            rtk_enabled: true,
+            log_path: "s1.jsonl".into(),
+            tmux_session: Some("kleiber-s1".into()),
+            command_preview: "claude".into(),
+            started_at_unix: 100,
+            finished_at_unix: None,
+            exit_code: None,
+            output_summary: "Active".into(),
+        };
+        (
+            FakeProjects(vec![project]),
+            FakeTasks(Mutex::new(vec![task])),
+            FakeSessions(Mutex::new(vec![session])),
+            FakeMemory(Mutex::new("# MEMORY.md\n".into())),
+        )
+    }
+
+    #[test]
+    fn closes_task_and_updates_memory_when_gate_passes() {
+        let (p, t, s, m) = base_state();
+        let out =
+            verify_and_complete_session(&p, &t, &s, &m, &FakeGate(Some(GateVerdict::Passed)), "s1")
+                .unwrap();
+        assert!(out.task_closed);
+        assert!(out.memory_updated);
+        assert_eq!(
+            t.find_by_id("t1").unwrap().unwrap().status(),
+            KanbanStatus::Done
+        );
+        assert!(m.0.lock().unwrap().contains("Ship Phase 3"));
+    }
+
+    #[test]
+    fn keeps_task_open_and_leaves_memory_untouched_when_gate_fails() {
+        let (p, t, s, m) = base_state();
+        let out =
+            verify_and_complete_session(&p, &t, &s, &m, &FakeGate(Some(GateVerdict::Failed)), "s1")
+                .unwrap();
+        assert!(!out.task_closed);
+        assert!(!out.memory_updated);
+        assert_eq!(
+            t.find_by_id("t1").unwrap().unwrap().status(),
+            KanbanStatus::Verification
+        );
+        assert_eq!(
+            s.find_by_id("s1").unwrap().unwrap().status,
+            SessionStatus::Failed
+        );
+    }
+
+    #[test]
+    fn closes_non_code_project_task_when_no_gate_is_configured() {
+        let (p, t, s, m) = base_state();
+        let out = verify_and_complete_session(&p, &t, &s, &m, &FakeGate(None), "s1").unwrap();
+        assert!(out.task_closed);
+        assert_eq!(out.evaluation.verdict, GateVerdict::NotConfigured);
+    }
+}
