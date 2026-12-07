@@ -2,24 +2,60 @@
   "version": 1,
   "directorioDatos": "~/.kleiber",
   "raicesProyectos": [
-    "~/Proyectos"
+    "~/Projects"
   ],
   "exclusionesProyectos": [
-    "trabajo-empresa-*"
+    "work-company-*"
   ],
   "maxProyectosPriorizados": 3,
-  "proveedores": {
-    "claude": {
+  "proveedores": [
+    {
+      "id": "claude-personal",
+      "tipo": "claude_cli",
       "habilitado": true,
       "binario": "claude",
       "directorioConfig": "~/.claude-personal",
-      "correoEsperado": "usuario@ejemplo.com"
+      "modelos": {
+        "ligera": "sonnet",
+        "estandar": "sonnet",
+        "profunda": "opus"
+      }
     },
-    "antigravity": {
+    {
+      "id": "antigravity",
+      "tipo": "agy_cli",
       "habilitado": true,
-      "binario": "agy"
+      "binario": "agy",
+      "modelos": {
+        "ligera": "gemini-4-hydrogen-low",
+        "estandar": "gemini-4-carbon-medium",
+        "profunda": "gemini-4-neon-high"
+      }
+    },
+    {
+      "id": "codex",
+      "tipo": "codex_cli",
+      "habilitado": false,
+      "binario": "codex",
+      "modelos": {
+        "ligera": "gpt-5-mini",
+        "estandar": "gpt-5",
+        "profunda": "gpt-5-pro"
+      }
+    },
+    {
+      "id": "openrouter",
+      "tipo": "openai_compatible_api",
+      "habilitado": false,
+      "endpoint": "https://openrouter.ai/api/v1",
+      "apiKeyEnv": "OPENROUTER_API_KEY",
+      "modelos": {
+        "ligera": "google/gemini-2.5-flash",
+        "estandar": "anthropic/claude-sonnet-4",
+        "profunda": "anthropic/claude-opus-4"
+      }
     }
-  },
+  ],
   "optimizacion": {
     "usarRtk": true,
     "mcpsPorDefecto": [],

@@ -13,7 +13,7 @@
 - **D1 — Naming & Language**: Named **Kleiber** (`Kleiber.app`) after Carlos Kleiber. All repository documentation, commits, and future code/UI are in **English** for open-source accessibility.
 - **D2 — Open Source First (MIT)**: Public repo `jarcos/kleiber`; all personal paths, exclusions, databases, and logs live outside Git in `~/.kleiber/`, enforced by `herramientas/comprobar-fugas.sh`.
 - **D3 — Source of Truth**: Local SQLite (`~/.kleiber/kleiber.db`) + append-only `.jsonl` session logs (`~/.kleiber/logs/`) + live Markdown export (`MEMORY.md`, `kanban.md`).
-- **D4 — Providers**: Exclusively Claude Pro (`claude` CLI with configurable `CLAUDE_CONFIG_DIR`) and Google AI Pro (`agy` CLI), behind a narrow ACP-ready runner port.
+- **D4 — Provider-Agnostic Architecture**: Extensible provider registry behind a narrow ACP-ready runner port so any subscription, CLI, API, or local model (Claude Code, Antigravity `agy`, Codex/ChatGPT, OpenRouter, OpenCode, ACP) can plug in without modifying domain logic. Reference adapters implemented first: **Claude Code** and **Antigravity (`agy`)**.
 - **D5 — Dual Mode**: Interactive Conductor (`xterm.js` + `tmux`) and bounded autonomous Orchestrator (`stream-json` + `.puerta` verification).
 
 ## Pointers

@@ -2,8 +2,8 @@
   <img src="./recursos/kleiber-icono.svg" alt="Kleiber logo" width="112" height="112" />
   <h1>Kleiber</h1>
   <p>
-    <strong>Local-first multi-agent project manager &amp; orchestrator built with Tauri v2.</strong><br />
-    Conduct <strong>Claude Code</strong> and <strong>Antigravity</strong> across all your projects from one Kanban, with fresh-context Markdown memory, smart model routing, and zero-bloat MCP injection.
+    <strong>Local-first, provider-agnostic multi-agent project manager &amp; orchestrator built with Tauri v2.</strong><br />
+    Conduct <strong>any AI coding agent or subscription</strong> — Claude Code, Antigravity, Codex / ChatGPT, OpenRouter, OpenCode, ACP, or local models — across all your projects from one Kanban, with fresh-context Markdown memory, smart model routing, and zero-bloat MCP injection.
   </p>
 
   <p>
@@ -31,7 +31,7 @@ Power users running AI coding agents across multiple projects quickly hit five w
 2. **Long-session token burn** — 1,500+ step chat threads re-send stale history on every turn, degrading reasoning and burning subscription quotas.
 3. **Overspending flagship models** — running top-tier reasoning models on boilerplate, copy edits, or mechanical tests when fast models finish them in seconds.
 4. **MCP context bloat** — connecting 4–5 global MCP servers can inject **30k–70k tokens** of tool schemas *before your first prompt*.
-5. **Subscription silos** — progress made in Claude Code is invisible to Antigravity (Google AI Pro) and vice versa, while hitting a rate limit forces manual switching.
+5. **Subscription & tool silos** — progress made in one coding agent or subscription (Claude, Antigravity, Codex/ChatGPT, OpenRouter, etc.) is invisible to the others, and hitting a rate limit forces manual switching.
 
 **Kleiber** solves all five locally on your machine — no cloud backend, no telemetry, no lock-in.
 
@@ -42,8 +42,8 @@ Power users running AI coding agents across multiple projects quickly hit five w
 | Pillar | How Kleiber Handles It |
 |---|---|
 | **Unified Kanban + Focus Policy** | Single local SQLite source of truth (`~/.kleiber/kleiber.db`) for both **Git repositories** and **non-code workspaces**, enforcing a configurable focus cap (2–3 prioritized projects) while keeping the full portfolio indexed. |
-| **Fresh-Context Markdown Memory** | Every task starts from **0 conversation history**, fed by a deterministic Context Pack assembled from Git-auditable Markdown (`AGENTS.md`, L0 `MEMORY.md` ≤ 80 lines, decisions, and task spec) shared equally by Claude and Antigravity. |
-| **Dual-Subscription Smart Router** | Balances **Claude Pro** (`claude` CLI with isolated `CLAUDE_CONFIG_DIR`) and **Google AI Pro** (`agy` CLI), matching task complexity (`Light` / `Standard` / `Deep`) to the right model tier (`Hydrogen` / `Carbon` / `Neon` / `Sonnet` / `Opus`) with automatic quota failover. |
+| **Fresh-Context Markdown Memory** | Every task starts from **0 conversation history**, fed by a deterministic Context Pack assembled from Git-auditable Markdown (`AGENTS.md`, L0 `MEMORY.md` ≤ 80 lines, decisions, and task spec) shared equally by every connected agent. |
+| **Provider-Agnostic Smart Router** | Plug in **any subscription, CLI, API, or ACP agent** (Claude Code, Antigravity `agy`, Codex / ChatGPT, OpenRouter, OpenCode, or local models). Kleiber maps task complexity (`Light` / `Standard` / `Deep`) to each provider's model tiers and balances quotas with automatic failover. *Reference adapters shipping first: Claude Code &amp; Antigravity.* |
 | **Zero-Bloat MCP & CLI Compression** | Starts coding tasks with **0 MCP servers by default**, injecting only task-required servers via `--strict-mcp-config` / scoped profiles, and integrates optionally with [`rtk`](https://github.com/rtk-ai/rtk) (*Rust Token Killer*) to cut noisy shell output by 60–90%. |
 | **Conductor & Orchestrator Modes** | **Conductor mode**: embedded `xterm.js` over real `tmux` sessions (survives app restarts). **Orchestrator mode**: bounded autonomous execution over `stream-json` with deterministic verification gates (`.puerta`) and explicit human-decision blockers (`Esperando decisión`). |
 | **One-Shot Importers & Live Export** | Migrate existing `FEATURES.json` or Markdown Kanban boards idempotently with zero duplicates, edit `MEMORY.md` directly in-app, and export clean `kanban.md` snapshots on demand. |
@@ -71,7 +71,7 @@ flowchart TB
 
     subgraph Infrastructure["Infrastructure (Adapters / Anti-Corruption Layer)"]
         SQLite["SQLite (~/.kleiber/kleiber.db) + Append-Only .jsonl Logs"]
-        Agents["Claude CLI · Antigravity CLI (agy) · ACP-Ready Port · tmux + rtk"]
+        Agents["Provider Registry & Adapters<br/>Claude CLI · Antigravity (agy) · Codex/ChatGPT · OpenRouter · ACP · tmux + rtk"]
         Files["One-Shot Importers (FEATURES.json / MD) · MEMORY.md Store"]
     end
 
@@ -98,7 +98,7 @@ flowchart TB
 - **Rust** stable toolchain (`rustup`, `cargo`, `clippy`, `rustfmt`, `llvm-tools-preview`)
 - **macOS** with Xcode Command Line Tools (`xcode-select --install`)
 - **tmux** (for persistent interactive sessions)
-- At least one authenticated agent CLI: `claude` and/or `agy`
+- At least one agent CLI or provider configured (`claude`, `agy`, `codex`, OpenRouter, ACP-compatible agent, etc.)
 
 ### Run Locally
 
@@ -140,8 +140,8 @@ Nothing ships on red. Running `sh .puerta` executes the entire verification pipe
 
 - [x] **Phase 0 — Foundations & Open-Source Gate**: Tauri v2 + Rust + React 19 + Tailwind CSS scaffold, Hexagonal/DDD structure, CI on macOS & Linux, DDD purity check, anti-leak guard, and coverage ratchets.
 - [x] **Phase 1 — Portfolio, Unified Kanban & Shared Markdown Memory**: SQLite persistence (`~/.kleiber/kleiber.db`), Git + non-code project tracking, focus-cap policy, 6-column filterable Kanban with dependency & human-blocker invariants, idempotent one-shot importers (`FEATURES.json` & Markdown), L0 `MEMORY.md` editor, and `kanban.md` exporter.
-- [ ] **Phase 2 — Dual Session Engine & Smart Launcher**: `ClaudeCliAdapter` (isolated `CLAUDE_CONFIG_DIR` + `--strict-mcp-config`), `AgyCliAdapter` (Google AI Pro), ACP-ready `AgentRunner` port, Conductor mode (`xterm.js` + `tmux`), Orchestrator mode (`stream-json` + append-only `.jsonl` logs), deterministic Context Pack builder, Zero-Bloat MCP selector, and optional `rtk` integration.
-- [ ] **Phase 3 — Quota Balancing, Failover & macOS Tray**: Dual-subscription usage tracking, automatic rate-limit detection with Markdown handoff failover, post-session `.puerta` verification + automatic `MEMORY.md` updates, macOS Menu Bar approvals, and `⌘K` command palette.
+- [ ] **Phase 2 — Provider-Agnostic Session Engine & Smart Launcher**: Extensible provider registry &amp; ACP-ready `AgentRunner` port (shipping **Claude Code** + **Antigravity `agy`** as reference adapters, ready for **Codex/ChatGPT**, **OpenRouter**, **OpenCode**, and custom ACP/local adapters), Conductor mode (`xterm.js` + `tmux`), Orchestrator mode (`stream-json` + append-only `.jsonl` logs), deterministic Context Pack builder, Zero-Bloat MCP selector, and optional `rtk` integration.
+- [ ] **Phase 3 — Multi-Subscription Quota Balancing, Failover & macOS Tray**: Configurable quota/budget tracking across any connected providers, automatic rate-limit detection with Markdown handoff failover, post-session `.puerta` verification + automatic `MEMORY.md` updates, macOS Menu Bar approvals, and `⌘K` command palette.
 - [ ] **Phase 4 — Background Orchestrator & Self-Improvement Loop**: Bounded autonomous queue, execution telemetry per model/module, human-approved improvement proposals for routing rules and skills, `ntfy` mobile notifications, and portable `SKILL.md` sync.
 
 ---
