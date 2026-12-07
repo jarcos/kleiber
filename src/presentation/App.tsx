@@ -10,6 +10,11 @@ import type {
   TaskComplexity,
 } from "../domain/health";
 import type {
+  BatchRunReport,
+  BatchRunRequest,
+  TelemetryOverview,
+} from "../domain/orchestrator";
+import type {
   ImportFormat,
   KanbanStatus,
   MemoryDocument,
@@ -31,10 +36,16 @@ import { CockpitView } from "./CockpitView";
 import { CommandPalette } from "./CommandPalette";
 import { KanbanView } from "./KanbanView";
 import { LaunchModal } from "./LaunchModal";
+import { OrchestratorView } from "./OrchestratorView";
 import { PortfolioView } from "./PortfolioView";
 import { SessionsView } from "./SessionsView";
 
-type ActiveTab = "cockpit" | "kanban" | "sessions" | "portfolio";
+type ActiveTab =
+  | "cockpit"
+  | "kanban"
+  | "sessions"
+  | "orchestrator"
+  | "portfolio";
 
 interface AppProps {
   system: SystemPort;
@@ -69,12 +80,15 @@ export function App({ system }: AppProps) {
   const [tmuxOutput, setTmuxOutput] = useState<string | null>(null);
   const [lastVerification, setLastVerification] =
     useState<VerificationOutcome | null>(null);
+  const [telemetry, setTelemetry] = useState<TelemetryOverview | null>(null);
+  const [lastBatch, setLastBatch] = useState<BatchRunReport | null>(null);
+  const [runningBatch, setRunningBatch] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const reloadPortfolio = useCallback(async () => {
-    const [nextProjects, nextTasks, nextSessions, nextQuotas] =
+    const [nextProjects, nextTasks, nextSessions, nextQuotas, nextTelemetry] =
       await Promise.all([
         system.listProjects(),
         system.listTasks({
@@ -85,11 +99,13 @@ export function App({ system }: AppProps) {
         }),
         system.listSessions(null),
         system.listQuotas(),
+        system.getTelemetryOverview(),
       ]);
     setProjects(nextProjects);
     setTasks(nextTasks);
     setSessions(nextSessions);
     setQuotas(nextQuotas);
+    setTelemetry(nextTelemetry);
   }, [prioritizedOnly, projectFilter, system]);
 
   useEffect(() => {
@@ -233,6 +249,49 @@ export function App({ system }: AppProps) {
     await runAction(async () => {
       const path = await system.exportKanban(projectId);
       setNotice(`Kanban exported to ${path}`);
+    });
+  }
+
+  async function syncSkills(projectId: string) {
+    await runAction(async () => {
+      const report = await system.syncProjectSkills(projectId);
+      setNotice(
+        `Synced ${report.skills_synced} portable skills (${report.files_written.length} SKILL.md files written).`,
+      );
+    });
+  }
+
+  async function runBatch(request: BatchRunRequest) {
+    await runAction(async () => {
+      setRunningBatch(true);
+      try {
+        const report = await system.runAutonomousBatch(request);
+        setLastBatch(report);
+        setNotice(
+          `Autonomous batch complete: ${report.closed}/${report.attempted} closed green, ${report.blocked} escalated.`,
+        );
+        await reloadPortfolio();
+      } finally {
+        setRunningBatch(false);
+      }
+    });
+  }
+
+  async function analyzeProposals() {
+    await runAction(async () => {
+      const created = await system.evaluateProposals();
+      setNotice(`Telemetry analyzed: ${created.length} new proposal(s).`);
+      await reloadPortfolio();
+    });
+  }
+
+  async function decideProposal(proposalId: string, approve: boolean) {
+    await runAction(async () => {
+      const updated = await system.decideProposal(proposalId, approve);
+      setNotice(
+        `Proposal "${updated.title}" ${approve ? "approved" : "dismissed"}.`,
+      );
+      await reloadPortfolio();
     });
   }
 
@@ -424,6 +483,7 @@ export function App({ system }: AppProps) {
               ["cockpit", "Cockpit"],
               ["kanban", "Unified Kanban"],
               ["sessions", "Sessions"],
+              ["orchestrator", "Orchestrator & Insights"],
               ["portfolio", "Portfolio & Memory"],
             ] as const
           ).map(([id, label]) => (
@@ -509,6 +569,18 @@ export function App({ system }: AppProps) {
             />
           )}
 
+          {tab === "orchestrator" && (
+            <OrchestratorView
+              projects={projects}
+              overview={telemetry}
+              lastBatch={lastBatch}
+              runningBatch={runningBatch}
+              onRunBatch={runBatch}
+              onAnalyzeProposals={analyzeProposals}
+              onDecideProposal={decideProposal}
+            />
+          )}
+
           {tab === "portfolio" && (
             <PortfolioView
               projects={projects}
@@ -519,6 +591,7 @@ export function App({ system }: AppProps) {
               onSelectProject={selectProjectMemory}
               onSaveMemory={saveMemory}
               onExportKanban={exportKanban}
+              onSyncSkills={syncSkills}
             />
           )}
         </div>

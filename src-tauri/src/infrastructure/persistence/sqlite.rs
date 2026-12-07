@@ -5,13 +5,16 @@ use std::sync::Mutex;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::application::ports::{
-    ProjectRepository, QuotaRepository, SessionRepository, TaskRepository,
+    ProjectRepository, QuotaRepository, SessionRepository, TaskRepository, TelemetryRepository,
 };
 use crate::domain::project::{Project, ProjectKind, ProjectPhase};
 use crate::domain::quota::QuotaState;
 use crate::domain::routing::{ModelEffort, ProviderKind, TaskComplexity};
 use crate::domain::session::{ExecutionMode, SessionRecord, SessionStatus};
 use crate::domain::task::{KanbanStatus, NewTaskInput, Task, TaskPriority};
+use crate::domain::telemetry::{
+    ImprovementProposal, ProposalKind, ProposalStatus, TelemetryRecord,
+};
 
 /// SQLite adapter acting as single source of truth for projects, tasks, and session metadata.
 pub struct SqliteRepository {
@@ -148,6 +151,33 @@ impl SqliteRepository {
                  sessions_launched INTEGER NOT NULL,
                  rate_limit_hits INTEGER NOT NULL,
                  last_updated_unix INTEGER NOT NULL
+             );
+
+             CREATE TABLE IF NOT EXISTS telemetry_records (
+                 id TEXT PRIMARY KEY,
+                 project_id TEXT NOT NULL,
+                 task_id TEXT NOT NULL,
+                 provider_id TEXT NOT NULL,
+                 provider_name TEXT NOT NULL,
+                 model TEXT NOT NULL,
+                 complexity TEXT NOT NULL,
+                 gate_passed_first_try INTEGER NOT NULL,
+                 estimated_mcp_tokens_saved INTEGER NOT NULL,
+                 rtk_enabled INTEGER NOT NULL,
+                 duration_secs INTEGER NOT NULL,
+                 failure_reason TEXT,
+                 recorded_at_unix INTEGER NOT NULL
+             );
+
+             CREATE TABLE IF NOT EXISTS improvement_proposals (
+                 id TEXT PRIMARY KEY,
+                 project_id TEXT NOT NULL,
+                 kind TEXT NOT NULL,
+                 title TEXT NOT NULL,
+                 rationale TEXT NOT NULL,
+                 suggested_change TEXT NOT NULL,
+                 status TEXT NOT NULL,
+                 created_at_unix INTEGER NOT NULL
              );",
         )
         .map_err(|e| format!("SQLite schema migration failed: {e}"))?;
@@ -286,6 +316,59 @@ impl SqliteRepository {
             rate_limit_hits: row.get(3)?,
             last_updated_unix: row.get(4)?,
         })
+    }
+
+    fn read_telemetry_row(row: &Row<'_>) -> rusqlite::Result<(TelemetryRecord, String)> {
+        Ok((
+            TelemetryRecord {
+                id: row.get(0)?,
+                project_id: row.get(1)?,
+                task_id: row.get(2)?,
+                provider_id: row.get(3)?,
+                provider_name: row.get(4)?,
+                model: row.get(5)?,
+                complexity: TaskComplexity::Standard,
+                gate_passed_first_try: row.get::<_, i64>(7)? != 0,
+                estimated_mcp_tokens_saved: row.get(8)?,
+                rtk_enabled: row.get::<_, i64>(9)? != 0,
+                duration_secs: row.get(10)?,
+                failure_reason: row.get(11)?,
+                recorded_at_unix: row.get(12)?,
+            },
+            row.get(6)?,
+        ))
+    }
+
+    fn to_telemetry(
+        (mut rec, complexity_raw): (TelemetryRecord, String),
+    ) -> Result<TelemetryRecord, String> {
+        rec.complexity = Self::decode_enum(&complexity_raw)?;
+        Ok(rec)
+    }
+
+    fn read_proposal_row(row: &Row<'_>) -> rusqlite::Result<(ImprovementProposal, String, String)> {
+        Ok((
+            ImprovementProposal {
+                id: row.get(0)?,
+                project_id: row.get(1)?,
+                kind: ProposalKind::EscalateTier,
+                title: row.get(3)?,
+                rationale: row.get(4)?,
+                suggested_change: row.get(5)?,
+                status: ProposalStatus::Pending,
+                created_at_unix: row.get(7)?,
+            },
+            row.get(2)?,
+            row.get(6)?,
+        ))
+    }
+
+    fn to_proposal(
+        (mut prop, kind_raw, status_raw): (ImprovementProposal, String, String),
+    ) -> Result<ImprovementProposal, String> {
+        prop.kind = Self::decode_enum(&kind_raw)?;
+        prop.status = Self::decode_enum(&status_raw)?;
+        Ok(prop)
     }
 }
 
@@ -524,6 +607,109 @@ impl QuotaRepository for SqliteRepository {
     }
 }
 
+impl TelemetryRepository for SqliteRepository {
+    fn list_telemetry(&self) -> Result<Vec<TelemetryRecord>, String> {
+        let conn = self.conn.lock().unwrap();
+        let rows = conn
+            .prepare(
+                "SELECT id, project_id, task_id, provider_id, provider_name, model, complexity,
+                        gate_passed_first_try, estimated_mcp_tokens_saved, rtk_enabled,
+                        duration_secs, failure_reason, recorded_at_unix
+                 FROM telemetry_records",
+            )
+            .and_then(|mut s| {
+                s.query_map([], Self::read_telemetry_row)?
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .map_err(|e| e.to_string())?;
+        rows.into_iter().map(Self::to_telemetry).collect()
+    }
+
+    fn save_telemetry(&self, record: &TelemetryRecord) -> Result<(), String> {
+        let conn = self.conn.lock().unwrap();
+        let complexity = Self::encode_enum(&record.complexity)?;
+        conn.execute(
+            "INSERT INTO telemetry_records (
+                 id, project_id, task_id, provider_id, provider_name, model, complexity,
+                 gate_passed_first_try, estimated_mcp_tokens_saved, rtk_enabled,
+                 duration_secs, failure_reason, recorded_at_unix
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+             ON CONFLICT(id) DO UPDATE SET
+                 gate_passed_first_try = excluded.gate_passed_first_try,
+                 failure_reason = excluded.failure_reason",
+            params![
+                record.id,
+                record.project_id,
+                record.task_id,
+                record.provider_id,
+                record.provider_name,
+                record.model,
+                complexity,
+                i64::from(record.gate_passed_first_try),
+                record.estimated_mcp_tokens_saved,
+                i64::from(record.rtk_enabled),
+                record.duration_secs,
+                record.failure_reason,
+                record.recorded_at_unix,
+            ],
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    }
+
+    fn list_proposals(&self) -> Result<Vec<ImprovementProposal>, String> {
+        let conn = self.conn.lock().unwrap();
+        let rows = conn
+            .prepare(
+                "SELECT id, project_id, kind, title, rationale, suggested_change, status, created_at_unix
+                 FROM improvement_proposals",
+            )
+            .and_then(|mut s| s.query_map([], Self::read_proposal_row)?.collect::<Result<Vec<_>, _>>())
+            .map_err(|e| e.to_string())?;
+        rows.into_iter().map(Self::to_proposal).collect()
+    }
+
+    fn find_proposal_by_id(&self, id: &str) -> Result<Option<ImprovementProposal>, String> {
+        let conn = self.conn.lock().unwrap();
+        let row = conn
+            .prepare(
+                "SELECT id, project_id, kind, title, rationale, suggested_change, status, created_at_unix
+                 FROM improvement_proposals WHERE id = ?1",
+            )
+            .and_then(|mut s| s.query_row([id], Self::read_proposal_row).optional())
+            .map_err(|e| e.to_string())?;
+        row.map(Self::to_proposal).transpose()
+    }
+
+    fn save_proposal(&self, proposal: &ImprovementProposal) -> Result<(), String> {
+        let conn = self.conn.lock().unwrap();
+        let kind = Self::encode_enum(&proposal.kind)?;
+        let status = Self::encode_enum(&proposal.status)?;
+        conn.execute(
+            "INSERT INTO improvement_proposals (
+                 id, project_id, kind, title, rationale, suggested_change, status, created_at_unix
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(id) DO UPDATE SET
+                 status = excluded.status,
+                 title = excluded.title,
+                 rationale = excluded.rationale,
+                 suggested_change = excluded.suggested_change",
+            params![
+                proposal.id,
+                proposal.project_id,
+                kind,
+                proposal.title,
+                proposal.rationale,
+                proposal.suggested_change,
+                status,
+                proposal.created_at_unix,
+            ],
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -641,6 +827,47 @@ mod tests {
             62
         );
         assert!(QuotaRepository::find_by_provider(&repo, "missing")
+            .unwrap()
+            .is_none());
+
+        let tel = TelemetryRecord {
+            id: "tel-1".into(),
+            project_id: "demo-proj".into(),
+            task_id: "t1".into(),
+            provider_id: "claude-personal".into(),
+            provider_name: "Claude Code".into(),
+            model: "sonnet".into(),
+            complexity: TaskComplexity::Standard,
+            gate_passed_first_try: true,
+            estimated_mcp_tokens_saved: 38_000,
+            rtk_enabled: true,
+            duration_secs: 45,
+            failure_reason: None,
+            recorded_at_unix: 1000,
+        };
+        TelemetryRepository::save_telemetry(&repo, &tel).unwrap();
+        assert_eq!(TelemetryRepository::list_telemetry(&repo).unwrap().len(), 1);
+
+        let prop = ImprovementProposal {
+            id: "prop-1".into(),
+            project_id: "demo-proj".into(),
+            kind: ProposalKind::DowngradeTier,
+            title: "Downgrade tier".into(),
+            rationale: "Fast passes".into(),
+            suggested_change: "Use Standard".into(),
+            status: ProposalStatus::Pending,
+            created_at_unix: 1000,
+        };
+        TelemetryRepository::save_proposal(&repo, &prop).unwrap();
+        assert_eq!(TelemetryRepository::list_proposals(&repo).unwrap().len(), 1);
+        assert_eq!(
+            TelemetryRepository::find_proposal_by_id(&repo, "prop-1")
+                .unwrap()
+                .unwrap()
+                .status,
+            ProposalStatus::Pending
+        );
+        assert!(TelemetryRepository::find_proposal_by_id(&repo, "missing")
             .unwrap()
             .is_none());
     }

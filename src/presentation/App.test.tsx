@@ -281,6 +281,72 @@ function createInMemorySystem(): SystemPort {
       task_closed: true,
       memory_updated: true,
     }),
+    runAutonomousBatch: vi.fn().mockResolvedValue({
+      attempted: 1,
+      closed: 1,
+      blocked: 0,
+      notified: true,
+      outcomes: [
+        {
+          task_id: "t1",
+          task_title: "Define contract",
+          session_id: "sess-batch-1",
+          verdict: "passed",
+          task_closed: true,
+          attempts: 1,
+          blocked_reason: null,
+        },
+      ],
+    }),
+    getTelemetryOverview: vi.fn().mockResolvedValue({
+      total_runs: 3,
+      pass_rate_pct: 67,
+      total_mcp_tokens_saved: 114000,
+      by_model: [
+        {
+          provider_id: "claude-personal",
+          provider_name: "Claude Code (Claude Pro)",
+          model: "sonnet",
+          complexity: "standard",
+          total_runs: 3,
+          passed_runs: 2,
+          pass_rate_pct: 67,
+          total_mcp_tokens_saved: 114000,
+          avg_duration_secs: 55,
+        },
+      ],
+      proposals: [
+        {
+          id: "prop-1",
+          project_id: "p1",
+          kind: "update_memory_rule",
+          title: "Record clippy guardrail",
+          rationale: "Repeated lint failure",
+          suggested_change: "Run cargo clippy before commit",
+          status: "pending",
+          created_at_unix: 1000,
+        },
+      ],
+    }),
+    evaluateProposals: vi.fn().mockResolvedValue([]),
+    decideProposal: vi.fn().mockImplementation(async (id, approve) => ({
+      id,
+      project_id: "p1",
+      kind: "update_memory_rule",
+      title: "Record clippy guardrail",
+      rationale: "Repeated lint failure",
+      suggested_change: "Run cargo clippy before commit",
+      status: approve ? "approved" : "dismissed",
+      created_at_unix: 1000,
+    })),
+    syncProjectSkills: vi.fn().mockResolvedValue({
+      project_id: "p1",
+      skills_synced: 4,
+      files_written: [
+        ".claude/skills/kleiber-start-task/SKILL.md",
+        ".agent/skills/kleiber-start-task/SKILL.md",
+      ],
+    }),
   };
 }
 
@@ -517,6 +583,48 @@ describe("Kleiber App", () => {
 
     await user.click(screen.getByRole("button", { name: "Export kanban.md" }));
     expect(await screen.findByText(/Kanban exported/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Sync SKILL.md" }));
+    expect(
+      await screen.findByText(/Synced 4 portable skills/),
+    ).toBeInTheDocument();
+  });
+
+  it("runs autonomous orchestrator batch, inspects telemetry, and decides proposals", async () => {
+    const system = createInMemorySystem();
+    const user = userEvent.setup();
+
+    render(<App system={system} />);
+    await screen.findByText("Alpha Project");
+
+    await user.click(
+      screen.getByRole("button", { name: "Orchestrator & Insights" }),
+    );
+    expect(await screen.findByText("67% green")).toBeInTheDocument();
+    expect(await screen.findByText("Record clippy guardrail")).toBeInTheDocument();
+
+    await user.selectOptions(
+      screen.getByLabelText("Batch project scope"),
+      "p1",
+    );
+    await user.selectOptions(screen.getByLabelText("Batch max tasks"), "3");
+    await user.click(
+      screen.getByRole("button", { name: "Run Autonomous Batch" }),
+    );
+    expect(
+      await screen.findByText(/Autonomous batch complete: 1\/1 closed green/),
+    ).toBeInTheDocument();
+    expect(await screen.findByText(/ntfy sent/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Analyze Now" }));
+    expect(
+      await screen.findByText(/Telemetry analyzed: 0 new proposal/),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    expect(
+      await screen.findByText(/Proposal "Record clippy guardrail" approved/),
+    ).toBeInTheDocument();
   });
 
   it("displays an alert when core communication fails", async () => {

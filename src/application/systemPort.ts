@@ -5,6 +5,13 @@ import type {
   TaskComplexity,
 } from "../domain/health";
 import type {
+  BatchRunReport,
+  BatchRunRequest,
+  ImprovementProposal,
+  SkillSyncReport,
+  TelemetryOverview,
+} from "../domain/orchestrator";
+import type {
   ImportFormat,
   ImportSummary,
   KanbanFilter,
@@ -68,4 +75,12 @@ export interface SystemPort {
   ): Promise<QuotaState>;
   failoverSession(sessionId: string): Promise<FailoverResult>;
   verifySessionGate(sessionId: string): Promise<VerificationOutcome>;
+  runAutonomousBatch(request: BatchRunRequest): Promise<BatchRunReport>;
+  getTelemetryOverview(): Promise<TelemetryOverview>;
+  evaluateProposals(): Promise<ImprovementProposal[]>;
+  decideProposal(
+    proposalId: string,
+    approve: boolean,
+  ): Promise<ImprovementProposal>;
+  syncProjectSkills(projectId: string): Promise<SkillSyncReport>;
 }

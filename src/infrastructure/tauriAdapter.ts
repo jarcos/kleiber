@@ -7,6 +7,13 @@ import type {
   TaskComplexity,
 } from "../domain/health";
 import type {
+  BatchRunReport,
+  BatchRunRequest,
+  ImprovementProposal,
+  SkillSyncReport,
+  TelemetryOverview,
+} from "../domain/orchestrator";
+import type {
   ImportFormat,
   ImportSummary,
   KanbanFilter,
@@ -170,5 +177,31 @@ export class TauriSystemAdapter implements SystemPort {
     return this.call<VerificationOutcome>("cmd_verify_session_gate", {
       sessionId,
     });
+  }
+
+  runAutonomousBatch(request: BatchRunRequest): Promise<BatchRunReport> {
+    return this.call<BatchRunReport>("cmd_run_autonomous_batch", { request });
+  }
+
+  getTelemetryOverview(): Promise<TelemetryOverview> {
+    return this.call<TelemetryOverview>("cmd_get_telemetry_overview");
+  }
+
+  evaluateProposals(): Promise<ImprovementProposal[]> {
+    return this.call<ImprovementProposal[]>("cmd_evaluate_proposals");
+  }
+
+  decideProposal(
+    proposalId: string,
+    approve: boolean,
+  ): Promise<ImprovementProposal> {
+    return this.call<ImprovementProposal>("cmd_decide_proposal", {
+      proposalId,
+      approve,
+    });
+  }
+
+  syncProjectSkills(projectId: string): Promise<SkillSyncReport> {
+    return this.call<SkillSyncReport>("cmd_sync_project_skills", { projectId });
   }
 }

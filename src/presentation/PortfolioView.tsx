@@ -19,6 +19,7 @@ interface PortfolioViewProps {
   onSelectProject: (projectId: string) => Promise<void>;
   onSaveMemory: (projectId: string, content: string) => Promise<void>;
   onExportKanban: (projectId: string) => Promise<void>;
+  onSyncSkills: (projectId: string) => Promise<void>;
 }
 
 export function PortfolioView({
@@ -30,6 +31,7 @@ export function PortfolioView({
   onSelectProject,
   onSaveMemory,
   onExportKanban,
+  onSyncSkills,
 }: PortfolioViewProps) {
   const [name, setName] = useState("");
   const [path, setPath] = useState("");
@@ -186,7 +188,14 @@ export function PortfolioView({
             )}
           </div>
           {selectedProjectId && (
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => onSyncSkills(selectedProjectId)}
+                className="rounded-lg bg-stone-800 px-3 py-1.5 text-xs text-amber-200 hover:bg-stone-700"
+              >
+                Sync SKILL.md
+              </button>
               <button
                 type="button"
                 onClick={() => onExportKanban(selectedProjectId)}

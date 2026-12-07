@@ -1,4 +1,6 @@
+pub mod improvement;
 pub mod kanban;
+pub mod orchestrator;
 pub mod portfolio;
 pub mod ports;
 pub mod quota;

@@ -3,15 +3,21 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
+use crate::application::improvement::{
+    decide_proposal, evaluate_improvement_proposals, get_telemetry_overview,
+    record_session_telemetry, sync_project_skills, SkillSyncReport, TelemetryOverview,
+};
 use crate::application::kanban::{
     block_task, create_task, export_project_kanban, import_tasks_from_source, list_tasks,
     move_task, read_project_memory, save_project_memory, unblock_task, ImportSummary, KanbanFilter,
 };
+use crate::application::orchestrator::{run_autonomous_batch, BatchRunReport, BatchRunRequest};
 use crate::application::portfolio::{
     change_project_phase, list_projects, register_project, RegisterProjectCommand,
 };
 use crate::application::ports::{
-    GateRunner, MemoryStore, RunnerResolver, SessionLogStore, TaskImporter, TaskRepository,
+    GateRunner, MemoryStore, Notifier, RunnerResolver, SessionLogStore, SessionRepository,
+    SkillSyncStore, TaskImporter, TaskRepository,
 };
 use crate::application::quota::{
     failover_session, list_provider_quotas, profiles_with_live_quotas, record_launch_quota,
@@ -32,6 +38,7 @@ use crate::domain::quota::QuotaState;
 use crate::domain::routing::{ModelRecommendation, ProviderProfile, TaskComplexity};
 use crate::domain::session::{SessionLogEntry, SessionRecord, SessionStatus};
 use crate::domain::task::{KanbanStatus, NewTaskInput, Task};
+use crate::domain::telemetry::ImprovementProposal;
 use crate::infrastructure::agents::executor::SystemProcessExecutor;
 use crate::infrastructure::agents::registry::AgentRunnerRegistry;
 use crate::infrastructure::agents::tmux::{capture_tmux_pane, send_tmux_keys};
@@ -41,7 +48,9 @@ use crate::infrastructure::importers::features_json::FeaturesJsonImporter;
 use crate::infrastructure::importers::markdown_kanban::MarkdownKanbanImporter;
 use crate::infrastructure::logs::jsonl_store::JsonlSessionLogStore;
 use crate::infrastructure::memory::fs_store::FsMemoryStore;
+use crate::infrastructure::notifications::ntfy::NtfyNotifier;
 use crate::infrastructure::persistence::sqlite::SqliteRepository;
+use crate::infrastructure::skills::fs_sync::FsSkillSyncStore;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -57,6 +66,8 @@ pub struct AppState {
     pub logs: Arc<dyn SessionLogStore>,
     pub runners: Arc<dyn RunnerResolver>,
     pub gate_runner: Arc<dyn GateRunner>,
+    pub notifier: Arc<dyn Notifier>,
+    pub skills: Arc<dyn SkillSyncStore>,
     pub max_prioritized: usize,
     pub providers: Vec<ProviderProfile>,
     pub provider_runtime: Vec<ProviderRuntimeSettings>,
@@ -77,6 +88,11 @@ impl AppState {
             logs,
             runners,
             gate_runner: Arc::new(ShellGateRunner::system()),
+            notifier: Arc::new(NtfyNotifier::system(
+                cfg.ntfy_server.clone(),
+                cfg.ntfy_topic.clone(),
+            )),
+            skills: Arc::new(FsSkillSyncStore),
             max_prioritized: cfg.max_prioritized_projects,
             providers: cfg.providers.clone(),
             provider_runtime: cfg.provider_runtime.clone(),
@@ -97,6 +113,8 @@ impl AppState {
                 temp.join("mcp"),
             )),
             gate_runner: Arc::new(ShellGateRunner::system()),
+            notifier: Arc::new(NtfyNotifier::system(cfg.ntfy_server, cfg.ntfy_topic)),
+            skills: Arc::new(FsSkillSyncStore),
             max_prioritized: cfg.max_prioritized_projects,
             providers: cfg.providers,
             provider_runtime: cfg.provider_runtime,
@@ -361,14 +379,84 @@ pub fn cmd_verify_session_gate(
     state: State<'_, AppState>,
     session_id: String,
 ) -> Result<VerificationOutcome, String> {
-    verify_and_complete_session(
+    let outcome = verify_and_complete_session(
         state.sqlite.as_ref(),
         state.sqlite.as_ref(),
         state.sqlite.as_ref(),
         state.memory.as_ref(),
         state.gate_runner.as_ref(),
         &session_id,
+    )?;
+    if let Some(session) = SessionRepository::find_by_id(state.sqlite.as_ref(), &session_id)? {
+        let complexity = TaskRepository::find_by_id(state.sqlite.as_ref(), &session.task_id)?
+            .map(|t| t.complexity())
+            .unwrap_or(TaskComplexity::Standard);
+        let failure_reason = if outcome.task_closed {
+            None
+        } else {
+            Some(outcome.evaluation.tail_output.clone())
+        };
+        let _ = record_session_telemetry(
+            state.sqlite.as_ref(),
+            &session,
+            complexity,
+            outcome.evaluation.verdict,
+            failure_reason,
+        );
+    }
+    Ok(outcome)
+}
+
+#[tauri::command]
+pub fn cmd_run_autonomous_batch(
+    state: State<'_, AppState>,
+    request: BatchRunRequest,
+) -> Result<BatchRunReport, String> {
+    let live = state.live_providers();
+    let ctx = state.session_context(&live);
+    run_autonomous_batch(
+        &ctx,
+        state.sqlite.as_ref(),
+        state.gate_runner.as_ref(),
+        state.sqlite.as_ref(),
+        state.notifier.as_ref(),
+        &request,
     )
+}
+
+#[tauri::command]
+pub fn cmd_get_telemetry_overview(state: State<'_, AppState>) -> Result<TelemetryOverview, String> {
+    get_telemetry_overview(state.sqlite.as_ref())
+}
+
+#[tauri::command]
+pub fn cmd_evaluate_proposals(
+    state: State<'_, AppState>,
+) -> Result<Vec<ImprovementProposal>, String> {
+    evaluate_improvement_proposals(state.sqlite.as_ref())
+}
+
+#[tauri::command]
+pub fn cmd_decide_proposal(
+    state: State<'_, AppState>,
+    proposal_id: String,
+    approve: bool,
+) -> Result<ImprovementProposal, String> {
+    decide_proposal(
+        state.sqlite.as_ref(),
+        state.sqlite.as_ref(),
+        state.memory.as_ref(),
+        &proposal_id,
+        approve,
+    )
+}
+
+#[tauri::command]
+pub fn cmd_sync_project_skills(
+    state: State<'_, AppState>,
+    project_id: String,
+) -> Result<SkillSyncReport, String> {
+    sync_project_skills(state.sqlite.as_ref(), state.skills.as_ref(), &project_id)
 }
 
 #[cfg(test)]
@@ -439,6 +527,16 @@ mod tests {
         set_provider_quota(state.sqlite.as_ref(), &state.providers, "antigravity", 25).unwrap();
         let updated_live = state.live_providers();
         assert_eq!(updated_live[0].available_quota_pct, 25);
+
+        let synced =
+            sync_project_skills(state.sqlite.as_ref(), state.skills.as_ref(), "p-int").unwrap();
+        assert_eq!(synced.skills_synced, 4);
+        assert_eq!(
+            get_telemetry_overview(state.sqlite.as_ref())
+                .unwrap()
+                .total_runs,
+            0
+        );
 
         let cfg = LocalConfig {
             data_dir: dir.join("data").to_str().unwrap().to_string(),

@@ -87,6 +87,11 @@ describe("TauriSystemAdapter", () => {
     await adapter.setProviderQuota("antigravity", 100);
     await adapter.failoverSession("sess-1");
     await adapter.verifySessionGate("sess-1");
+    await adapter.runAutonomousBatch({ project_id: "p1", max_tasks: 2 });
+    await adapter.getTelemetryOverview();
+    await adapter.evaluateProposals();
+    await adapter.decideProposal("prop-1", true);
+    await adapter.syncProjectSkills("p1");
 
     expect(call.mock.calls.map((c) => c[0])).toEqual([
       "cmd_list_projects",
@@ -111,6 +116,11 @@ describe("TauriSystemAdapter", () => {
       "cmd_set_provider_quota",
       "cmd_failover_session",
       "cmd_verify_session_gate",
+      "cmd_run_autonomous_batch",
+      "cmd_get_telemetry_overview",
+      "cmd_evaluate_proposals",
+      "cmd_decide_proposal",
+      "cmd_sync_project_skills",
     ]);
   });
 });

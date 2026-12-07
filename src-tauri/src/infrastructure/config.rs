@@ -24,6 +24,14 @@ pub struct LocalConfig {
     pub mcp_catalog: Vec<McpServerSpec>,
     #[serde(default = "default_rtk_enabled")]
     pub use_rtk: bool,
+    #[serde(default)]
+    pub ntfy_topic: Option<String>,
+    #[serde(default = "default_ntfy_server")]
+    pub ntfy_server: String,
+}
+
+fn default_ntfy_server() -> String {
+    "https://ntfy.sh".to_string()
 }
 
 fn default_data_dir() -> String {
@@ -62,6 +70,8 @@ impl Default for LocalConfig {
             provider_runtime: default_runtime_settings(),
             mcp_catalog: ZeroBloatMcpSelector::default_catalog(),
             use_rtk: default_rtk_enabled(),
+            ntfy_topic: None,
+            ntfy_server: default_ntfy_server(),
         }
     }
 }

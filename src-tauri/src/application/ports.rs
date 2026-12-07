@@ -4,6 +4,7 @@ use crate::domain::quota::QuotaState;
 use crate::domain::routing::{ModelRecommendation, ProviderKind};
 use crate::domain::session::{ExecutionMode, SessionLogEntry, SessionRecord, SessionStatus};
 use crate::domain::task::{NewTaskInput, Task};
+use crate::domain::telemetry::{ImprovementProposal, TelemetryRecord};
 
 /// Narrow persistence port for the project portfolio.
 pub trait ProjectRepository: Send + Sync {
@@ -124,4 +125,28 @@ pub trait QuotaRepository: Send + Sync {
 pub trait GateRunner: Send + Sync {
     fn detect_gate_command(&self, project_path: &str) -> Option<String>;
     fn run_gate(&self, project_path: &str, command: &str) -> Result<GateEvaluation, String>;
+}
+
+/// Narrow persistence port for execution telemetry and human-approved improvement proposals.
+pub trait TelemetryRepository: Send + Sync {
+    fn list_telemetry(&self) -> Result<Vec<TelemetryRecord>, String>;
+    fn save_telemetry(&self, record: &TelemetryRecord) -> Result<(), String>;
+    fn list_proposals(&self) -> Result<Vec<ImprovementProposal>, String>;
+    fn find_proposal_by_id(&self, id: &str) -> Result<Option<ImprovementProposal>, String>;
+    fn save_proposal(&self, proposal: &ImprovementProposal) -> Result<(), String>;
+}
+
+/// Narrow notification port (e.g. `ntfy` mobile push notifications when a batch finishes or blocks).
+pub trait Notifier: Send + Sync {
+    fn notify(&self, title: &str, message: &str, priority: &str) -> Result<bool, String>;
+}
+
+/// Narrow filesystem port for syncing portable `SKILL.md` templates into a project workspace.
+pub trait SkillSyncStore: Send + Sync {
+    fn write_skill_file(
+        &self,
+        project_path: &str,
+        relative_path: &str,
+        content: &str,
+    ) -> Result<String, String>;
 }

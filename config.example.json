@@ -8,6 +8,9 @@
     "work-company-*"
   ],
   "maxPrioritizedProjects": 3,
+  "useRtk": true,
+  "ntfyServer": "https://ntfy.sh",
+  "ntfyTopic": null,
   "providers": [
     {
       "id": "antigravity",

@@ -81,6 +81,11 @@ pub fn run() {
             interfaces::commands::cmd_set_provider_quota,
             interfaces::commands::cmd_failover_session,
             interfaces::commands::cmd_verify_session_gate,
+            interfaces::commands::cmd_run_autonomous_batch,
+            interfaces::commands::cmd_get_telemetry_overview,
+            interfaces::commands::cmd_evaluate_proposals,
+            interfaces::commands::cmd_decide_proposal,
+            interfaces::commands::cmd_sync_project_skills,
         ])
         .run(tauri::generate_context!())
         .expect("failed to launch Kleiber");

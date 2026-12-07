@@ -45,9 +45,17 @@ const NAVIGATION_ITEMS: PaletteItem[] = [
     id: "nav-portfolio",
     kind: "navigate",
     title: "Go to Portfolio & Memory",
-    subtitle: "Manage workspaces and L0 MEMORY.md",
+    subtitle: "Manage workspaces, L0 MEMORY.md, and SKILL.md sync",
     badge: "View",
     targetId: "portfolio",
+  },
+  {
+    id: "nav-orchestrator",
+    kind: "navigate",
+    title: "Go to Orchestrator & Insights",
+    subtitle: "Autonomous batch queue, model telemetry, and self-improvement proposals",
+    badge: "View",
+    targetId: "orchestrator",
   },
 ];
 
