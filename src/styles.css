@@ -1,1 +1,100 @@
 @import "tailwindcss";
+
+:root {
+  --bg-outer: #111111;
+  --bg-window: #151515;
+  --bg-sidebar: #161616;
+  --bg-stage: #202020;
+  --bg-emblem: #1c1c1c;
+  --bg-hover: #222222;
+  --bg-composer: #242424;
+  --bg-card: #252525;
+  --bg-active-sidebar: #262626;
+  --bg-btn: #272727;
+  --bg-active-row: #292929;
+  --bg-badge: #303030;
+
+  --border: #2a2a2a;
+  --border-subtle: #242424;
+  --border-hover: #3a3a3a;
+
+  --ink-primary: #f5f5f5;
+  --ink-secondary: #e5e5e5;
+  --ink-body: #929292;
+  --ink-muted: #707070;
+  --ink-ghost: #62626b;
+
+  --green: #3fb950;
+  --amber: #d29922;
+  --blue: #388bfd;
+  --purple: #a371f7;
+
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  background: var(--bg-outer);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+.kleiber-mono {
+  font-family: var(--font-mono);
+}
+
+.kleiber-shell {
+  display: grid;
+  grid-template-columns: 248px 320px 1fr;
+  height: 100vh;
+  width: 100vw;
+  background: var(--bg-window);
+}
+
+.kleiber-shell-wide {
+  display: grid;
+  grid-template-columns: 248px 1fr;
+  height: 100vh;
+  width: 100vw;
+  background: var(--bg-window);
+}
+
+@keyframes kleiberRowIn {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.kleiber-row-animate {
+  animation: kleiberRowIn 180ms ease both;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2f2f2f;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #404040;
+}

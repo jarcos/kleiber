@@ -86,12 +86,13 @@ flowchart TB
 
 ## Inside the App
 
-- **Cockpit** — At-a-glance focus cap counter, pending human decisions (`Unblock` in 1 click), live subscription quota bars with `Reset 100%`, and an interactive Smart Model Router preview.
-- **Unified Kanban** — 6 columns (`Backlog`, `To Do`, `In Progress`, `Awaiting Decision`, `Verification`, `Done`), project & focus filters, task creation, one-shot `FEATURES.json` / Markdown import, and **Start** button launching the **Smart Task Launcher** (Context Pack preview, MCP savings badge, `rtk` status, mode & provider override).
-- **Sessions** — Live inspector for append-only `.jsonl` logs and Conductor `tmux` panes (capture/send), plus 1-click **Verify Gate & Close** (runs `.gate`, closes task on green, appends milestone to `MEMORY.md`) and **Failover Provider** (writes `docs/handoffs/` handoff and resumes on an alternate subscription).
-- **Orchestrator & Insights** — Bounded autonomous batch queue (1–5 eligible tasks, retry cap, auto-escalation to human, optional `ntfy` mobile push), per-model telemetry, and a 1-click **Self-Improvement Proposals** inbox.
-- **Portfolio & Memory** — Register Git repos or non-code workspaces, manage focus phases, edit L0 `MEMORY.md`, export `kanban.md`, and click **Sync SKILL.md** to install portable skills into `.claude/skills/` and `.agent/skills/`.
-- **`⌘K` Command Palette & macOS Menu Bar Tray** — Press `⌘K` / `Ctrl+K` anywhere to jump to views, projects, tasks, or sessions; toggle Kleiber directly from the macOS menu bar.
+Kleiber uses a calm, keyboard-first **3-pane macOS Conductor layout** (zero form clutter, progressive disclosure):
+
+- **Left Sidebar (`Focus`, `Attention`, `Live Quotas`)** — Pins your 2–3 prioritized projects with live status dots & open task counters, collapses parked workspaces underneath, surfaces cross-project **Decisions**, **Ready Queue**, and **Orchestrator & Insights**, and shows live subscription quota bars with 1-click reset.
+- **Middle Pane (`Task Queue`)** — Switches cleanly between **`Now`** and **`Done`** tasks (hiding completed noise by default), toggles **`Conductor | Orchestrator`** execution rhythm, and provides progressive-disclosure **`+`** (New Task) and **`Workspace`** (`MEMORY.md` L0 editor, phase switcher, `Sync SKILL.md`, `Export kanban.md`, one-shot importers) drawers.
+- **Right Pane (`Conductor Stage`)** — Displays the selected task's **Fresh Context Pack** strip (`0 chat history`, `AGENTS.md`, `MEMORY.md`, `0 MCP` savings, `rtk`), an inline **Decision Required** card (`Unblock & Ready`), live `tmux` / `.jsonl` / `.gate` terminal output, 1-click **`Run .gate`** & **`Failover`**, and a bottom **Conductor Composer** (`Guide Conductor`) with provider & MCP override controls.
+- **Orchestrator & Insights** — Full-stage view for running bounded autonomous batches (1–5 eligible tasks, retry cap, human escalation, `ntfy`), per-model telemetry, and a 1-click **Self-Improvement Proposals** inbox.
+- **`⌘K` Command Palette & macOS Menu Bar Tray** — Press `⌘K` / `Ctrl+K` anywhere to jump across workspaces, tasks, or sessions; toggle Kleiber directly from the macOS menu bar.
 
 ### Privacy & Open-Source Hygiene by Design
 

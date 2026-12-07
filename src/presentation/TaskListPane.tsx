@@ -1,0 +1,191 @@
+import type {
+  TaskListTab,
+  TaskRowPresentation,
+} from "../domain/conductorStage";
+import type { ExecutionMode } from "../domain/session";
+
+interface TaskListPaneProps {
+  scopeTitle: string;
+  showWorkspaceTools: boolean;
+  rhythm: ExecutionMode;
+  tab: TaskListTab;
+  nowRows: TaskRowPresentation[];
+  doneRows: TaskRowPresentation[];
+  activeTaskId: string | null;
+  onChangeRhythm: (mode: ExecutionMode) => void;
+  onChangeTab: (tab: TaskListTab) => void;
+  onSelectTask: (taskId: string) => void;
+  onOpenNewTask: () => void;
+  onOpenWorkspaceDrawer: () => void;
+}
+
+const TONE_DOT: Record<TaskRowPresentation["tone"], string> = {
+  blocked: "bg-[#d29922]",
+  running: "bg-[#388bfd]",
+  verified: "bg-[#3fb950]",
+  ready: "bg-[#62626b]",
+};
+
+const TONE_TEXT: Record<TaskRowPresentation["tone"], string> = {
+  blocked: "text-[#d29922]",
+  running: "text-[#388bfd]",
+  verified: "text-[#3fb950]",
+  ready: "text-[#707070]",
+};
+
+export function TaskListPane({
+  scopeTitle,
+  showWorkspaceTools,
+  rhythm,
+  tab,
+  nowRows,
+  doneRows,
+  activeTaskId,
+  onChangeRhythm,
+  onChangeTab,
+  onSelectTask,
+  onOpenNewTask,
+  onOpenWorkspaceDrawer,
+}: TaskListPaneProps) {
+  const rows = tab === "now" ? nowRows : doneRows;
+
+  return (
+    <section className="flex h-full min-w-0 flex-col border-r border-[#2a2a2a] bg-[#151515]">
+      <div className="flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-[#2a2a2a] px-4">
+        <div className="flex min-w-0 items-center gap-2">
+          <h2 className="truncate text-[13.5px] font-semibold text-[#f5f5f5]">
+            {scopeTitle}
+          </h2>
+        </div>
+
+        <div
+          role="group"
+          aria-label="Execution Rhythm"
+          className="inline-flex shrink-0 rounded-[5px] border border-[#2a2a2a] bg-[#161616] p-0.5"
+        >
+          <button
+            type="button"
+            onClick={() => onChangeRhythm("conductor")}
+            className={`rounded-[3px] px-2 py-[3px] text-[11px] font-medium transition ${
+              rhythm === "conductor"
+                ? "bg-[#292929] text-[#f5f5f5]"
+                : "text-[#707070] hover:text-[#e5e5e5]"
+            }`}
+          >
+            Conductor
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeRhythm("orchestrator")}
+            className={`rounded-[3px] px-2 py-[3px] text-[11px] font-medium transition ${
+              rhythm === "orchestrator"
+                ? "bg-[#292929] text-[#f5f5f5]"
+                : "text-[#707070] hover:text-[#e5e5e5]"
+            }`}
+          >
+            Orchestrator
+          </button>
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between px-4 pb-1.5 pt-2.5">
+        <div className="flex gap-3">
+          <button
+            type="button"
+            onClick={() => onChangeTab("now")}
+            className={`py-0.5 text-[12px] font-medium transition ${
+              tab === "now"
+                ? "text-[#f5f5f5]"
+                : "text-[#707070] hover:text-[#e5e5e5]"
+            }`}
+          >
+            Now ({nowRows.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeTab("done")}
+            className={`py-0.5 text-[12px] font-medium transition ${
+              tab === "done"
+                ? "text-[#f5f5f5]"
+                : "text-[#707070] hover:text-[#e5e5e5]"
+            }`}
+          >
+            Done ({doneRows.length})
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          {showWorkspaceTools && (
+            <button
+              type="button"
+              onClick={onOpenWorkspaceDrawer}
+              title="MEMORY.md, Phase, Import & Skills"
+              className="rounded-[5px] border border-[#2a2a2a] bg-[#272727] px-2 py-1 text-[11px] text-[#e5e5e5] transition hover:border-[#3a3a3a] hover:text-[#f5f5f5]"
+            >
+              Workspace
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label="New Task"
+            title="New Fresh-Context Task"
+            onClick={onOpenNewTask}
+            className="inline-flex h-[26px] w-[26px] items-center justify-center rounded-[5px] border border-[#2a2a2a] bg-[#272727] text-[14px] text-[#e5e5e5] transition hover:border-[#3a3a3a] hover:text-[#f5f5f5]"
+          >
+            +
+          </button>
+        </div>
+      </div>
+
+      <div className="flex flex-1 flex-col gap-1.5 overflow-y-auto px-3 pb-4 pt-1.5">
+        {rows.length === 0 ? (
+          <p className="px-2 py-8 text-center text-[12px] text-[#707070]">
+            {tab === "now"
+              ? "All clear. Add a task or switch to Done."
+              : "No completed tasks in this view yet."}
+          </p>
+        ) : (
+          rows.map((row) => {
+            const active = row.task.id === activeTaskId;
+            return (
+              <button
+                key={row.task.id}
+                type="button"
+                onClick={() => onSelectTask(row.task.id)}
+                className={`kleiber-row-animate w-full rounded-[6px] border px-3 py-2.5 text-left transition ${
+                  active
+                    ? "border-[#2a2a2a] bg-[#292929]"
+                    : "border-transparent bg-transparent hover:bg-[#222222]"
+                }`}
+              >
+                <div className="mb-1.5 flex items-start justify-between gap-2">
+                  <span className="text-[12.5px] font-medium leading-[1.35] text-[#f5f5f5]">
+                    {row.task.external_code && (
+                      <span className="kleiber-mono mr-1.5 text-[10.5px] text-[#707070]">
+                        {row.task.external_code}
+                      </span>
+                    )}
+                    {row.task.title}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`inline-flex items-center gap-1.5 text-[11px] ${TONE_TEXT[row.tone]}`}
+                  >
+                    <span
+                      className={`h-[6px] w-[6px] rounded-full ${TONE_DOT[row.tone]}`}
+                    />
+                    {row.statusLabel}
+                  </span>
+                  <span className="kleiber-mono whitespace-nowrap rounded-[4px] border border-[#2a2a2a] bg-[#272727] px-1.5 py-0.5 text-[9.5px] text-[#929292]">
+                    {row.modelTag}
+                  </span>
+                </div>
+              </button>
+            );
+          })
+        )}
+      </div>
+    </section>
+  );
+}

@@ -22,35 +22,35 @@ export function CommandPalette({
     <div
       role="dialog"
       aria-label="Command Palette"
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/75 px-4 pt-20"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/65 px-4 pt-28"
     >
-      <div className="w-full max-w-xl rounded-2xl border border-stone-700 bg-stone-950 p-4 shadow-2xl">
-        <div className="flex items-center gap-2 border-b border-stone-800 pb-3">
+      <div className="w-[520px] max-w-[92vw] overflow-hidden rounded-[10px] border border-[#3a3a3a] bg-[#1c1c1c] shadow-[0_24px_64px_rgba(0,0,0,0.65)]">
+        <div className="flex items-center border-b border-[#2a2a2a] pr-3">
           <input
             type="text"
             autoFocus
             aria-label="Command Palette search"
-            placeholder="Jump to view, project, task, or session..."
+            placeholder="Jump to workspace, task, or session..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Escape") onClose();
             }}
-            className="flex-1 bg-transparent text-sm text-stone-100 placeholder-stone-500 focus:outline-none"
+            className="flex-1 bg-transparent px-4 py-3.5 text-[14px] text-[#f5f5f5] placeholder-[#62626b] focus:outline-none"
           />
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg bg-stone-800 px-2 py-1 text-[11px] text-stone-300 hover:bg-stone-700"
+            className="kleiber-mono rounded-[4px] border border-[#2a2a2a] bg-[#272727] px-2 py-0.5 text-[10.5px] text-[#929292] hover:text-[#f5f5f5]"
           >
             Esc
           </button>
         </div>
 
-        <div className="mt-3 max-h-80 space-y-1 overflow-y-auto">
+        <div className="max-h-80 space-y-0.5 overflow-y-auto p-2">
           {visible.length === 0 ? (
-            <p className="py-6 text-center text-xs text-stone-500">
-              No matching views, projects, tasks, or sessions.
+            <p className="py-6 text-center text-[12px] text-[#707070]">
+              No matching workspaces, tasks, or sessions.
             </p>
           ) : (
             visible.map((item) => (
@@ -58,17 +58,15 @@ export function CommandPalette({
                 key={item.id}
                 type="button"
                 onClick={() => onSelect(item)}
-                className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left transition hover:bg-stone-900"
+                className="flex w-full items-center justify-between gap-3 rounded-[6px] px-2.5 py-2 text-left text-[12.5px] text-[#e5e5e5] transition hover:bg-[#262626] hover:text-[#f5f5f5]"
               >
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-stone-100">
-                    {item.title}
-                  </p>
-                  <p className="truncate text-xs text-stone-500">
+                  <p className="truncate font-medium">{item.title}</p>
+                  <p className="truncate text-[11px] text-[#707070]">
                     {item.subtitle}
                   </p>
                 </div>
-                <span className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] text-amber-300">
+                <span className="kleiber-mono shrink-0 text-[10.5px] text-[#707070]">
                   {item.badge}
                 </span>
               </button>
