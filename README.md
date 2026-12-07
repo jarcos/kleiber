@@ -102,6 +102,14 @@ Kleiber uses a calm, keyboard-first **3-pane macOS Conductor layout** (zero form
 
 ---
 
+## Install (macOS, Apple Silicon)
+
+Download the latest `Kleiber_*_aarch64.dmg` from [GitHub Releases](https://github.com/jarcos/kleiber/releases), open it, and drag **Kleiber** into Applications. Releases are signed and notarized. `tmux` and your agent CLIs are installed separately.
+
+Maintainers: see [Releasing Kleiber](./docs/releasing.md) for the required GitHub Secrets and how to trigger a release.
+
+---
+
 ## Quick Start
 
 ### Prerequisites
@@ -155,7 +163,8 @@ Nothing ships on red. Running `sh .gate` executes the entire verification pipeli
 - [x] **Phase 2 — Provider-Agnostic Session Engine & Smart Launcher**: Extensible provider registry &amp; ACP-ready `AgentRunner` port (shipping **Claude Code** + **Antigravity `agy`** as reference adapters, ready for **Codex/ChatGPT**, **OpenRouter**, **OpenCode**, and custom ACP/local adapters), Conductor mode (`tmux`), Orchestrator mode (`stream-json` + append-only `.jsonl` logs), deterministic Context Pack builder, Zero-Bloat MCP selector, and optional `rtk` integration.
 - [x] **Phase 3 — Multi-Subscription Quota Balancing, Failover & macOS Tray**: Configurable quota/budget tracking across any connected providers, automatic rate-limit detection with Markdown handoff failover (`docs/handoffs/`), post-session `.gate` verification + automatic `MEMORY.md` updates, macOS Menu Bar tray, and `⌘K` command palette.
 - [x] **Phase 4 — Background Orchestrator & Self-Improvement Loop**: Bounded autonomous queue (retry caps + human escalation), execution telemetry per provider/model/tier, human-approved self-improvement proposals (with 1-click `MEMORY.md` guardrail apply), `ntfy` mobile notifications, and portable `SKILL.md` sync (`.claude/skills/` &amp; `.agent/skills/`).
-- [ ] **Next (Community & Extensions)** — Additional provider adapters (`CodexCliAdapter`, `OpenRouterAdapter`, `AcpAgentAdapter`), embedded `xterm.js` PTY terminal widget, and signed macOS `.dmg` releases.
+- [x] **Distribution** — Signed and notarized Apple Silicon `.dmg` published to GitHub Releases from version tags.
+- [ ] **Next (Community & Extensions)** — Additional provider adapters (`CodexCliAdapter`, `OpenRouterAdapter`, `AcpAgentAdapter`), and embedded `xterm.js` PTY terminal widget.
 
 ---
 

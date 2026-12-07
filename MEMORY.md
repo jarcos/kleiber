@@ -5,6 +5,7 @@
 ## Current State
 
 - **Completed**: All 4 core MVP phases shipped on `main` (`jarcos/kleiber`): **Phase 0** (Tauri v2 + Rust + React 19 + Tailwind scaffold, MIT open-source hygiene, CI, `.gate`), **Phase 1** (SQLite portfolio & unified Kanban in `~/.kleiber/kleiber.db`, Git + non-code projects, one-shot `FEATURES.json` / Markdown importers, L0 `MEMORY.md` editor, `kanban.md` exporter), **Phase 2** (provider-agnostic `AgentRunnerRegistry` with `ClaudeCliAdapter` + `AgyCliAdapter` reference adapters, fresh-context `ContextPackBuilder`, `ZeroBloatMcpSelector`, `rtk` integration, append-only `.jsonl` logs, Conductor `tmux` / Orchestrator `stream-json` modes, Smart Launcher, Sessions inspector), **Phase 3** (live multi-provider quota balancing, automatic failover with `docs/handoffs/` Markdown handoffs, `.gate` verification + `MEMORY.md` updates, macOS Menu Bar tray, `⌘K` Command Palette), and **Phase 4** (bounded autonomous batch orchestrator with retry caps & human escalation, per-model execution telemetry, 1-click self-improvement proposals, `ntfy` mobile notifications, and portable `SKILL.md` sync across `.claude/skills/` and `.agent/skills/`).
+- **Distribution (2026-12-07)**: tag `vX.Y.Z` → `release.yml` gates, signs, notarizes, and publishes an Apple Silicon `.dmg`; Finder launches now restore the login-shell `PATH` (`infrastructure/shell_env.rs`).
 - **Next**: Additional community provider adapters (`CodexCliAdapter`, `OpenRouterAdapter`, `AcpAgentAdapter`), embedded `xterm.js` PTY widget, and real-world daily dogfooding with local workspaces.
 - **Main branch**: `main` (direct commits gated by `.gate` + CI).
 
@@ -15,10 +16,12 @@
 - **D3 — Source of Truth**: Local SQLite (`~/.kleiber/kleiber.db`) + append-only `.jsonl` session logs (`~/.kleiber/logs/`) + live Markdown export (`MEMORY.md`, `kanban.md`).
 - **D4 — Provider-Agnostic Architecture**: Extensible provider registry behind a narrow ACP-ready runner port so any subscription, CLI, API, or local model (Claude Code, Antigravity `agy`, Codex/ChatGPT, OpenRouter, OpenCode, ACP) can plug in without modifying domain logic. Reference adapters implemented first: **Claude Code** and **Antigravity (`agy`)**.
 - **D5 — Dual Mode**: Interactive Conductor (`xterm.js` + `tmux`) and bounded autonomous Orchestrator (`stream-json` + `.gate` verification).
+- **D6 — Releases**: Apple Silicon only, published directly (no draft), bundle identifier `dev.kleiber.desktop`; credentials live only in GitHub Secrets.
 
 ## Pointers
 
 - Engineering contract: [`AGENTS.md`](./AGENTS.md)
 - Public overview & quickstart: [`README.md`](./README.md)
+- Release process: [`docs/releasing.md`](./docs/releasing.md)
 - Sample local config: [`config.example.json`](./config.example.json)
 - Verification gate: [`.gate`](./.gate) and [`scripts/gate.sh`](./scripts/gate.sh)
