@@ -190,7 +190,7 @@ export function EmbeddedTerminal({
     <div
       data-testid="embedded-pty-terminal"
       data-status={status}
-      className="relative flex flex-1 min-h-0 flex-col overflow-hidden"
+      className="relative flex flex-1 min-h-0 flex-col overflow-hidden bg-[var(--bg-window)]"
       onClick={() => termRef.current?.focus()}
     >
       {attachError && (
@@ -198,7 +198,9 @@ export function EmbeddedTerminal({
           {attachError}
         </div>
       )}
-      <div ref={hostRef} className="kleiber-xterm-host flex-1 min-h-0" />
+      <div className="flex-1 min-h-0 overflow-hidden bg-[var(--bg-window)] p-3">
+        <div ref={hostRef} className="kleiber-xterm-host" />
+      </div>
     </div>
   );
 }
