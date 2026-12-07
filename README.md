@@ -45,8 +45,10 @@ Power users running AI coding agents across multiple projects quickly hit five w
 | **Fresh-Context Markdown Memory** | Every task starts from **0 conversation history**, fed by a deterministic Context Pack assembled from Git-auditable Markdown (`AGENTS.md`, L0 `MEMORY.md` ≤ 80 lines, decisions, and task spec) shared equally by every connected agent. |
 | **Provider-Agnostic Smart Router** | Plug in **any subscription, CLI, API, or ACP agent** (Claude Code, Antigravity `agy`, Codex / ChatGPT, OpenRouter, OpenCode, or local models). Kleiber maps task complexity (`Light` / `Standard` / `Deep`) to each provider's model tiers and balances quotas with automatic failover. *Reference adapters shipping first: Claude Code &amp; Antigravity.* |
 | **Zero-Bloat MCP & CLI Compression** | Starts coding tasks with **0 MCP servers by default**, injecting only task-required servers via `--strict-mcp-config` / scoped profiles, and integrates optionally with [`rtk`](https://github.com/rtk-ai/rtk) (*Rust Token Killer*) to cut noisy shell output by 60–90%. |
-| **Conductor & Orchestrator Modes** | **Conductor mode**: embedded `xterm.js` over real `tmux` sessions (survives app restarts). **Orchestrator mode**: bounded autonomous execution over `stream-json` with deterministic verification gates (`.gate`) and explicit human-decision blockers (`Awaiting Decision`). |
-| **One-Shot Importers & Live Export** | Migrate existing `FEATURES.json` or Markdown Kanban boards idempotently with zero duplicates, edit `MEMORY.md` directly in-app, and export clean `kanban.md` snapshots on demand. |
+| **Conductor & Orchestrator Modes** | **Conductor mode**: persistent real `tmux` sessions inspectable and controllable directly inside Kleiber (survives app restarts). **Orchestrator mode**: bounded autonomous execution over `stream-json` with deterministic `.gate` verification, retry caps, and explicit human-decision blockers (`Awaiting Decision`). |
+| **Live Quotas & Failover Handoff** | Tracks remaining quota percentages, launches, and rate-limit hits in SQLite across all connected providers; on rate limit, writes a Git-auditable Markdown handoff in `docs/handoffs/` and resumes cleanly on the highest-quota alternate provider. |
+| **Telemetry, Self-Improvement & `ntfy`** | Aggregates first-try `.gate` pass rates and MCP token savings per provider/model/tier, proposes auditable routing or `MEMORY.md` rules approved in 1 click, and sends optional mobile alerts via `ntfy`. |
+| **Importers, Export & `SKILL.md` Sync** | Migrate existing `FEATURES.json` or Markdown Kanban boards idempotently with zero duplicates, edit L0 `MEMORY.md`, export `kanban.md`, and sync Kleiber's 4 canonical portable `SKILL.md` files into `.claude/skills/` and `.agent/skills/` in 1 click. |
 
 ---
 
@@ -57,22 +59,22 @@ Kleiber is built strictly with **Domain-Driven Design (DDD)**, **Hexagonal Archi
 ```mermaid
 flowchart TB
     subgraph Interface["Interface / Presentation"]
-        UI["Tauri Webview (React 19 + TS + Tailwind)<br/>Cockpit · Unified Kanban · Portfolio & Memory"]
-        Tray["macOS Menu Bar / Tray<br/>Approvals & Active Sessions"]
+        UI["Tauri Webview (React 19 + TS + Tailwind)<br/>Cockpit · Kanban · Sessions · Orchestrator &amp; Insights · Portfolio · ⌘K"]
+        Tray["macOS Menu Bar Tray<br/>Show / Focus / Quit"]
     end
 
     subgraph Application["Application (Use Cases & Narrow Ports)"]
-        UC["Portfolio · Kanban · Context Pack · Smart Router · Session Runner"]
+        UC["Portfolio · Kanban · Context Pack · Smart Router · Session Runner<br/>Quota Failover · Gate Verification · Autonomous Batch · Self-Improvement · SKILL.md Sync"]
     end
 
     subgraph Domain["Domain (Pure Rust — 0 framework/IO imports)"]
-        D["Project & Focus Policy · Task & Dependency Graph<br/>Model Routing Policy · L0 Markdown Memory"]
+        D["Project & Focus Policy · Task & Dependency Graph · Model Routing<br/>Zero-Bloat MCP · Quota Balancer · Gate Policy · Telemetry &amp; Proposals · Portable Skills"]
     end
 
     subgraph Infrastructure["Infrastructure (Adapters / Anti-Corruption Layer)"]
         SQLite["SQLite (~/.kleiber/kleiber.db) + Append-Only .jsonl Logs"]
-        Agents["Provider Registry & Adapters<br/>Claude CLI · Antigravity (agy) · Codex/ChatGPT · OpenRouter · ACP · tmux + rtk"]
-        Files["One-Shot Importers (FEATURES.json / MD) · MEMORY.md Store"]
+        Agents["Provider Registry &amp; Adapters<br/>Claude CLI · Antigravity (agy) · Codex/ChatGPT · OpenRouter · ACP · tmux + rtk"]
+        Ops["ShellGateRunner (.gate) · One-Shot Importers · MEMORY.md &amp; SKILL.md Sync · NtfyNotifier"]
     end
 
     UI --> Application
@@ -81,6 +83,15 @@ flowchart TB
     Application -.->|Traits / Ports| Infrastructure
     Infrastructure -.->|Implements| Domain
 ```
+
+## Inside the App
+
+- **Cockpit** — At-a-glance focus cap counter, pending human decisions (`Unblock` in 1 click), live subscription quota bars with `Reset 100%`, and an interactive Smart Model Router preview.
+- **Unified Kanban** — 6 columns (`Backlog`, `To Do`, `In Progress`, `Awaiting Decision`, `Verification`, `Done`), project & focus filters, task creation, one-shot `FEATURES.json` / Markdown import, and **Start** button launching the **Smart Task Launcher** (Context Pack preview, MCP savings badge, `rtk` status, mode & provider override).
+- **Sessions** — Live inspector for append-only `.jsonl` logs and Conductor `tmux` panes (capture/send), plus 1-click **Verify Gate & Close** (runs `.gate`, closes task on green, appends milestone to `MEMORY.md`) and **Failover Provider** (writes `docs/handoffs/` handoff and resumes on an alternate subscription).
+- **Orchestrator & Insights** — Bounded autonomous batch queue (1–5 eligible tasks, retry cap, auto-escalation to human, optional `ntfy` mobile push), per-model telemetry, and a 1-click **Self-Improvement Proposals** inbox.
+- **Portfolio & Memory** — Register Git repos or non-code workspaces, manage focus phases, edit L0 `MEMORY.md`, export `kanban.md`, and click **Sync SKILL.md** to install portable skills into `.claude/skills/` and `.agent/skills/`.
+- **`⌘K` Command Palette & macOS Menu Bar Tray** — Press `⌘K` / `Ctrl+K` anywhere to jump to views, projects, tasks, or sessions; toggle Kleiber directly from the macOS menu bar.
 
 ### Privacy & Open-Source Hygiene by Design
 
@@ -143,6 +154,7 @@ Nothing ships on red. Running `sh .gate` executes the entire verification pipeli
 - [x] **Phase 2 — Provider-Agnostic Session Engine & Smart Launcher**: Extensible provider registry &amp; ACP-ready `AgentRunner` port (shipping **Claude Code** + **Antigravity `agy`** as reference adapters, ready for **Codex/ChatGPT**, **OpenRouter**, **OpenCode**, and custom ACP/local adapters), Conductor mode (`tmux`), Orchestrator mode (`stream-json` + append-only `.jsonl` logs), deterministic Context Pack builder, Zero-Bloat MCP selector, and optional `rtk` integration.
 - [x] **Phase 3 — Multi-Subscription Quota Balancing, Failover & macOS Tray**: Configurable quota/budget tracking across any connected providers, automatic rate-limit detection with Markdown handoff failover (`docs/handoffs/`), post-session `.gate` verification + automatic `MEMORY.md` updates, macOS Menu Bar tray, and `⌘K` command palette.
 - [x] **Phase 4 — Background Orchestrator & Self-Improvement Loop**: Bounded autonomous queue (retry caps + human escalation), execution telemetry per provider/model/tier, human-approved self-improvement proposals (with 1-click `MEMORY.md` guardrail apply), `ntfy` mobile notifications, and portable `SKILL.md` sync (`.claude/skills/` &amp; `.agent/skills/`).
+- [ ] **Next (Community & Extensions)** — Additional provider adapters (`CodexCliAdapter`, `OpenRouterAdapter`, `AcpAgentAdapter`), embedded `xterm.js` PTY terminal widget, and signed macOS `.dmg` releases.
 
 ---
 
