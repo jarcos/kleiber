@@ -1,5 +1,6 @@
 use crate::domain::gate::GateEvaluation;
-use crate::domain::project::Project;
+use crate::domain::memory::WorkspaceSnapshot;
+use crate::domain::project::{Project, ProjectKind};
 use crate::domain::quota::QuotaState;
 use crate::domain::routing::{ModelRecommendation, ProviderKind};
 use crate::domain::session::{ExecutionMode, SessionLogEntry, SessionRecord, SessionStatus};
@@ -149,4 +150,9 @@ pub trait SkillSyncStore: Send + Sync {
         relative_path: &str,
         content: &str,
     ) -> Result<String, String>;
+}
+
+/// Narrow port inspecting a project directory (README, Git metadata, gate file) to bootstrap MEMORY.md.
+pub trait WorkspaceInspector: Send + Sync {
+    fn inspect(&self, project_path: &str, kind: ProjectKind) -> WorkspaceSnapshot;
 }

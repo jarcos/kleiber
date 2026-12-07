@@ -57,6 +57,10 @@ export interface SystemPort {
     format: ImportFormat,
   ): Promise<ImportSummary>;
   readMemory(projectId: string): Promise<MemoryDocument>;
+  bootstrapMemory(
+    projectId: string,
+    overwrite: boolean,
+  ): Promise<MemoryDocument>;
   saveMemory(projectId: string, content: string): Promise<MemoryDocument>;
   exportKanban(projectId: string): Promise<string>;
   prepareTaskLaunch(input: LaunchTaskInput): Promise<LaunchPlan>;

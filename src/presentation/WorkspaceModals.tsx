@@ -266,6 +266,7 @@ interface WorkspaceDrawerProps {
   project: Project;
   memory: MemoryDocument | null;
   onChangePhase: (projectId: string, phase: ProjectPhase) => Promise<void>;
+  onBootstrapMemory: (projectId: string) => Promise<void>;
   onSaveMemory: (projectId: string, content: string) => Promise<void>;
   onExportKanban: (projectId: string) => Promise<void>;
   onSyncSkills: (projectId: string) => Promise<void>;
@@ -281,6 +282,7 @@ export function WorkspaceDrawer({
   project,
   memory,
   onChangePhase,
+  onBootstrapMemory,
   onSaveMemory,
   onExportKanban,
   onSyncSkills,
@@ -394,7 +396,17 @@ export function WorkspaceDrawer({
             className="kleiber-mono w-full flex-1 rounded-[8px] border border-[#2a2a2a] bg-[#111111] p-3 text-[11.5px] leading-relaxed text-[#e5e5e5] focus:border-[#3a3a3a] focus:outline-none"
           />
 
-          <div className="flex justify-end">
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                await onBootstrapMemory(project.id);
+                setDraft(null);
+              }}
+              className="h-[30px] rounded-[5px] border border-[#2a2a2a] bg-[#222222] px-3 text-[12px] text-[#e5e5e5] hover:border-[#3a3a3a]"
+            >
+              Auto-fill from repo
+            </button>
             <button
               type="button"
               onClick={handleSave}

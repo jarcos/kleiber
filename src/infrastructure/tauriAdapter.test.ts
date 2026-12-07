@@ -65,6 +65,7 @@ describe("TauriSystemAdapter", () => {
     await adapter.unblockTask("t1");
     await adapter.importTasks("p1", "~/f.json", "features_json");
     await adapter.readMemory("p1");
+    await adapter.bootstrapMemory("p1", true);
     await adapter.saveMemory("p1", "# MEMORY");
     await adapter.exportKanban("p1");
     await adapter.prepareTaskLaunch({
@@ -104,6 +105,7 @@ describe("TauriSystemAdapter", () => {
       "cmd_unblock_task",
       "cmd_import_tasks",
       "cmd_read_memory",
+      "cmd_bootstrap_memory",
       "cmd_save_memory",
       "cmd_export_kanban",
       "cmd_prepare_task_launch",

@@ -8,8 +8,9 @@ use crate::application::improvement::{
     record_session_telemetry, sync_project_skills, SkillSyncReport, TelemetryOverview,
 };
 use crate::application::kanban::{
-    block_task, create_task, export_project_kanban, import_tasks_from_source, list_tasks,
-    move_task, read_project_memory, save_project_memory, unblock_task, ImportSummary, KanbanFilter,
+    block_task, bootstrap_project_memory, create_task, export_project_kanban,
+    import_tasks_from_source, list_tasks, move_task, save_project_memory, unblock_task,
+    ImportSummary, KanbanFilter,
 };
 use crate::application::orchestrator::{run_autonomous_batch, BatchRunReport, BatchRunRequest};
 use crate::application::portfolio::{
@@ -17,7 +18,7 @@ use crate::application::portfolio::{
 };
 use crate::application::ports::{
     GateRunner, MemoryStore, Notifier, RunnerResolver, SessionLogStore, SessionRepository,
-    SkillSyncStore, TaskImporter, TaskRepository,
+    SkillSyncStore, TaskImporter, TaskRepository, WorkspaceInspector,
 };
 use crate::application::quota::{
     failover_session, list_provider_quotas, profiles_with_live_quotas, record_launch_quota,
@@ -48,6 +49,7 @@ use crate::infrastructure::importers::features_json::FeaturesJsonImporter;
 use crate::infrastructure::importers::markdown_kanban::MarkdownKanbanImporter;
 use crate::infrastructure::logs::jsonl_store::JsonlSessionLogStore;
 use crate::infrastructure::memory::fs_store::FsMemoryStore;
+use crate::infrastructure::memory::inspector::FsWorkspaceInspector;
 use crate::infrastructure::notifications::ntfy::NtfyNotifier;
 use crate::infrastructure::persistence::sqlite::SqliteRepository;
 use crate::infrastructure::skills::fs_sync::FsSkillSyncStore;
@@ -63,6 +65,7 @@ pub enum ImportFormat {
 pub struct AppState {
     pub sqlite: Arc<SqliteRepository>,
     pub memory: Arc<dyn MemoryStore>,
+    pub inspector: Arc<dyn WorkspaceInspector>,
     pub logs: Arc<dyn SessionLogStore>,
     pub runners: Arc<dyn RunnerResolver>,
     pub gate_runner: Arc<dyn GateRunner>,
@@ -85,6 +88,7 @@ impl AppState {
         Ok(Self {
             sqlite,
             memory: Arc::new(FsMemoryStore),
+            inspector: Arc::new(FsWorkspaceInspector::system()),
             logs,
             runners,
             gate_runner: Arc::new(ShellGateRunner::system()),
@@ -108,6 +112,7 @@ impl AppState {
         Self {
             sqlite: Arc::new(SqliteRepository::in_memory().unwrap()),
             memory: Arc::new(FsMemoryStore),
+            inspector: Arc::new(FsWorkspaceInspector::system()),
             logs: Arc::new(JsonlSessionLogStore::new(temp.join("logs"))),
             runners: Arc::new(AgentRunnerRegistry::with_reference_adapters(
                 temp.join("mcp"),
@@ -192,7 +197,16 @@ pub fn cmd_register_project(
     state: State<'_, AppState>,
     command: RegisterProjectCommand,
 ) -> Result<Project, String> {
-    register_project(state.sqlite.as_ref(), command, state.max_prioritized)
+    let project = register_project(state.sqlite.as_ref(), command, state.max_prioritized)?;
+    let _ = bootstrap_project_memory(
+        state.sqlite.as_ref(),
+        state.sqlite.as_ref(),
+        state.memory.as_ref(),
+        state.inspector.as_ref(),
+        project.id(),
+        false,
+    );
+    Ok(project)
 }
 
 #[tauri::command]
@@ -260,7 +274,30 @@ pub fn cmd_read_memory(
     state: State<'_, AppState>,
     project_id: String,
 ) -> Result<MemoryDocument, String> {
-    read_project_memory(state.sqlite.as_ref(), state.memory.as_ref(), &project_id)
+    bootstrap_project_memory(
+        state.sqlite.as_ref(),
+        state.sqlite.as_ref(),
+        state.memory.as_ref(),
+        state.inspector.as_ref(),
+        &project_id,
+        false,
+    )
+}
+
+#[tauri::command]
+pub fn cmd_bootstrap_memory(
+    state: State<'_, AppState>,
+    project_id: String,
+    overwrite: bool,
+) -> Result<MemoryDocument, String> {
+    bootstrap_project_memory(
+        state.sqlite.as_ref(),
+        state.sqlite.as_ref(),
+        state.memory.as_ref(),
+        state.inspector.as_ref(),
+        &project_id,
+        overwrite,
+    )
 }
 
 #[tauri::command]

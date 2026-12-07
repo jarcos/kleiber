@@ -2,7 +2,9 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::application::ports::{MemoryStore, ProjectRepository, TaskImporter, TaskRepository};
+use crate::application::ports::{
+    MemoryStore, ProjectRepository, TaskImporter, TaskRepository, WorkspaceInspector,
+};
 use crate::domain::memory::{render_kanban_markdown, MemoryDocument};
 use crate::domain::task::{KanbanStatus, NewTaskInput, Task, TaskPriority};
 
@@ -208,6 +210,33 @@ pub fn save_project_memory(
 
     store.save_memory(project.relative_path(), content)?;
     Ok(MemoryDocument::from_content(project.id(), content))
+}
+
+/// Generates and persists a rich L0 `MEMORY.md` from workspace metadata + Kanban tasks.
+/// When `overwrite` is `false` and `MEMORY.md` already exists on disk, preserves it untouched.
+pub fn bootstrap_project_memory(
+    project_repo: &dyn ProjectRepository,
+    task_repo: &dyn TaskRepository,
+    store: &dyn MemoryStore,
+    inspector: &dyn WorkspaceInspector,
+    project_id: &str,
+    overwrite: bool,
+) -> Result<MemoryDocument, String> {
+    let project = project_repo
+        .find_by_id(project_id)?
+        .ok_or_else(|| format!("project '{project_id}' does not exist"))?;
+
+    if !overwrite {
+        if let Some(existing) = store.read_memory(project.relative_path())? {
+            return Ok(MemoryDocument::from_content(project.id(), existing));
+        }
+    }
+
+    let tasks = task_repo.list_by_project(project_id)?;
+    let snapshot = inspector.inspect(project.relative_path(), project.kind());
+    let doc = MemoryDocument::bootstrap_template(&project, &tasks, &snapshot);
+    store.save_memory(project.relative_path(), &doc.content)?;
+    Ok(doc)
 }
 
 pub fn export_project_kanban(
@@ -530,5 +559,81 @@ mod tests {
         )
         .unwrap();
         assert_eq!(by_proj.len(), 1);
+    }
+
+    #[test]
+    fn bootstraps_project_memory_preserving_existing_unless_overwrite_requested() {
+        struct StubInspector;
+        impl WorkspaceInspector for StubInspector {
+            fn inspect(&self, _: &str, _: ProjectKind) -> crate::domain::memory::WorkspaceSnapshot {
+                crate::domain::memory::WorkspaceSnapshot {
+                    summary: Some("Inspected repo summary".into()),
+                    git_branch: Some("main".into()),
+                    git_remote: None,
+                    gate_command: Some("sh .gate".into()),
+                    recent_commits: vec!["1111111 2026-12-07 init".into()],
+                    pointers: vec!["AGENTS.md".into()],
+                }
+            }
+        }
+
+        let project = Project::new(
+            "p1",
+            "Kleiber",
+            "~/Projects/kleiber",
+            ProjectKind::GitRepository,
+            ProjectPhase::Prioritized,
+        )
+        .unwrap();
+        let project_repo = FakeProjectRepo(Mutex::new(vec![project]));
+        let task_repo = FakeTaskRepo(Mutex::new(vec![]));
+        let store = FakeMemoryStore {
+            memories: Mutex::new(HashMap::new()),
+            kanbans: Mutex::new(HashMap::new()),
+        };
+
+        let created = bootstrap_project_memory(
+            &project_repo,
+            &task_repo,
+            &store,
+            &StubInspector,
+            "p1",
+            false,
+        )
+        .unwrap();
+        assert!(created.content.contains("Inspected repo summary"));
+        assert!(created.content.contains("1111111"));
+
+        save_project_memory(&project_repo, &store, "p1", "# Custom user notes\n").unwrap();
+        let kept = bootstrap_project_memory(
+            &project_repo,
+            &task_repo,
+            &store,
+            &StubInspector,
+            "p1",
+            false,
+        )
+        .unwrap();
+        assert_eq!(kept.content, "# Custom user notes\n");
+
+        let refreshed = bootstrap_project_memory(
+            &project_repo,
+            &task_repo,
+            &store,
+            &StubInspector,
+            "p1",
+            true,
+        )
+        .unwrap();
+        assert!(refreshed.content.contains("Inspected repo summary"));
+        assert!(bootstrap_project_memory(
+            &project_repo,
+            &task_repo,
+            &store,
+            &StubInspector,
+            "missing",
+            false
+        )
+        .is_err());
     }
 }

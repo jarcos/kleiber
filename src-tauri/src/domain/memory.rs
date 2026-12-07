@@ -6,6 +6,17 @@ use crate::domain::task::{KanbanStatus, Task};
 /// Recommended L0 line cap for MEMORY.md to keep fresh-context sessions lean.
 pub const MEMORY_L0_LINE_LIMIT: usize = 80;
 
+/// Lightweight factual snapshot gathered from a workspace directory for MEMORY.md bootstrapping.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceSnapshot {
+    pub summary: Option<String>,
+    pub git_branch: Option<String>,
+    pub git_remote: Option<String>,
+    pub gate_command: Option<String>,
+    pub recent_commits: Vec<String>,
+    pub pointers: Vec<String>,
+}
+
 /// Pure representation of a project's shared MEMORY.md file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryDocument {
@@ -44,6 +55,147 @@ impl MemoryDocument {
             phase = project.phase(),
             kind = project.kind(),
         );
+        Self::from_content(project.id(), content)
+    }
+
+    /// Generates a rich, concise L0 MEMORY.md from real workspace metadata and Kanban tasks.
+    pub fn bootstrap_template(
+        project: &Project,
+        tasks: &[Task],
+        snapshot: &WorkspaceSnapshot,
+    ) -> Self {
+        let mut lines = vec![
+            format!("# MEMORY.md — {}", project.name()),
+            String::new(),
+            format!(
+                "> Living L0 memory managed by Kleiber (keep <= {MEMORY_L0_LINE_LIMIT} lines so every agent starts from 0 with clean context)."
+            ),
+            String::new(),
+            "## Current State".to_string(),
+            String::new(),
+            format!("- **Phase**: `{:?}` · **Kind**: `{:?}`", project.phase(), project.kind()),
+        ];
+
+        if let Some(summary) = snapshot
+            .summary
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            lines.push(format!("- **Summary**: {summary}"));
+        }
+        if let Some(branch) = snapshot
+            .git_branch
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let remote_part = snapshot
+                .git_remote
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|r| format!(" · **Remote**: `{r}`"))
+                .unwrap_or_default();
+            lines.push(format!("- **Git branch**: `{branch}`{remote_part}"));
+        }
+        if let Some(gate) = snapshot
+            .gate_command
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            lines.push(format!("- **Verification gate**: `{gate}`"));
+        }
+
+        let done_count = tasks.iter().filter(|t| t.is_done()).count();
+        let open_tasks: Vec<&Task> = tasks.iter().filter(|t| !t.is_done()).collect();
+        if !tasks.is_empty() {
+            lines.push(format!(
+                "- **Kanban progress**: {done_count} done · {} open",
+                open_tasks.len()
+            ));
+        }
+
+        lines.push(String::new());
+        lines.push("## Active Focus & Decisions".to_string());
+        lines.push(String::new());
+
+        let blockers: Vec<&Task> = open_tasks
+            .iter()
+            .copied()
+            .filter(|t| t.status() == KanbanStatus::AwaitingDecision)
+            .take(4)
+            .collect();
+        let active: Vec<&Task> = open_tasks
+            .iter()
+            .copied()
+            .filter(|t| t.status() != KanbanStatus::AwaitingDecision)
+            .take(5)
+            .collect();
+
+        for task in &blockers {
+            let code = task
+                .external_code()
+                .map(|c| format!("`{c}` "))
+                .unwrap_or_default();
+            let reason = task.blocked_by().unwrap_or("Human decision required");
+            lines.push(format!("- **[Blocked]** {code}{} — {reason}", task.title()));
+        }
+        for task in &active {
+            let code = task
+                .external_code()
+                .map(|c| format!("`{c}` "))
+                .unwrap_or_default();
+            lines.push(format!(
+                "- **[{:?}]** {code}{}",
+                task.status(),
+                task.title()
+            ));
+        }
+        if blockers.is_empty() && active.is_empty() {
+            lines
+                .push("- No open Kanban tasks yet — add or import tasks from Kleiber.".to_string());
+        }
+
+        lines.push(String::new());
+        lines.push("## Recent Milestones".to_string());
+        lines.push(String::new());
+
+        if !snapshot.recent_commits.is_empty() {
+            for commit in snapshot.recent_commits.iter().take(5) {
+                lines.push(format!("- `{commit}`"));
+            }
+        } else if done_count > 0 {
+            for task in tasks.iter().filter(|t| t.is_done()).rev().take(5) {
+                let code = task
+                    .external_code()
+                    .map(|c| format!("`{c}` "))
+                    .unwrap_or_default();
+                lines.push(format!("- [x] {code}{}", task.title()));
+            }
+        } else {
+            lines.push(
+                "- Workspace indexed in Kleiber; milestones append automatically as tasks close."
+                    .to_string(),
+            );
+        }
+
+        if !snapshot.pointers.is_empty() {
+            lines.push(String::new());
+            lines.push("## Pointers".to_string());
+            lines.push(String::new());
+            let joined = snapshot
+                .pointers
+                .iter()
+                .take(8)
+                .map(|p| format!("`{p}`"))
+                .collect::<Vec<_>>()
+                .join(" · ");
+            lines.push(format!("- {joined}"));
+        }
+
+        let content = lines.into_iter().take(75).collect::<Vec<_>>().join("\n") + "\n";
         Self::from_content(project.id(), content)
     }
 }
@@ -175,5 +327,61 @@ mod tests {
         assert!(md.contains("- [ ] [`k1`] **Write tests**"));
         assert!(md.contains("**Blocked:** Needs human decision"));
         assert!(md.contains("- [x] **Init repo**"));
+    }
+
+    #[test]
+    fn bootstraps_rich_l0_memory_from_workspace_snapshot_and_tasks() {
+        let project = sample_project();
+        let blocked = Task::new(NewTaskInput {
+            id: "t1".into(),
+            project_id: "p1".into(),
+            external_code: Some("k1".into()),
+            title: "Choose storage".into(),
+            description: String::new(),
+            status: KanbanStatus::Todo,
+            priority: TaskPriority::High,
+            complexity: TaskComplexity::Deep,
+            verification_command: None,
+            depends_on: vec![],
+            blocked_by: Some("SQLite vs Postgres".into()),
+        })
+        .unwrap();
+        let todo = Task::new(NewTaskInput {
+            id: "t2".into(),
+            project_id: "p1".into(),
+            external_code: Some("k2".into()),
+            title: "Add tests".into(),
+            description: String::new(),
+            status: KanbanStatus::Todo,
+            priority: TaskPriority::Medium,
+            complexity: TaskComplexity::Standard,
+            verification_command: None,
+            depends_on: vec![],
+            blocked_by: None,
+        })
+        .unwrap();
+
+        let snap = WorkspaceSnapshot {
+            summary: Some("Local-first AI orchestrator.".into()),
+            git_branch: Some("main".into()),
+            git_remote: Some("git@github.com:org/demo.git".into()),
+            gate_command: Some("sh .gate".into()),
+            recent_commits: vec!["abc1234 2026-12-07 feat: init".into()],
+            pointers: vec!["AGENTS.md".into(), "README.md".into()],
+        };
+
+        let doc = MemoryDocument::bootstrap_template(&project, &[blocked, todo], &snap);
+        assert!(!doc.exceeds_l0_limit);
+        assert!(doc.content.contains("Local-first AI orchestrator."));
+        assert!(doc.content.contains("`main`"));
+        assert!(doc.content.contains("`sh .gate`"));
+        assert!(doc.content.contains("[Blocked]"));
+        assert!(doc.content.contains("abc1234"));
+        assert!(doc.content.contains("`AGENTS.md`"));
+
+        let empty_doc =
+            MemoryDocument::bootstrap_template(&project, &[], &WorkspaceSnapshot::default());
+        assert!(empty_doc.content.contains("No open Kanban tasks yet"));
+        assert!(empty_doc.content.contains("Workspace indexed in Kleiber"));
     }
 }

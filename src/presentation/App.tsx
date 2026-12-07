@@ -392,6 +392,13 @@ export function App({ system }: AppProps) {
     });
   }
 
+  async function bootstrapMemory(projectId: string) {
+    await runAction(async () => {
+      setMemory(await system.bootstrapMemory(projectId, true));
+      setNotice("MEMORY.md auto-filled from repository and Kanban state.");
+    });
+  }
+
   async function saveMemory(projectId: string, content: string) {
     await runAction(async () => {
       setMemory(await system.saveMemory(projectId, content));
@@ -658,6 +665,7 @@ export function App({ system }: AppProps) {
           project={drawerProject}
           memory={memory}
           onChangePhase={changePhase}
+          onBootstrapMemory={bootstrapMemory}
           onSaveMemory={saveMemory}
           onExportKanban={exportKanban}
           onSyncSkills={syncSkills}

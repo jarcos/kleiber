@@ -115,6 +115,16 @@ export class TauriSystemAdapter implements SystemPort {
     return this.call<MemoryDocument>("cmd_read_memory", { projectId });
   }
 
+  bootstrapMemory(
+    projectId: string,
+    overwrite: boolean,
+  ): Promise<MemoryDocument> {
+    return this.call<MemoryDocument>("cmd_bootstrap_memory", {
+      projectId,
+      overwrite,
+    });
+  }
+
   saveMemory(projectId: string, content: string): Promise<MemoryDocument> {
     return this.call<MemoryDocument>("cmd_save_memory", { projectId, content });
   }

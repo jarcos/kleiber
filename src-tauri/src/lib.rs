@@ -69,6 +69,7 @@ pub fn run() {
             interfaces::commands::cmd_unblock_task,
             interfaces::commands::cmd_import_tasks,
             interfaces::commands::cmd_read_memory,
+            interfaces::commands::cmd_bootstrap_memory,
             interfaces::commands::cmd_save_memory,
             interfaces::commands::cmd_export_kanban,
             interfaces::commands::cmd_prepare_task_launch,

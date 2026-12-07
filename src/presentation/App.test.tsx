@@ -141,6 +141,16 @@ function createInMemorySystem(): SystemPort {
         exceeds_l0_limit: false,
       };
     }),
+    bootstrapMemory: vi.fn().mockImplementation(async (id) => {
+      const content = `# MEMORY.md — Auto-filled\n- Branch: main\n`;
+      memories.set(id, content);
+      return {
+        project_id: id,
+        content,
+        total_lines: 2,
+        exceeds_l0_limit: false,
+      };
+    }),
     saveMemory: vi.fn().mockImplementation(async (id, content) => {
       memories.set(id, content);
       return {
@@ -480,6 +490,11 @@ describe("Kleiber 3-Pane Conductor App", () => {
       "active",
     );
     expect(system.changeProjectPhase).toHaveBeenCalledWith("p1", "active");
+
+    await user.click(screen.getByRole("button", { name: "Auto-fill from repo" }));
+    expect(
+      await screen.findByText(/MEMORY\.md auto-filled from repository/),
+    ).toBeInTheDocument();
 
     const editor = await screen.findByLabelText("MEMORY.md editor");
     await user.type(editor, "\n- Updated");
