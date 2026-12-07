@@ -8,6 +8,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::Manager;
 
 use crate::infrastructure::config::LocalConfig;
+use crate::infrastructure::shell_env;
 use crate::interfaces::commands::AppState;
 
 fn focus_main_window(app: &tauri::AppHandle) {
@@ -18,8 +19,21 @@ fn focus_main_window(app: &tauri::AppHandle) {
     }
 }
 
+/// Makes agent CLIs resolvable when launched from Finder; must run before any thread spawns.
+fn restore_search_path() {
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
+    let login = shell_env::read_login_path(&shell, std::time::Duration::from_secs(3));
+    let current = std::env::var("PATH").unwrap_or_default();
+    let home = dirs::home_dir();
+    std::env::set_var(
+        "PATH",
+        shell_env::merge_search_path(login.as_deref(), &current, home.as_deref()),
+    );
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    restore_search_path();
     let config = LocalConfig::load_or_default();
     let state =
         AppState::from_config(&config).expect("failed to initialize Kleiber local SQLite database");

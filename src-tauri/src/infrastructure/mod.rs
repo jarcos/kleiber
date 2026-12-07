@@ -6,4 +6,5 @@ pub mod logs;
 pub mod memory;
 pub mod notifications;
 pub mod persistence;
+pub mod shell_env;
 pub mod skills;
