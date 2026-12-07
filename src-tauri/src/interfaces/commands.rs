@@ -245,7 +245,7 @@ pub fn cmd_create_task(state: State<'_, AppState>, input: NewTaskInput) -> Resul
 }
 
 #[tauri::command]
-pub fn cmd_triage_task_turn(
+pub async fn cmd_triage_task_turn(
     state: State<'_, AppState>,
     request: TriageSessionRequest,
 ) -> Result<TriageSessionResponse, String> {
@@ -362,7 +362,7 @@ pub fn cmd_prepare_task_launch(
 }
 
 #[tauri::command]
-pub fn cmd_launch_task_session(
+pub async fn cmd_launch_task_session(
     state: State<'_, AppState>,
     input: LaunchTaskInput,
 ) -> Result<SessionRecord, String> {
@@ -401,17 +401,17 @@ pub fn cmd_read_session_logs(
 }
 
 #[tauri::command]
-pub fn cmd_tmux_capture_pane(tmux_session: String) -> Result<String, String> {
+pub async fn cmd_tmux_capture_pane(tmux_session: String) -> Result<String, String> {
     capture_tmux_pane(&SystemProcessExecutor, &tmux_session)
 }
 
 #[tauri::command]
-pub fn cmd_tmux_send_keys(tmux_session: String, input: String) -> Result<(), String> {
+pub async fn cmd_tmux_send_keys(tmux_session: String, input: String) -> Result<(), String> {
     send_tmux_keys(&SystemProcessExecutor, &tmux_session, &input)
 }
 
 #[tauri::command]
-pub fn cmd_tmux_open_in_terminal(tmux_session: String) -> Result<(), String> {
+pub async fn cmd_tmux_open_in_terminal(tmux_session: String) -> Result<(), String> {
     open_tmux_in_terminal(&SystemProcessExecutor, &tmux_session)
 }
 
@@ -450,7 +450,7 @@ pub fn cmd_set_provider_quota(
 }
 
 #[tauri::command]
-pub fn cmd_failover_session(
+pub async fn cmd_failover_session(
     state: State<'_, AppState>,
     session_id: String,
 ) -> Result<FailoverResult, String> {
@@ -461,7 +461,7 @@ pub fn cmd_failover_session(
 }
 
 #[tauri::command]
-pub fn cmd_verify_session_gate(
+pub async fn cmd_verify_session_gate(
     state: State<'_, AppState>,
     session_id: String,
 ) -> Result<VerificationOutcome, String> {
@@ -494,7 +494,7 @@ pub fn cmd_verify_session_gate(
 }
 
 #[tauri::command]
-pub fn cmd_run_autonomous_batch(
+pub async fn cmd_run_autonomous_batch(
     state: State<'_, AppState>,
     request: BatchRunRequest,
 ) -> Result<BatchRunReport, String> {
