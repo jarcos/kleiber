@@ -80,6 +80,8 @@ export interface SystemPort {
   ): Promise<SessionLogEntry[]>;
   tmuxCapturePane(tmuxSession: string): Promise<string>;
   tmuxSendKeys(tmuxSession: string, input: string): Promise<void>;
+  tmuxSendLiteral(tmuxSession: string, text: string): Promise<void>;
+  tmuxSendSpecialKey(tmuxSession: string, key: string): Promise<void>;
   tmuxOpenInTerminal(tmuxSession: string): Promise<void>;
   getSettings(): Promise<AppSettings>;
   saveSettings(settings: AppSettings): Promise<AppSettings>;

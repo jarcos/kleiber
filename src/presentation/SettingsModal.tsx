@@ -5,6 +5,7 @@ import {
   createProviderFromPreset,
   PROVIDER_PRESETS,
   type AppSettings,
+  type PreferredTerminal,
   type ThemeMode,
 } from "../domain/settings";
 
@@ -164,30 +165,57 @@ export function SettingsModal({
           </button>
         </div>
 
-        <section className="space-y-2">
-          <p className="text-[11px] font-medium uppercase tracking-[0.4px] text-[var(--ink-muted)]">
-            Appearance
-          </p>
-          <div
-            role="group"
-            aria-label="Theme mode"
-            className="inline-flex rounded-[6px] border border-[var(--border)] bg-[var(--bg-sidebar)] p-0.5"
-          >
-            {THEMES.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setDraft((prev) => ({ ...prev, theme: item.id }))}
-                className={`rounded-[4px] px-3 py-1 text-[12px] font-medium transition ${
-                  draft.theme === item.id
-                    ? "bg-[var(--bg-active-row)] text-[var(--ink-primary)]"
-                    : "text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]"
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
+        <section className="grid gap-3 sm:grid-cols-2">
+          <div className="space-y-2">
+            <p className="text-[11px] font-medium uppercase tracking-[0.4px] text-[var(--ink-muted)]">
+              Appearance
+            </p>
+            <div
+              role="group"
+              aria-label="Theme mode"
+              className="inline-flex rounded-[6px] border border-[var(--border)] bg-[var(--bg-sidebar)] p-0.5"
+            >
+              {THEMES.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() =>
+                    setDraft((prev) => ({ ...prev, theme: item.id }))
+                  }
+                  className={`rounded-[4px] px-3 py-1 text-[12px] font-medium transition ${
+                    draft.theme === item.id
+                      ? "bg-[var(--bg-active-row)] text-[var(--ink-primary)]"
+                      : "text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]"
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
           </div>
+
+          <label className="flex flex-col gap-1.5">
+            <span className="text-[11px] font-medium uppercase tracking-[0.4px] text-[var(--ink-muted)]">
+              External Terminal App
+            </span>
+            <select
+              aria-label="Preferred external terminal"
+              value={draft.preferredTerminal}
+              onChange={(e) =>
+                setDraft((prev) => ({
+                  ...prev,
+                  preferredTerminal: e.target.value as PreferredTerminal,
+                }))
+              }
+              className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1.5 text-[12px] text-[var(--ink-primary)]"
+            >
+              <option value="auto">Auto (iTerm2 / Ghostty / Terminal)</option>
+              <option value="iterm">iTerm2</option>
+              <option value="terminal">macOS Terminal</option>
+              <option value="ghostty">Ghostty</option>
+              <option value="warp">Warp</option>
+            </select>
+          </label>
         </section>
 
         <section className="space-y-2.5">

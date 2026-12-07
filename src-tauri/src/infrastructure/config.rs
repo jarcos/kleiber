@@ -21,6 +21,21 @@ fn default_theme() -> ThemeMode {
     ThemeMode::Dark
 }
 
+/// External terminal emulator used when opening a detached tmux session outside Kleiber.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PreferredTerminal {
+    Auto,
+    Iterm,
+    Terminal,
+    Ghostty,
+    Warp,
+}
+
+fn default_preferred_terminal() -> PreferredTerminal {
+    PreferredTerminal::Auto
+}
+
 /// User-local configuration stored outside Git in `~/.kleiber/config.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -29,6 +44,8 @@ pub struct LocalConfig {
     pub data_dir: String,
     #[serde(default = "default_theme")]
     pub theme: ThemeMode,
+    #[serde(default = "default_preferred_terminal")]
+    pub preferred_terminal: PreferredTerminal,
     #[serde(default = "default_max_prioritized")]
     pub max_prioritized_projects: usize,
     #[serde(default = "ProviderProfile::default_reference_profiles")]
@@ -81,6 +98,7 @@ impl Default for LocalConfig {
         Self {
             data_dir: default_data_dir(),
             theme: default_theme(),
+            preferred_terminal: default_preferred_terminal(),
             max_prioritized_projects: default_max_prioritized(),
             providers: ProviderProfile::default_reference_profiles(),
             provider_runtime: default_runtime_settings(),
@@ -177,15 +195,18 @@ mod tests {
         assert_eq!(cfg.max_prioritized_projects, 2);
         assert!(!cfg.use_rtk);
         assert_eq!(cfg.theme, ThemeMode::Dark);
+        assert_eq!(cfg.preferred_terminal, PreferredTerminal::Auto);
         assert!(expand_user_path("~/demo").ends_with("demo"));
         assert_eq!(expand_user_path("relative/a"), PathBuf::from("relative/a"));
 
         let mut updated = cfg.clone();
         updated.theme = ThemeMode::System;
+        updated.preferred_terminal = PreferredTerminal::Iterm;
         let saved_path = dir.join("saved.json");
         updated.save_to(&saved_path).unwrap();
         let reloaded = LocalConfig::load_from(&saved_path);
         assert_eq!(reloaded.theme, ThemeMode::System);
+        assert_eq!(reloaded.preferred_terminal, PreferredTerminal::Iterm);
 
         let _ = fs::remove_dir_all(&dir);
     }

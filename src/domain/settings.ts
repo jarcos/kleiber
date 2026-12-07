@@ -2,6 +2,13 @@ import type { ProviderKind, ProviderProfile } from "./health";
 
 export type ThemeMode = "dark" | "light" | "system";
 
+export type PreferredTerminal =
+  | "auto"
+  | "iterm"
+  | "terminal"
+  | "ghostty"
+  | "warp";
+
 export interface ProviderRuntimeSettings {
   provider_id: string;
   binary: string | null;
@@ -18,6 +25,7 @@ export interface McpServerSpec {
 export interface AppSettings {
   dataDir: string;
   theme: ThemeMode;
+  preferredTerminal: PreferredTerminal;
   maxPrioritizedProjects: number;
   providers: ProviderProfile[];
   providerRuntime: ProviderRuntimeSettings[];

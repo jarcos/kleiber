@@ -176,3 +176,72 @@ export function extractErrorMessage(
   }
   return fallback;
 }
+
+export type TmuxKeyAction =
+  | { kind: "special"; key: string }
+  | { kind: "literal"; text: string };
+
+const SPECIAL_KEY_MAP: Record<string, string> = {
+  ArrowUp: "Up",
+  ArrowDown: "Down",
+  ArrowLeft: "Left",
+  ArrowRight: "Right",
+  Enter: "Enter",
+  Escape: "Escape",
+  Backspace: "BSpace",
+  PageUp: "PageUp",
+  PageDown: "PageDown",
+  " ": "Space",
+};
+
+export function mapKeyboardEventToTmux(
+  key: string,
+  ctrlKey: boolean,
+  metaKey: boolean,
+  shiftKey: boolean,
+): TmuxKeyAction | null {
+  if (metaKey) {
+    return null;
+  }
+  if (ctrlKey) {
+    const lower = key.toLowerCase();
+    if (lower === "c") return { kind: "special", key: "C-c" };
+    if (lower === "d") return { kind: "special", key: "C-d" };
+    if (lower === "l") return { kind: "special", key: "C-l" };
+    return null;
+  }
+  if (key === "Tab") {
+    return { kind: "special", key: shiftKey ? "BTab" : "Tab" };
+  }
+  const special = SPECIAL_KEY_MAP[key];
+  if (special) {
+    return { kind: "special", key: special };
+  }
+  if (key.length === 1) {
+    return { kind: "literal", text: key };
+  }
+  return null;
+}
+
+export interface TextSegment {
+  text: string;
+  isUrl: boolean;
+}
+
+export function splitTextWithUrls(text: string): TextSegment[] {
+  const regex = /(https?:\/\/[^\s<>)"']+)/g;
+  const segments: TextSegment[] = [];
+  let lastIndex = 0;
+  for (const match of text.matchAll(regex)) {
+    const idx = match.index ?? 0;
+    if (idx > lastIndex) {
+      segments.push({ text: text.slice(lastIndex, idx), isUrl: false });
+    }
+    segments.push({ text: match[0], isUrl: true });
+    lastIndex = idx + match[0].length;
+  }
+  if (lastIndex < text.length) {
+    segments.push({ text: text.slice(lastIndex), isUrl: false });
+  }
+  return segments;
+}

@@ -238,6 +238,8 @@ export function App({ system }: AppProps) {
     null;
   const selectedTaskId = activeRow?.task.id ?? null;
   const latestSessionId = activeRow?.latestSession?.id ?? null;
+  const activeTmuxSession = activeRow?.latestSession?.tmux_session ?? null;
+  const activeSessionRunning = activeRow?.latestSession?.status === "running";
 
   const parseCapabilities = useCallback(
     () =>
@@ -298,6 +300,31 @@ export function App({ system }: AppProps) {
       active = false;
     };
   }, [latestSessionId, system]);
+
+  useEffect(() => {
+    if (!activeTmuxSession || !activeSessionRunning || scope.kind === "insights") {
+      return;
+    }
+    let active = true;
+    const poll = () => {
+      system
+        .tmuxCapturePane(activeTmuxSession)
+        .then((out) => {
+          if (active && out.trim()) {
+            setTmuxOutput(out);
+          }
+        })
+        .catch(() => {
+          // Keep last known pane output when tmux is momentarily busy or closed.
+        });
+    };
+    poll();
+    const timer = window.setInterval(poll, 900);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [activeSessionRunning, activeTmuxSession, scope.kind, system]);
 
   async function runAction(action: () => Promise<void>) {
     try {
@@ -481,10 +508,24 @@ export function App({ system }: AppProps) {
     });
   }
 
+  async function sendTmuxLiteral(tmuxSession: string, text: string) {
+    await runAction(async () => {
+      await system.tmuxSendLiteral(tmuxSession, text);
+      setTmuxOutput(await system.tmuxCapturePane(tmuxSession));
+    });
+  }
+
+  async function sendTmuxSpecialKey(tmuxSession: string, key: string) {
+    await runAction(async () => {
+      await system.tmuxSendSpecialKey(tmuxSession, key);
+      setTmuxOutput(await system.tmuxCapturePane(tmuxSession));
+    });
+  }
+
   async function openTmuxTerminal(tmuxSession: string) {
     await runAction(async () => {
       await system.tmuxOpenInTerminal(tmuxSession);
-      setNotice(`Opened Terminal attached to ${tmuxSession}.`);
+      setNotice(`Opened external terminal attached to ${tmuxSession}.`);
     });
   }
 
@@ -740,6 +781,7 @@ export function App({ system }: AppProps) {
             row={activeRow}
             launchPlan={launchPlan}
             providers={health?.configured_providers ?? []}
+            preferredTerminal={settings?.preferredTerminal ?? "auto"}
             rhythm={rhythm}
             providerOverride={providerOverride}
             capabilitiesText={capabilitiesText}
@@ -758,6 +800,8 @@ export function App({ system }: AppProps) {
             onRefreshTmux={refreshTmux}
             onOpenTmuxTerminal={openTmuxTerminal}
             onSendTmuxInput={sendTmuxInput}
+            onSendTmuxLiteral={sendTmuxLiteral}
+            onSendTmuxSpecialKey={sendTmuxSpecialKey}
             onOpenWorkspaceMemory={() => {
               if (activeScopeProjectId) {
                 void openWorkspaceDrawer(activeScopeProjectId);

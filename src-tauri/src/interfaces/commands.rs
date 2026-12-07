@@ -47,7 +47,8 @@ use crate::infrastructure::agents::executor::SystemProcessExecutor;
 use crate::infrastructure::agents::quota_probe::CliQuotaProbe;
 use crate::infrastructure::agents::registry::AgentRunnerRegistry;
 use crate::infrastructure::agents::tmux::{
-    capture_tmux_pane, open_tmux_in_terminal, send_tmux_keys,
+    capture_tmux_pane, open_tmux_in_terminal, send_tmux_keys, send_tmux_literal,
+    send_tmux_special_key,
 };
 use crate::infrastructure::agents::triage_runner::CliTriageRunner;
 use crate::infrastructure::config::LocalConfig;
@@ -415,8 +416,22 @@ pub async fn cmd_tmux_send_keys(tmux_session: String, input: String) -> Result<(
 }
 
 #[tauri::command]
-pub async fn cmd_tmux_open_in_terminal(tmux_session: String) -> Result<(), String> {
-    open_tmux_in_terminal(&SystemProcessExecutor, &tmux_session)
+pub async fn cmd_tmux_send_literal(tmux_session: String, text: String) -> Result<(), String> {
+    send_tmux_literal(&SystemProcessExecutor, &tmux_session, &text)
+}
+
+#[tauri::command]
+pub async fn cmd_tmux_send_special_key(tmux_session: String, key: String) -> Result<(), String> {
+    send_tmux_special_key(&SystemProcessExecutor, &tmux_session, &key)
+}
+
+#[tauri::command]
+pub async fn cmd_tmux_open_in_terminal(
+    state: State<'_, AppState>,
+    tmux_session: String,
+) -> Result<(), String> {
+    let preferred = state.current_config().preferred_terminal;
+    open_tmux_in_terminal(&SystemProcessExecutor, &tmux_session, preferred)
 }
 
 #[tauri::command]

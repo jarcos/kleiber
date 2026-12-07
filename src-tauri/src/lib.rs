@@ -79,6 +79,8 @@ pub fn run() {
             interfaces::commands::cmd_read_session_logs,
             interfaces::commands::cmd_tmux_capture_pane,
             interfaces::commands::cmd_tmux_send_keys,
+            interfaces::commands::cmd_tmux_send_literal,
+            interfaces::commands::cmd_tmux_send_special_key,
             interfaces::commands::cmd_tmux_open_in_terminal,
             interfaces::commands::cmd_get_settings,
             interfaces::commands::cmd_save_settings,

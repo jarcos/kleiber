@@ -4,7 +4,9 @@ import {
   extractErrorMessage,
   formatResetCountdown,
   gateVerdictLabel,
+  mapKeyboardEventToTmux,
   sessionStatusLabel,
+  splitTextWithUrls,
 } from "./session";
 
 describe("session domain labels", () => {
@@ -42,5 +44,45 @@ describe("session domain labels", () => {
     expect(extractErrorMessage(new Error("boom"))).toBe("boom");
     expect(extractErrorMessage("", "Fallback")).toBe("Fallback");
     expect(extractErrorMessage(null)).toBe("Operation failed");
+
+    expect(mapKeyboardEventToTmux("ArrowDown", false, false, false)).toEqual({
+      kind: "special",
+      key: "Down",
+    });
+    expect(mapKeyboardEventToTmux("Tab", false, false, true)).toEqual({
+      kind: "special",
+      key: "BTab",
+    });
+    expect(mapKeyboardEventToTmux("Tab", false, false, false)).toEqual({
+      kind: "special",
+      key: "Tab",
+    });
+    expect(mapKeyboardEventToTmux("c", true, false, false)).toEqual({
+      kind: "special",
+      key: "C-c",
+    });
+    expect(mapKeyboardEventToTmux("d", true, false, false)).toEqual({
+      kind: "special",
+      key: "C-d",
+    });
+    expect(mapKeyboardEventToTmux("l", true, false, false)).toEqual({
+      kind: "special",
+      key: "C-l",
+    });
+    expect(mapKeyboardEventToTmux("x", true, false, false)).toBeNull();
+    expect(mapKeyboardEventToTmux("v", false, true, false)).toBeNull();
+    expect(mapKeyboardEventToTmux("Shift", false, false, true)).toBeNull();
+    expect(mapKeyboardEventToTmux("a", false, false, false)).toEqual({
+      kind: "literal",
+      text: "a",
+    });
+
+    expect(
+      splitTextWithUrls("Open https://claude.ai/oauth?x=1 to login"),
+    ).toEqual([
+      { text: "Open ", isUrl: false },
+      { text: "https://claude.ai/oauth?x=1", isUrl: true },
+      { text: " to login", isUrl: false },
+    ]);
   });
 });

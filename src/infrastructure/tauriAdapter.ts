@@ -178,6 +178,14 @@ export class TauriSystemAdapter implements SystemPort {
     return this.call<void>("cmd_tmux_send_keys", { tmuxSession, input });
   }
 
+  tmuxSendLiteral(tmuxSession: string, text: string): Promise<void> {
+    return this.call<void>("cmd_tmux_send_literal", { tmuxSession, text });
+  }
+
+  tmuxSendSpecialKey(tmuxSession: string, key: string): Promise<void> {
+    return this.call<void>("cmd_tmux_send_special_key", { tmuxSession, key });
+  }
+
   tmuxOpenInTerminal(tmuxSession: string): Promise<void> {
     return this.call<void>("cmd_tmux_open_in_terminal", { tmuxSession });
   }

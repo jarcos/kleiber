@@ -62,6 +62,7 @@ function createInMemorySystem(): SystemPort {
   let currentSettings: AppSettings = {
     dataDir: "~/.kleiber",
     theme: "dark",
+    preferredTerminal: "auto",
     maxPrioritizedProjects: 3,
     providers: [
       {
@@ -313,8 +314,12 @@ function createInMemorySystem(): SystemPort {
         message: "Launching Claude Code (opus)",
       },
     ]),
-    tmuxCapturePane: vi.fn().mockResolvedValue("claude> Ready for input\n"),
+    tmuxCapturePane: vi
+      .fn()
+      .mockResolvedValue("claude> Ready for input https://claude.ai/login\n"),
     tmuxSendKeys: vi.fn().mockResolvedValue(undefined),
+    tmuxSendLiteral: vi.fn().mockResolvedValue(undefined),
+    tmuxSendSpecialKey: vi.fn().mockResolvedValue(undefined),
     tmuxOpenInTerminal: vi.fn().mockResolvedValue(undefined),
     getSettings: vi.fn().mockImplementation(async () => currentSettings),
     saveSettings: vi.fn().mockImplementation(async (next: AppSettings) => {
@@ -540,8 +545,32 @@ describe("Kleiber 3-Pane Conductor App", () => {
 
     await user.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByText(/Ready for input/)).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "https://claude.ai/login" }),
+    ).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Open in Terminal" }));
+    const terminal = screen.getByRole("application", {
+      name: "Interactive agent terminal",
+    });
+    await user.click(terminal);
+    await user.keyboard("{ArrowDown}{Enter}a");
+    expect(system.tmuxSendSpecialKey).toHaveBeenCalledWith(
+      "kleiber-sess-1",
+      "Down",
+    );
+    expect(system.tmuxSendSpecialKey).toHaveBeenCalledWith(
+      "kleiber-sess-1",
+      "Enter",
+    );
+    expect(system.tmuxSendLiteral).toHaveBeenCalledWith("kleiber-sess-1", "a");
+
+    await user.click(screen.getByRole("button", { name: "Send Up Arrow" }));
+    expect(system.tmuxSendSpecialKey).toHaveBeenCalledWith(
+      "kleiber-sess-1",
+      "Up",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Open External" }));
     expect(system.tmuxOpenInTerminal).toHaveBeenCalledWith("kleiber-sess-1");
 
     await user.type(
@@ -774,6 +803,10 @@ describe("Kleiber 3-Pane Conductor App", () => {
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Light" }));
+    await user.selectOptions(
+      screen.getByLabelText("Preferred external terminal"),
+      "iterm",
+    );
     await user.click(
       screen.getByRole("button", {
         name: "Disconnect Claude Code (Claude Pro)",

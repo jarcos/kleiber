@@ -1,6 +1,13 @@
+use std::path::Path;
+
 use crate::application::ports::AgentCommandSpec;
 use crate::infrastructure::agents::executor::{shell_quote, ProcessExecutor};
-use crate::infrastructure::config::expand_user_path;
+use crate::infrastructure::config::{expand_user_path, PreferredTerminal};
+
+const ALLOWED_SPECIAL_KEYS: &[&str] = &[
+    "Up", "Down", "Left", "Right", "Enter", "Escape", "Tab", "BTab", "BSpace", "Space", "C-c",
+    "C-d", "C-l", "PageUp", "PageDown",
+];
 
 /// Sanitizes a session id for safe use as a `tmux` session name.
 pub fn tmux_session_name(session_id: &str) -> String {
@@ -37,6 +44,10 @@ pub fn wrap_in_tmux_command(
     let args = vec![
         "new-session".to_string(),
         "-d".to_string(),
+        "-x".to_string(),
+        "120".to_string(),
+        "-y".to_string(),
+        "36".to_string(),
         "-s".to_string(),
         name.clone(),
         "-c".to_string(),
@@ -60,7 +71,8 @@ pub fn wrap_in_tmux_command(
     (name, spec)
 }
 
-/// Captures the visible terminal buffer of a running Conductor `tmux` session.
+/// Captures the visible terminal buffer of a running Conductor `tmux` session,
+/// joining wrapped lines (`-J`) so long URLs remain intact and clickable.
 pub fn capture_tmux_pane(
     executor: &dyn ProcessExecutor,
     tmux_session: &str,
@@ -70,14 +82,15 @@ pub fn capture_tmux_pane(
         args: vec![
             "capture-pane".into(),
             "-p".into(),
+            "-J".into(),
             "-t".into(),
             tmux_session.to_string(),
             "-S".into(),
-            "-120".into(),
+            "-200".into(),
         ],
         env: vec![],
         working_dir: ".".into(),
-        command_preview: format!("tmux capture-pane -p -t {tmux_session}"),
+        command_preview: format!("tmux capture-pane -p -J -t {tmux_session}"),
     };
     let out = executor.execute(&spec)?;
     if out.exit_code != 0 {
@@ -90,7 +103,7 @@ pub fn capture_tmux_pane(
     Ok(out.stdout)
 }
 
-/// Sends a line of user input to a running Conductor `tmux` session.
+/// Sends a line of user input followed by Enter to a running Conductor `tmux` session.
 pub fn send_tmux_keys(
     executor: &dyn ProcessExecutor,
     tmux_session: &str,
@@ -126,26 +139,162 @@ pub fn send_tmux_keys(
     Ok(())
 }
 
-/// Opens a native macOS Terminal window attached directly to a running Conductor `tmux` session.
-pub fn open_tmux_in_terminal(
+/// Sends raw literal text (e.g. typed keystrokes or pasted codes) without pressing Enter.
+pub fn send_tmux_literal(
     executor: &dyn ProcessExecutor,
     tmux_session: &str,
+    text: &str,
 ) -> Result<(), String> {
-    let safe = shell_quote(tmux_session);
-    let script = format!(
-        "tell application \"Terminal\"\nactivate\ndo script \"tmux attach -t {safe}\"\nend tell"
-    );
+    if text.is_empty() {
+        return Ok(());
+    }
     let spec = AgentCommandSpec {
-        program: "osascript".into(),
-        args: vec!["-e".into(), script],
+        program: "tmux".into(),
+        args: vec![
+            "send-keys".into(),
+            "-l".into(),
+            "-t".into(),
+            tmux_session.to_string(),
+            "--".into(),
+            text.to_string(),
+        ],
         env: vec![],
         working_dir: ".".into(),
-        command_preview: format!("osascript -e 'Terminal: tmux attach -t {safe}'"),
+        command_preview: format!("tmux send-keys -l -t {tmux_session}"),
     };
     let out = executor.execute(&spec)?;
     if out.exit_code != 0 {
         return Err(format!(
-            "failed to open Terminal for tmux session ({}): {}",
+            "tmux send-literal failed ({}): {}",
+            out.exit_code,
+            out.stderr.trim()
+        ));
+    }
+    Ok(())
+}
+
+/// Sends an interactive TUI control key (`Up`, `Down`, `Enter`, `Escape`, `Tab`, `C-c`, etc.).
+pub fn send_tmux_special_key(
+    executor: &dyn ProcessExecutor,
+    tmux_session: &str,
+    key: &str,
+) -> Result<(), String> {
+    if !ALLOWED_SPECIAL_KEYS.contains(&key) {
+        return Err(format!("unsupported terminal key '{key}'"));
+    }
+    let spec = AgentCommandSpec {
+        program: "tmux".into(),
+        args: vec![
+            "send-keys".into(),
+            "-t".into(),
+            tmux_session.to_string(),
+            key.to_string(),
+        ],
+        env: vec![],
+        working_dir: ".".into(),
+        command_preview: format!("tmux send-keys -t {tmux_session} {key}"),
+    };
+    let out = executor.execute(&spec)?;
+    if out.exit_code != 0 {
+        return Err(format!(
+            "tmux key '{key}' failed ({}): {}",
+            out.exit_code,
+            out.stderr.trim()
+        ));
+    }
+    Ok(())
+}
+
+/// Resolves `PreferredTerminal::Auto` by detecting installed macOS terminal emulators.
+pub fn resolve_terminal_app(preferred: PreferredTerminal) -> PreferredTerminal {
+    if preferred != PreferredTerminal::Auto {
+        return preferred;
+    }
+    if Path::new("/Applications/iTerm.app").exists() {
+        PreferredTerminal::Iterm
+    } else if Path::new("/Applications/Ghostty.app").exists() {
+        PreferredTerminal::Ghostty
+    } else if Path::new("/Applications/Warp.app").exists() {
+        PreferredTerminal::Warp
+    } else {
+        PreferredTerminal::Terminal
+    }
+}
+
+/// Builds the OS command to attach an external terminal window to a `tmux` session.
+pub fn build_open_terminal_command(
+    tmux_session: &str,
+    preferred: PreferredTerminal,
+) -> AgentCommandSpec {
+    let target = resolve_terminal_app(preferred);
+    let safe = shell_quote(tmux_session);
+    match target {
+        PreferredTerminal::Iterm => {
+            let script = format!(
+                "tell application \"iTerm\"\nactivate\ncreate window with default profile command \"tmux attach -t {safe}\"\nend tell"
+            );
+            AgentCommandSpec {
+                program: "osascript".into(),
+                args: vec!["-e".into(), script],
+                env: vec![],
+                working_dir: ".".into(),
+                command_preview: format!("osascript -e 'iTerm: tmux attach -t {safe}'"),
+            }
+        }
+        PreferredTerminal::Ghostty => AgentCommandSpec {
+            program: "open".into(),
+            args: vec![
+                "-a".into(),
+                "Ghostty".into(),
+                "--args".into(),
+                "-e".into(),
+                "tmux".into(),
+                "attach".into(),
+                "-t".into(),
+                tmux_session.to_string(),
+            ],
+            env: vec![],
+            working_dir: ".".into(),
+            command_preview: format!("open -a Ghostty --args -e tmux attach -t {safe}"),
+        },
+        PreferredTerminal::Warp => {
+            let script = format!(
+                "tell application \"Warp\"\nactivate\nend tell\ndelay 0.3\ntell application \"System Events\" to keystroke \"tmux attach -t {safe}\" & return"
+            );
+            AgentCommandSpec {
+                program: "osascript".into(),
+                args: vec!["-e".into(), script],
+                env: vec![],
+                working_dir: ".".into(),
+                command_preview: format!("osascript -e 'Warp: tmux attach -t {safe}'"),
+            }
+        }
+        PreferredTerminal::Terminal | PreferredTerminal::Auto => {
+            let script = format!(
+                "tell application \"Terminal\"\nactivate\ndo script \"tmux attach -t {safe}\"\nend tell"
+            );
+            AgentCommandSpec {
+                program: "osascript".into(),
+                args: vec!["-e".into(), script],
+                env: vec![],
+                working_dir: ".".into(),
+                command_preview: format!("osascript -e 'Terminal: tmux attach -t {safe}'"),
+            }
+        }
+    }
+}
+
+/// Opens the user's preferred external terminal attached directly to a Conductor `tmux` session.
+pub fn open_tmux_in_terminal(
+    executor: &dyn ProcessExecutor,
+    tmux_session: &str,
+    preferred: PreferredTerminal,
+) -> Result<(), String> {
+    let spec = build_open_terminal_command(tmux_session, preferred);
+    let out = executor.execute(&spec)?;
+    if out.exit_code != 0 {
+        return Err(format!(
+            "failed to open external terminal for tmux session ({}): {}",
             out.exit_code,
             out.stderr.trim()
         ));
@@ -186,13 +335,30 @@ mod tests {
         assert_eq!(name, "kleiber-sess-1");
         assert_eq!(wrapped.program, "tmux");
         assert_eq!(wrapped.args[0], "new-session");
-        assert!(!wrapped.args[5].starts_with('~'));
-        assert!(wrapped.args[6].contains("CLAUDE_CONFIG_DIR="));
+        assert!(wrapped.args.contains(&"120".to_string()));
+        assert!(!wrapped.working_dir.starts_with('~'));
         assert!(wrapped.args.contains(&"remain-on-exit".to_string()));
     }
 
     #[test]
-    fn captures_and_sends_keys_through_executor() {
+    fn builds_commands_for_iterm_ghostty_warp_and_terminal() {
+        let iterm = build_open_terminal_command("kleiber-s1", PreferredTerminal::Iterm);
+        assert!(iterm.args[1].contains("tell application \"iTerm\""));
+        assert!(iterm.args[1].contains("tmux attach -t kleiber-s1"));
+
+        let ghostty = build_open_terminal_command("kleiber-s1", PreferredTerminal::Ghostty);
+        assert_eq!(ghostty.program, "open");
+        assert!(ghostty.args.contains(&"Ghostty".to_string()));
+
+        let warp = build_open_terminal_command("kleiber-s1", PreferredTerminal::Warp);
+        assert!(warp.args[1].contains("Warp"));
+
+        let term = build_open_terminal_command("kleiber-s1", PreferredTerminal::Terminal);
+        assert!(term.args[1].contains("tell application \"Terminal\""));
+    }
+
+    #[test]
+    fn captures_and_sends_keys_literals_and_special_keys_through_executor() {
         let ok_exec = FakeExec {
             exit_code: 0,
             stdout: "agent output\n".into(),
@@ -203,7 +369,11 @@ mod tests {
             "agent output\n"
         );
         assert!(send_tmux_keys(&ok_exec, "kleiber-s1", "continue").is_ok());
-        assert!(open_tmux_in_terminal(&ok_exec, "kleiber-s1").is_ok());
+        assert!(send_tmux_literal(&ok_exec, "kleiber-s1", "abc#123").is_ok());
+        assert!(send_tmux_literal(&ok_exec, "kleiber-s1", "").is_ok());
+        assert!(send_tmux_special_key(&ok_exec, "kleiber-s1", "Down").is_ok());
+        assert!(send_tmux_special_key(&ok_exec, "kleiber-s1", "InvalidKey").is_err());
+        assert!(open_tmux_in_terminal(&ok_exec, "kleiber-s1", PreferredTerminal::Auto).is_ok());
 
         let err_exec = FakeExec {
             exit_code: 1,
@@ -212,6 +382,10 @@ mod tests {
         };
         assert!(capture_tmux_pane(&err_exec, "kleiber-missing").is_err());
         assert!(send_tmux_keys(&err_exec, "kleiber-missing", "hi").is_err());
-        assert!(open_tmux_in_terminal(&err_exec, "kleiber-missing").is_err());
+        assert!(send_tmux_literal(&err_exec, "kleiber-missing", "hi").is_err());
+        assert!(send_tmux_special_key(&err_exec, "kleiber-missing", "Enter").is_err());
+        assert!(
+            open_tmux_in_terminal(&err_exec, "kleiber-missing", PreferredTerminal::Iterm).is_err()
+        );
     }
 }

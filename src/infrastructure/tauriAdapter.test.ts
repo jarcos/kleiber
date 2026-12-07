@@ -91,11 +91,14 @@ describe("TauriSystemAdapter", () => {
     await adapter.readSessionLogs("sess-1", 50);
     await adapter.tmuxCapturePane("kleiber-s1");
     await adapter.tmuxSendKeys("kleiber-s1", "status");
+    await adapter.tmuxSendLiteral("kleiber-s1", "code#123");
+    await adapter.tmuxSendSpecialKey("kleiber-s1", "Down");
     await adapter.tmuxOpenInTerminal("kleiber-s1");
     await adapter.getSettings();
     await adapter.saveSettings({
       dataDir: "~/.kleiber",
       theme: "system",
+      preferredTerminal: "iterm",
       maxPrioritizedProjects: 3,
       providers: [],
       providerRuntime: [],
@@ -136,6 +139,8 @@ describe("TauriSystemAdapter", () => {
       "cmd_read_session_logs",
       "cmd_tmux_capture_pane",
       "cmd_tmux_send_keys",
+      "cmd_tmux_send_literal",
+      "cmd_tmux_send_special_key",
       "cmd_tmux_open_in_terminal",
       "cmd_get_settings",
       "cmd_save_settings",
