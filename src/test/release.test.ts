@@ -1,16 +1,9 @@
 // @vitest-environment node
 import { execFileSync, spawnSync } from "node:child_process";
-import {
-  chmodSync,
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { readFileSync, rmSync, statSync, writeFileSync, chmodSync, existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { build as viteBuild } from "vite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 const root = resolve(__dirname, "../..");
@@ -38,6 +31,28 @@ describe("macOS bundle configuration", () => {
 
   it("keeps the signing identity out of the repository", () => {
     expect(tauri.bundle.macOS.signingIdentity).toBeUndefined();
+  });
+
+  it("targets ES2021+ in Vite so xterm.js DECRQM mode queries do not crash in strict production builds", async () => {
+    const viteConfig = read("vite.config.ts");
+    expect(viteConfig).toMatch(/target:\s*["']es202[1-9]["']/);
+
+    const built = await viteBuild({
+      root,
+      logLevel: "silent",
+      build: { write: false },
+    });
+    const outputs = Array.isArray(built) ? built : [built];
+    const entryChunk = outputs
+      .flatMap((o) => ("output" in o ? o.output : []))
+      .find((item) => item.type === "chunk" && item.isEntry);
+    expect(entryChunk && entryChunk.type === "chunk").toBe(true);
+    if (entryChunk && entryChunk.type === "chunk") {
+      const idx = entryChunk.code.indexOf("NOT_RECOGNIZED");
+      expect(idx).toBeGreaterThan(-1);
+      const snippet = entryChunk.code.slice(Math.max(0, idx - 120), idx + 240);
+      expect(snippet).not.toContain("void 0||(");
+    }
   });
 
   it("enables signed Tauri v2 updater artifacts pointing at GitHub Releases latest.json", () => {

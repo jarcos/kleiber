@@ -44,6 +44,7 @@ pub struct PtySessionManager {
 /// Builds the `tmux` argument list used to attach an interactive PTY client cleanly.
 pub fn build_tmux_attach_args(tmux_session: &str) -> Vec<String> {
     vec![
+        "-u".to_string(),
         "set-option".to_string(),
         "-s".to_string(),
         "escape-time".to_string(),
@@ -142,6 +143,8 @@ impl PtySessionManager {
         }
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
+        cmd.env("LANG", "en_US.UTF-8");
+        cmd.env("LC_ALL", "en_US.UTF-8");
         for (key, value) in env {
             cmd.env(key, value);
         }
@@ -358,9 +361,43 @@ mod tests {
         mgr.detach("test-pty-simple");
 
         let tmux_args = build_tmux_attach_args("kleiber-s1");
+        assert_eq!(tmux_args.first().map(String::as_str), Some("-u"));
         assert!(tmux_args.contains(&"escape-time".to_string()));
         assert!(tmux_args.contains(&"attach-session".to_string()));
         assert!(tmux_args.contains(&"kleiber-s1".to_string()));
+
+        // Finder-launched processes omit LANG/LC_ALL; PTY must default them to UTF-8.
+        let locale_out = Arc::new(Mutex::new(String::new()));
+        let locale_clone = Arc::clone(&locale_out);
+        mgr.attach_command(
+            "test-pty-locale",
+            "sh",
+            &[
+                "-c".into(),
+                "printf 'lang=%s|lc=%s\\n' \"$LANG\" \"$LC_ALL\"".into(),
+            ],
+            80,
+            24,
+            Arc::new(move |chunk| locale_clone.lock().unwrap().push_str(&chunk)),
+            Arc::new(|| {}),
+        )
+        .unwrap();
+        for _ in 0..20 {
+            if locale_out.lock().unwrap().contains("UTF-8") {
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        let locale_captured = locale_out.lock().unwrap().clone();
+        assert!(
+            locale_captured.contains("lang=en_US.UTF-8") || locale_captured.contains("UTF-8"),
+            "locale_captured={locale_captured:?}"
+        );
+        assert!(
+            locale_captured.contains("lc=en_US.UTF-8") || locale_captured.contains("UTF-8"),
+            "locale_captured={locale_captured:?}"
+        );
+        mgr.detach("test-pty-locale");
 
         // Rapid re-attach on the same key must never let the superseded reader evict the new session.
         let stale_exits = Arc::new(AtomicU64::new(0));
