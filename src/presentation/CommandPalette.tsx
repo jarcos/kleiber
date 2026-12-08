@@ -36,12 +36,12 @@ export function CommandPalette({
             onKeyDown={(e) => {
               if (e.key === "Escape") onClose();
             }}
-            className="flex-1 bg-transparent px-4 py-3.5 text-[14px] text-[var(--ink-primary)] placeholder-[var(--ink-ghost)] focus:outline-none"
+            className="flex-1 bg-transparent px-4 py-3.5 text-ui-14 text-[var(--ink-primary)] placeholder-[var(--ink-ghost)] focus:outline-none"
           />
           <button
             type="button"
             onClick={onClose}
-            className="kleiber-mono rounded-[4px] border border-[var(--border)] bg-[var(--bg-btn)] px-2 py-0.5 text-[10.5px] text-[var(--ink-body)] hover:text-[var(--ink-primary)]"
+            className="kleiber-mono rounded-[4px] border border-[var(--border)] bg-[var(--bg-btn)] px-2 py-0.5 text-ui-10h text-[var(--ink-body)] hover:text-[var(--ink-primary)]"
           >
             Esc
           </button>
@@ -49,7 +49,7 @@ export function CommandPalette({
 
         <div className="max-h-80 space-y-0.5 overflow-y-auto p-2">
           {visible.length === 0 ? (
-            <p className="py-6 text-center text-[12px] text-[var(--ink-muted)]">
+            <p className="py-6 text-center text-ui-12 text-[var(--ink-muted)]">
               No matching workspaces, tasks, or sessions.
             </p>
           ) : (
@@ -58,15 +58,15 @@ export function CommandPalette({
                 key={item.id}
                 type="button"
                 onClick={() => onSelect(item)}
-                className="flex w-full items-center justify-between gap-3 rounded-[6px] px-2.5 py-2 text-left text-[12.5px] text-[var(--ink-secondary)] transition hover:bg-[var(--bg-active-sidebar)] hover:text-[var(--ink-primary)]"
+                className="flex w-full items-center justify-between gap-3 rounded-[6px] px-2.5 py-2 text-left text-ui-12h text-[var(--ink-secondary)] transition hover:bg-[var(--bg-active-sidebar)] hover:text-[var(--ink-primary)]"
               >
                 <div className="min-w-0">
                   <p className="truncate font-medium">{item.title}</p>
-                  <p className="truncate text-[11px] text-[var(--ink-muted)]">
+                  <p className="truncate text-ui-11 text-[var(--ink-muted)]">
                     {item.subtitle}
                   </p>
                 </div>
-                <span className="kleiber-mono shrink-0 text-[10.5px] text-[var(--ink-muted)]">
+                <span className="kleiber-mono shrink-0 text-ui-10h text-[var(--ink-muted)]">
                   {item.badge}
                 </span>
               </button>

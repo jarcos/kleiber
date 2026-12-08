@@ -583,6 +583,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "core-text"
+version = "22.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "333dab512ce710ca2d08574c373d246dbeac8b22769e47da4c0e72730ce442b7"
+dependencies = [
+ "core-foundation 0.10.1",
+ "core-graphics",
+ "foreign-types",
+]
+
+[[package]]
 name = "cpufeatures"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2062,6 +2073,7 @@ dependencies = [
 name = "kleiber"
 version = "0.1.4"
 dependencies = [
+ "core-text",
  "dirs 6.0.0",
  "portable-pty",
  "rusqlite",

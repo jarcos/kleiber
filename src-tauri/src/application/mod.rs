@@ -1,3 +1,4 @@
+pub mod appearance;
 pub mod improvement;
 pub mod kanban;
 pub mod orchestrator;

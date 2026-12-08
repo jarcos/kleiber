@@ -1,9 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState, type CSSProperties } from "react";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
-import { Terminal, type ITheme } from "@xterm/xterm";
+import { Terminal } from "@xterm/xterm";
+import {
+  DEFAULT_TERMINAL_FONT_STACK,
+  fontStack,
+  resolveTerminalTheme,
+  type TerminalAppearance,
+} from "../domain/appearance";
 import { resolveCustomTerminalKeySequence } from "../domain/session";
 import { formatDroppedPaths, type FileDropEvent } from "../domain/terminalDrop";
+import { TerminalAppearanceContext } from "./appearanceContext";
 
 export interface EmbeddedTerminalProps {
   tmuxSession: string;
@@ -22,53 +29,13 @@ export interface EmbeddedTerminalProps {
   ) => Promise<() => void>;
 }
 
-const DARK_XTERM_THEME: ITheme = {
-  background: "#151515",
-  foreground: "#f5f5f5",
-  cursor: "#f5f5f5",
-  cursorAccent: "#151515",
-  selectionBackground: "#388bfd55",
-  black: "#1c1c1c",
-  red: "#f85149",
-  green: "#3fb950",
-  yellow: "#d29922",
-  blue: "#58a6ff",
-  magenta: "#bc8cff",
-  cyan: "#39c5cf",
-  white: "#e5e5e5",
-  brightBlack: "#8b949e",
-  brightRed: "#ff7b72",
-  brightGreen: "#56d364",
-  brightYellow: "#e3b341",
-  brightBlue: "#79c0ff",
-  brightMagenta: "#d2a8ff",
-  brightCyan: "#56d4dd",
-  brightWhite: "#ffffff",
-};
-
-const LIGHT_XTERM_THEME: ITheme = {
-  background: "#ffffff",
-  foreground: "#141416",
-  cursor: "#141416",
-  cursorAccent: "#ffffff",
-  selectionBackground: "#2563eb33",
-  black: "#18181b",
-  red: "#b91c1c",
-  green: "#15803d",
-  yellow: "#a16207",
-  blue: "#1d4ed8",
-  magenta: "#6d28d9",
-  cyan: "#0e7490",
-  white: "#3f3f46",
-  brightBlack: "#52525b",
-  brightRed: "#991b1b",
-  brightGreen: "#166534",
-  brightYellow: "#854d0e",
-  brightBlue: "#1e40af",
-  brightMagenta: "#5b21b6",
-  brightCyan: "#155e75",
-  brightWhite: "#27272a",
-};
+function typography(prefs: TerminalAppearance) {
+  return {
+    fontFamily: fontStack(prefs.fontFamily, DEFAULT_TERMINAL_FONT_STACK),
+    fontSize: prefs.fontSize,
+    lineHeight: prefs.lineHeight,
+  };
+}
 
 export function EmbeddedTerminal({
   tmuxSession,
@@ -84,6 +51,9 @@ export function EmbeddedTerminal({
 }: EmbeddedTerminalProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
+  const fitRef = useRef<FitAddon | null>(null);
+  const prefs = useContext(TerminalAppearanceContext);
+  const palette = resolveTerminalTheme(prefs.colorPreset, effectiveTheme);
   const callbacksRef = useRef({
     onAttach,
     onWrite,
@@ -112,11 +82,33 @@ export function EmbeddedTerminal({
   const [attachError, setAttachError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (termRef.current) {
-      termRef.current.options.theme =
-        effectiveTheme === "light" ? LIGHT_XTERM_THEME : DARK_XTERM_THEME;
+    if (termRef.current) termRef.current.options.theme = palette;
+  }, [palette]);
+
+  // Restyle the live terminal, then refit so the PTY learns its new grid.
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    const next = typography(prefs);
+    if (
+      term.options.fontFamily === next.fontFamily &&
+      term.options.fontSize === next.fontSize &&
+      term.options.lineHeight === next.lineHeight
+    ) {
+      return;
     }
-  }, [effectiveTheme]);
+    Object.assign(term.options, next);
+    try {
+      fitRef.current?.fit();
+      if (term.cols > 0 && term.rows > 0) {
+        void callbacksRef.current
+          .onResize(tmuxSession, term.cols, term.rows)
+          .catch(() => {});
+      }
+    } catch {
+      // Ignore transient layout measurements while hidden.
+    }
+  }, [prefs.fontFamily, prefs.fontSize, prefs.lineHeight, tmuxSession]);
 
   useEffect(() => {
     if (status !== "live") return;
@@ -168,11 +160,9 @@ export function EmbeddedTerminal({
     const term = new Terminal({
       cursorBlink: true,
       scrollback: 5000,
-      fontSize: 12,
-      lineHeight: 1.32,
+      ...typography(prefs),
       minimumContrastRatio: 4.5,
-      fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace',
-      theme: effectiveTheme === "light" ? LIGHT_XTERM_THEME : DARK_XTERM_THEME,
+      theme: palette,
       allowProposedApi: false,
     });
     const fitAddon = new FitAddon();
@@ -183,6 +173,7 @@ export function EmbeddedTerminal({
       }),
     );
     termRef.current = term;
+    fitRef.current = fitAddon;
 
     try {
       term.open(container);
@@ -295,6 +286,7 @@ export function EmbeddedTerminal({
       unlistenData?.();
       unlistenExit?.();
       termRef.current = null;
+      fitRef.current = null;
       term.dispose();
       void callbacksRef.current.onDetach(tmuxSession).catch(() => {});
     };
@@ -306,20 +298,21 @@ export function EmbeddedTerminal({
       data-testid="embedded-pty-terminal"
       data-status={status}
       className="relative flex flex-1 min-h-0 flex-col overflow-hidden bg-[var(--bg-window)]"
+      style={{ "--term-bg": palette.background } as CSSProperties}
       onClick={() => termRef.current?.focus()}
     >
       {attachError && (
-        <div className="border-b border-[var(--amber)]/30 bg-[var(--bg-emblem)] px-3.5 py-2 text-[11.5px] text-[var(--amber)]">
+        <div className="border-b border-[var(--amber)]/30 bg-[var(--bg-emblem)] px-3.5 py-2 text-ui-11h text-[var(--amber)]">
           {attachError}
         </div>
       )}
-      <div className="flex-1 min-h-0 overflow-hidden bg-[var(--bg-window)] p-3">
+      <div className="flex-1 min-h-0 overflow-hidden bg-[var(--term-bg)] p-3">
         <div ref={hostRef} className="kleiber-xterm-host" />
       </div>
       {isDropTarget && (
         <div
           data-testid="terminal-drop-overlay"
-          className="pointer-events-none absolute inset-1.5 z-10 flex items-center justify-center rounded-[8px] border-2 border-dashed border-[var(--blue)] bg-[var(--bg-window)]/70 text-[12px] font-medium text-[var(--blue)]"
+          className="pointer-events-none absolute inset-1.5 z-10 flex items-center justify-center rounded-[8px] border-2 border-dashed border-[var(--blue)] bg-[var(--bg-window)]/70 text-ui-12 font-medium text-[var(--blue)]"
         >
           Drop to insert file paths
         </div>

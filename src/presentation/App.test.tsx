@@ -5,6 +5,7 @@ import type { SystemPort } from "../application/systemPort";
 import type { Project, Task } from "../domain/portfolio";
 import type { SessionRecord } from "../domain/session";
 import type { AppSettings } from "../domain/settings";
+import { DEFAULT_APPEARANCE } from "../domain/appearance";
 import { App } from "./App";
 
 function createInMemorySystem(): SystemPort {
@@ -59,6 +60,7 @@ function createInMemorySystem(): SystemPort {
   const memories = new Map<string, string>([
     ["p1", "# MEMORY.md — Kona Coach\n- Ready"],
   ]);
+  let currentAppearance = DEFAULT_APPEARANCE;
   let currentSettings: AppSettings = {
     dataDir: "~/.kleiber",
     theme: "dark",
@@ -343,6 +345,14 @@ function createInMemorySystem(): SystemPort {
       cb("kleiber-sess-1", "Permission approval required");
       return () => {};
     }),
+    getAppearance: vi.fn().mockImplementation(async () => currentAppearance),
+    saveAppearance: vi.fn().mockImplementation(async (next) => {
+      currentAppearance = next;
+      return next;
+    }),
+    listSystemFonts: vi
+      .fn()
+      .mockResolvedValue([{ family: "Menlo", monospaced: true }]),
     getSettings: vi.fn().mockImplementation(async () => currentSettings),
     saveSettings: vi.fn().mockImplementation(async (next: AppSettings) => {
       currentSettings = next;
@@ -912,6 +922,11 @@ describe("Kleiber 3-Pane Conductor App", () => {
       await screen.findByText(/Settings saved to ~\/\.kleiber\/config\.json/),
     ).toBeInTheDocument();
     expect(document.documentElement.dataset.theme).toBe("light");
+    expect(system.saveAppearance).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ui: expect.objectContaining({ themeMode: "light" }),
+      }),
+    );
   });
 
   it("displays an alert when core communication fails with Error or Tauri string", async () => {

@@ -1,25 +1,18 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 
 use crate::application::portfolio::DEFAULT_MAX_PRIORITIZED;
 use crate::application::sessions::ProviderRuntimeSettings;
+pub use crate::domain::appearance::ThemeMode;
+use crate::domain::appearance::{
+    clamp_line_height, clamp_terminal_font_size, clamp_ui_font_size, parse_font_family,
+    parse_hex_color, AppearanceSettings,
+};
 use crate::domain::mcp::{McpServerSpec, ZeroBloatMcpSelector};
 use crate::domain::routing::ProviderProfile;
-
-/// UI color theme preference stored in local user settings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ThemeMode {
-    Dark,
-    Light,
-    System,
-}
-
-fn default_theme() -> ThemeMode {
-    ThemeMode::Dark
-}
 
 /// External terminal emulator used when opening a detached tmux session outside Kleiber.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,14 +29,57 @@ fn default_preferred_terminal() -> PreferredTerminal {
     PreferredTerminal::Auto
 }
 
+/// Reads one field, falling back when it is missing or has the wrong shape.
+fn field<T: serde::de::DeserializeOwned>(section: &Value, key: &str) -> Option<T> {
+    serde_json::from_value(section.get(key)?.clone()).ok()
+}
+
+/// Builds valid appearance settings from untrusted JSON, repairing field by field.
+pub fn appearance_from_json(value: &Value) -> AppearanceSettings {
+    let mut appearance = AppearanceSettings::default();
+    let ui = &value["ui"];
+    appearance.ui.font_family =
+        field::<String>(ui, "fontFamily").and_then(|f| parse_font_family(&f));
+    appearance.ui.accent_color =
+        field::<String>(ui, "accentColor").and_then(|c| parse_hex_color(&c));
+    if let Some(size) = field(ui, "fontSize") {
+        appearance.ui.font_size = clamp_ui_font_size(size);
+    }
+    appearance.ui.theme_mode = field(ui, "themeMode").unwrap_or_default();
+    let terminal = &value["terminal"];
+    appearance.terminal.font_family =
+        field::<String>(terminal, "fontFamily").and_then(|f| parse_font_family(&f));
+    if let Some(size) = field(terminal, "fontSize") {
+        appearance.terminal.font_size = clamp_terminal_font_size(size);
+    }
+    if let Some(height) = field(terminal, "lineHeight") {
+        appearance.terminal.line_height = clamp_line_height(height);
+    }
+    appearance.terminal.color_preset = field(terminal, "colorPreset").unwrap_or_default();
+    appearance
+}
+
+fn lenient_appearance<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<AppearanceSettings, D::Error> {
+    Value::deserialize(deserializer).map(|v| appearance_from_json(&v))
+}
+
+fn lenient_theme<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ThemeMode, D::Error> {
+    Value::deserialize(deserializer).map(|v| serde_json::from_value(v).unwrap_or_default())
+}
+
 /// User-local configuration stored outside Git in `~/.kleiber/config.json`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalConfig {
     #[serde(default = "default_data_dir")]
     pub data_dir: String,
-    #[serde(default = "default_theme")]
+    #[serde(default, deserialize_with = "lenient_theme")]
     pub theme: ThemeMode,
+    /// Its `ui.theme_mode` mirrors `theme`, which stays authoritative.
+    #[serde(default, deserialize_with = "lenient_appearance")]
+    pub appearance: AppearanceSettings,
     #[serde(default = "default_preferred_terminal")]
     pub preferred_terminal: PreferredTerminal,
     #[serde(default = "default_max_prioritized")]
@@ -97,7 +133,8 @@ impl Default for LocalConfig {
     fn default() -> Self {
         Self {
             data_dir: default_data_dir(),
-            theme: default_theme(),
+            theme: ThemeMode::default(),
+            appearance: AppearanceSettings::default(),
             preferred_terminal: default_preferred_terminal(),
             max_prioritized_projects: default_max_prioritized(),
             providers: ProviderProfile::default_reference_profiles(),
@@ -127,6 +164,19 @@ pub fn expand_user_path(path: &str) -> PathBuf {
 impl LocalConfig {
     pub fn default_config_path() -> PathBuf {
         expand_user_path("~/.kleiber/config.json")
+    }
+
+    /// Current appearance, including the theme preference.
+    pub fn appearance(&self) -> AppearanceSettings {
+        let mut appearance = self.appearance.clone();
+        appearance.ui.theme_mode = self.theme;
+        appearance
+    }
+
+    pub fn set_appearance(&mut self, appearance: AppearanceSettings) {
+        let appearance = appearance.sanitized();
+        self.theme = appearance.ui.theme_mode;
+        self.appearance = appearance;
     }
 
     pub fn load_from(file_path: &Path) -> Self {
@@ -210,5 +260,49 @@ mod tests {
         assert_eq!(reloaded.preferred_terminal, PreferredTerminal::Iterm);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn repairs_corrupt_appearance_without_losing_other_settings() {
+        use crate::domain::appearance::TerminalPreset;
+
+        let cfg: LocalConfig = serde_json::from_str(
+            r##"{"theme":"neon","useRtk":false,"appearance":{
+                "ui":{"fontFamily":7,"fontSize":99,"accentColor":"#ABCDEF"},
+                "terminal":{"fontFamily":"Monaco","fontSize":"big","lineHeight":1.5,
+                            "colorPreset":"gruvbox"}}}"##,
+        )
+        .unwrap();
+        assert!(!cfg.use_rtk);
+        let a = cfg.appearance();
+        assert_eq!(a.ui.theme_mode, ThemeMode::Dark);
+        assert_eq!(a.ui.font_family, None);
+        assert_eq!(a.ui.font_size, 18);
+        assert_eq!(a.ui.accent_color.as_deref(), Some("#abcdef"));
+        assert_eq!(a.terminal.font_family.as_deref(), Some("Monaco"));
+        assert_eq!(a.terminal.font_size, 12);
+        assert_eq!(a.terminal.line_height, 1.5);
+        assert_eq!(a.terminal.color_preset, TerminalPreset::Gruvbox);
+
+        for junk in ["null", "3", r#""x""#, r#"{"ui":[],"terminal":null}"#] {
+            let cfg: LocalConfig =
+                serde_json::from_str(&format!(r#"{{"appearance":{junk}}}"#)).unwrap();
+            assert_eq!(cfg.appearance(), AppearanceSettings::default(), "{junk}");
+        }
+    }
+
+    #[test]
+    fn keeps_the_theme_in_its_original_key() {
+        let mut next = AppearanceSettings::default();
+        next.ui.theme_mode = ThemeMode::Light;
+        next.ui.font_size = 40;
+        let mut cfg = LocalConfig::default();
+        cfg.set_appearance(next);
+        assert_eq!(cfg.theme, ThemeMode::Light);
+        assert_eq!(cfg.appearance().ui.theme_mode, ThemeMode::Light);
+        assert_eq!(cfg.appearance().ui.font_size, 18);
+
+        let legacy: LocalConfig = serde_json::from_str(r#"{"theme":"system"}"#).unwrap();
+        assert_eq!(legacy.appearance().ui.theme_mode, ThemeMode::System);
     }
 }

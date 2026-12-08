@@ -1,4 +1,8 @@
 import type {
+  AppearanceSettings,
+  FontFamily,
+} from "../domain/appearance";
+import type {
   HealthSummary,
   ModelRecommendation,
   ProviderProfile,
@@ -101,6 +105,9 @@ export interface SystemPort {
   onPtyNeedsInput(
     handler: (session: string, reason: string) => void,
   ): Promise<() => void>;
+  getAppearance(): Promise<AppearanceSettings>;
+  saveAppearance(appearance: AppearanceSettings): Promise<AppearanceSettings>;
+  listSystemFonts(): Promise<FontFamily[]>;
   getSettings(): Promise<AppSettings>;
   saveSettings(settings: AppSettings): Promise<AppSettings>;
   checkProvidersReadiness(): Promise<ProviderReadiness[]>;

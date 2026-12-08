@@ -7,6 +7,7 @@ use tauri::{Emitter, State};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_updater::UpdaterExt;
 
+use crate::application::appearance::list_system_fonts;
 use crate::application::improvement::{
     decide_proposal, evaluate_improvement_proposals, get_telemetry_overview,
     record_session_telemetry, sync_project_skills, SkillSyncReport, TelemetryOverview,
@@ -22,8 +23,8 @@ use crate::application::portfolio::{
 };
 use crate::application::ports::{
     GateRunner, MemoryStore, ProviderReadinessProbe, QuotaProbe, RunnerResolver,
-    SessionLivenessProbe, SessionLogStore, SessionRepository, SkillSyncStore, TaskImporter,
-    TaskRepository, TriageRunner, WorkspaceInspector,
+    SessionLivenessProbe, SessionLogStore, SessionRepository, SkillSyncStore, SystemFontCatalog,
+    TaskImporter, TaskRepository, TriageRunner, WorkspaceInspector,
 };
 use crate::application::quota::{
     failover_session, list_provider_quotas, profiles_with_live_quotas, record_launch_quota,
@@ -43,6 +44,7 @@ use crate::application::triage::{
     run_triage_turn, TriageSessionRequest, TriageSessionResponse, TriageUseCaseContext,
 };
 use crate::application::verification::{verify_and_complete_session, VerificationOutcome};
+use crate::domain::appearance::{AppearanceSettings, FontFamily};
 use crate::domain::memory::MemoryDocument;
 use crate::domain::project::{Project, ProjectPhase};
 use crate::domain::quota::QuotaState;
@@ -64,7 +66,8 @@ use crate::infrastructure::agents::tmux::{
     TmuxLivenessProbe,
 };
 use crate::infrastructure::agents::triage_runner::CliTriageRunner;
-use crate::infrastructure::config::{expand_user_path, LocalConfig};
+use crate::infrastructure::config::{appearance_from_json, expand_user_path, LocalConfig};
+use crate::infrastructure::fonts::SystemFonts;
 use crate::infrastructure::git::gate_runner::ShellGateRunner;
 use crate::infrastructure::importers::features_json::FeaturesJsonImporter;
 use crate::infrastructure::importers::markdown_kanban::MarkdownKanbanImporter;
@@ -96,6 +99,7 @@ pub struct AppState {
     pub pty: Arc<PtySessionManager>,
     pub gate_runner: Arc<dyn GateRunner>,
     pub skills: Arc<dyn SkillSyncStore>,
+    pub fonts: Arc<dyn SystemFontCatalog>,
     pub config: Mutex<LocalConfig>,
     pub config_path: PathBuf,
 }
@@ -120,6 +124,7 @@ impl AppState {
             pty: Arc::new(PtySessionManager::new()),
             gate_runner: Arc::new(ShellGateRunner::system()),
             skills: Arc::new(FsSkillSyncStore),
+            fonts: Arc::new(SystemFonts),
             config: Mutex::new(cfg.clone()),
             config_path: LocalConfig::default_config_path(),
         })
@@ -144,6 +149,7 @@ impl AppState {
             pty: Arc::new(PtySessionManager::new()),
             gate_runner: Arc::new(ShellGateRunner::system()),
             skills: Arc::new(FsSkillSyncStore),
+            fonts: Arc::new(SystemFonts),
             config: Mutex::new(cfg),
             config_path: temp.join("config.json"),
         }
@@ -158,9 +164,25 @@ impl AppState {
         if next.providers.is_empty() {
             return Err("at least one AI provider must remain configured".to_string());
         }
+        // Appearance has its own commands; a stale settings form must not revert it.
+        let mut current = self.config.lock().unwrap();
+        next.set_appearance(current.appearance());
         next.save_to(&self.config_path)?;
-        *self.config.lock().unwrap() = next.clone();
+        *current = next.clone();
         Ok(next)
+    }
+
+    /// Validates, persists, and returns the appearance preferences.
+    pub fn update_appearance(
+        &self,
+        appearance: &serde_json::Value,
+    ) -> Result<AppearanceSettings, String> {
+        let mut current = self.config.lock().unwrap();
+        let mut next = current.clone();
+        next.set_appearance(appearance_from_json(appearance));
+        next.save_to(&self.config_path)?;
+        *current = next;
+        Ok(current.appearance())
     }
 
     pub fn live_providers(&self, cfg: &LocalConfig) -> Vec<ProviderProfile> {
@@ -803,6 +825,24 @@ pub fn cmd_save_settings(
 }
 
 #[tauri::command]
+pub fn cmd_get_appearance(state: State<'_, AppState>) -> AppearanceSettings {
+    state.current_config().appearance()
+}
+
+#[tauri::command]
+pub fn cmd_save_appearance(
+    state: State<'_, AppState>,
+    appearance: serde_json::Value,
+) -> Result<AppearanceSettings, String> {
+    state.update_appearance(&appearance)
+}
+
+#[tauri::command]
+pub async fn cmd_list_system_fonts(state: State<'_, AppState>) -> Result<Vec<FontFamily>, String> {
+    list_system_fonts(state.fonts.as_ref())
+}
+
+#[tauri::command]
 pub fn cmd_list_quotas(state: State<'_, AppState>) -> Result<Vec<QuotaState>, String> {
     let cfg = state.current_config();
     list_provider_quotas(state.sqlite.as_ref(), &cfg.providers)
@@ -979,6 +1019,21 @@ mod tests {
         new_cfg.max_prioritized_projects = 4;
         let saved = state.update_settings(new_cfg).unwrap();
         assert_eq!(saved.max_prioritized_projects, 4);
+
+        let appearance = state
+            .update_appearance(&serde_json::json!({
+                "ui": {"themeMode": "light", "fontSize": 2},
+                "terminal": {"colorPreset": "dracula"}
+            }))
+            .unwrap();
+        assert_eq!(appearance.ui.font_size, 11);
+        // A settings form loaded before the appearance change cannot revert it.
+        let after_form_save = state.update_settings(initial_cfg.clone()).unwrap();
+        assert_eq!(after_form_save.appearance(), appearance);
+        assert_eq!(
+            LocalConfig::load_from(&state.config_path).appearance(),
+            appearance
+        );
 
         let mut invalid_cfg = initial_cfg.clone();
         invalid_cfg.providers.clear();

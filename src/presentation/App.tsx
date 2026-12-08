@@ -38,7 +38,6 @@ import {
   type VerificationOutcome,
 } from "../domain/session";
 import {
-  resolveEffectiveTheme,
   type AppSettings,
   type ProviderReadiness,
   type UpdateInfo,
@@ -47,6 +46,7 @@ import type {
   TriageSessionRequest,
   TriageSessionResponse,
 } from "../domain/triage";
+import { TerminalAppearanceContext } from "./appearanceContext";
 import { CommandPalette } from "./CommandPalette";
 import { ConductorStage } from "./ConductorStage";
 import { OrchestratorView } from "./OrchestratorView";
@@ -59,6 +59,7 @@ import {
   RegisterProjectModal,
   WorkspaceDrawer,
 } from "./WorkspaceModals";
+import { useAppearance } from "./useAppearance";
 
 interface AppProps {
   system: SystemPort;
@@ -94,9 +95,6 @@ export function App({ system }: AppProps) {
   const [readiness, setReadiness] = useState<ProviderReadiness[]>([]);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [installingUpdate, setInstallingUpdate] = useState(false);
-  const [effectiveTheme, setEffectiveTheme] = useState<"dark" | "light">(
-    "dark",
-  );
   const [registerModalOpen, setRegisterModalOpen] = useState(false);
   const [newTaskModalOpen, setNewTaskModalOpen] = useState(false);
   const [drawerProjectId, setDrawerProjectId] = useState<string | null>(null);
@@ -112,6 +110,19 @@ export function App({ system }: AppProps) {
   const [waitingBySession, setWaitingBySession] = useState<
     Record<string, string>
   >({});
+
+  const reportAppearanceError = useCallback((err: unknown) => {
+    setError(extractErrorMessage(err, "Failed to access appearance settings"));
+  }, []);
+  const {
+    appearance,
+    effectiveTheme,
+    update: updateAppearance,
+  } = useAppearance(system, reportAppearanceError);
+  const listSystemFonts = useCallback(
+    () => system.listSystemFonts(),
+    [system],
+  );
 
   const reloadAll = useCallback(async () => {
     const [nextProjects, nextTasks, nextSessions, nextQuotas, nextTelemetry] =
@@ -161,22 +172,6 @@ export function App({ system }: AppProps) {
       active = false;
     };
   }, [system]);
-
-  useEffect(() => {
-    const mode = settings?.theme ?? "dark";
-    const mq =
-      typeof window.matchMedia === "function"
-        ? window.matchMedia("(prefers-color-scheme: dark)")
-        : null;
-    const apply = () => {
-      const effective = resolveEffectiveTheme(mode, mq?.matches ?? true);
-      document.documentElement.dataset.theme = effective;
-      setEffectiveTheme(effective);
-    };
-    apply();
-    mq?.addEventListener?.("change", apply);
-    return () => mq?.removeEventListener?.("change", apply);
-  }, [settings?.theme]);
 
   useEffect(() => {
     let active = true;
@@ -817,243 +812,248 @@ export function App({ system }: AppProps) {
   ).length;
 
   return (
-    <div
-      className={
-        scope.kind === "insights" ? "kleiber-shell-wide" : "kleiber-shell"
-      }
-    >
-      <Sidebar
-        version={health?.version ?? null}
-        focused={focused}
-        parked={parked}
-        totalProjects={projects.length}
-        scope={scope}
-        decisionCount={decisionCount}
-        readyCount={readyCount}
-        pendingProposalCount={pendingProposalCount}
-        providers={health?.configured_providers ?? []}
-        quotas={quotas}
-        readiness={readiness}
-        updateInfo={updateInfo}
-        installingUpdate={installingUpdate}
-        busyKey={busyState?.key ?? null}
-        onSelectScope={(next) => {
-          setScope(next);
-          setListTab("now");
-        }}
-        onOpenCommandPalette={() => setPaletteOpen(true)}
-        onOpenRegisterProject={() => setRegisterModalOpen(true)}
-        onOpenSettings={() => setSettingsOpen(true)}
-        onInstallUpdate={() => void installAvailableUpdate()}
-        onSyncQuotas={() => void syncQuotas()}
-        onResetQuota={resetQuota}
-      />
-
-      {scope.kind === "insights" ? (
-        <OrchestratorView
-          projects={projects}
-          overview={telemetry}
-          lastBatch={lastBatch}
-          runningBatch={runningBatch}
-          onRunBatch={runBatch}
-          onAnalyzeProposals={analyzeProposals}
-          onDecideProposal={decideProposal}
+    <TerminalAppearanceContext.Provider value={appearance.terminal}>
+      <div
+        className={
+          scope.kind === "insights" ? "kleiber-shell-wide" : "kleiber-shell"
+        }
+      >
+        <Sidebar
+          version={health?.version ?? null}
+          focused={focused}
+          parked={parked}
+          totalProjects={projects.length}
+          scope={scope}
+          decisionCount={decisionCount}
+          readyCount={readyCount}
+          pendingProposalCount={pendingProposalCount}
+          providers={health?.configured_providers ?? []}
+          quotas={quotas}
+          readiness={readiness}
+          updateInfo={updateInfo}
+          installingUpdate={installingUpdate}
+          busyKey={busyState?.key ?? null}
+          onSelectScope={(next) => {
+            setScope(next);
+            setListTab("now");
+          }}
+          onOpenCommandPalette={() => setPaletteOpen(true)}
+          onOpenRegisterProject={() => setRegisterModalOpen(true)}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onInstallUpdate={() => void installAvailableUpdate()}
+          onSyncQuotas={() => void syncQuotas()}
+          onResetQuota={resetQuota}
         />
-      ) : (
-        <>
-          <TaskListPane
-            scopeTitle={scopeTitle}
-            showWorkspaceTools={Boolean(activeScopeProjectId)}
-            rhythm={rhythm}
-            tab={listTab}
-            nowRows={nowRows}
-            doneRows={doneRows}
-            activeTaskId={selectedTaskId}
-            onChangeRhythm={setRhythm}
-            onChangeTab={setListTab}
-            onSelectTask={(id) => {
-              setActiveTaskId(id);
-            }}
-            onOpenNewTask={() => setNewTaskModalOpen(true)}
-            onOpenWorkspaceDrawer={() => {
-              if (activeScopeProjectId) {
-                void openWorkspaceDrawer(activeScopeProjectId);
-              }
-            }}
-          />
 
-          <ConductorStage
-            row={activeRow}
-            launchPlan={launchPlan}
-            providers={health?.configured_providers ?? []}
-            preferredTerminal={settings?.preferredTerminal ?? "auto"}
+        {scope.kind === "insights" ? (
+          <OrchestratorView
+            projects={projects}
+            overview={telemetry}
+            lastBatch={lastBatch}
+            runningBatch={runningBatch}
+            onRunBatch={runBatch}
+            onAnalyzeProposals={analyzeProposals}
+            onDecideProposal={decideProposal}
+          />
+        ) : (
+          <>
+            <TaskListPane
+              scopeTitle={scopeTitle}
+              showWorkspaceTools={Boolean(activeScopeProjectId)}
+              rhythm={rhythm}
+              tab={listTab}
+              nowRows={nowRows}
+              doneRows={doneRows}
+              activeTaskId={selectedTaskId}
+              onChangeRhythm={setRhythm}
+              onChangeTab={setListTab}
+              onSelectTask={(id) => {
+                setActiveTaskId(id);
+              }}
+              onOpenNewTask={() => setNewTaskModalOpen(true)}
+              onOpenWorkspaceDrawer={() => {
+                if (activeScopeProjectId) {
+                  void openWorkspaceDrawer(activeScopeProjectId);
+                }
+              }}
+            />
+
+            <ConductorStage
+              row={activeRow}
+              launchPlan={launchPlan}
+              providers={health?.configured_providers ?? []}
+              preferredTerminal={settings?.preferredTerminal ?? "auto"}
+              effectiveTheme={effectiveTheme}
+              rhythm={rhythm}
+              providerOverride={providerOverride}
+              capabilitiesText={capabilitiesText}
+              launching={launching}
+              busyKey={busyState?.key ?? null}
+              busyLabel={busyState?.label ?? null}
+              sessionLogs={sessionLogs}
+              waitingForInputReason={
+                activeRow?.latestSession?.tmux_session
+                  ? (waitingBySession[activeRow.latestSession.tmux_session] ??
+                    null)
+                  : null
+              }
+              lastVerification={lastVerification}
+              onChangeProviderOverride={setProviderOverride}
+              onChangeCapabilities={setCapabilitiesText}
+              onLaunchSession={launchSession}
+              onUnblockTask={unblockTask}
+              onBlockTask={blockTask}
+              onMarkDone={markDone}
+              onVerifyGate={verifySessionGate}
+              onFailoverSession={failoverSession}
+              onOpenTmuxTerminal={openTmuxTerminal}
+              onPtyAttach={ptyAttach}
+              onPtyWrite={ptyWrite}
+              onPtyResize={ptyResize}
+              onPtyDetach={ptyDetach}
+              onOpenUrl={openExternalUrl}
+              onPtySubscribeData={ptySubscribeData}
+              onPtySubscribeExit={ptySubscribeExit}
+            onSubscribeFileDrop={subscribeFileDrop}
+              onOpenWorkspaceMemory={() => {
+                if (activeScopeProjectId) {
+                  void openWorkspaceDrawer(activeScopeProjectId);
+                }
+              }}
+            />
+          </>
+        )}
+
+        {(error || notice) && (
+          <div className="pointer-events-none fixed bottom-4 right-5 z-40 flex max-w-md flex-col gap-2">
+            {error && (
+              <div
+                role="alert"
+                className="pointer-events-auto flex items-start justify-between gap-3 rounded-[8px] border border-[var(--amber)]/40 bg-[var(--bg-emblem)] px-3.5 py-2.5 text-ui-12 text-[var(--amber)] shadow-xl"
+              >
+                <span className="leading-snug">{error}</span>
+                <button
+                  type="button"
+                  aria-label="Dismiss error"
+                  onClick={() => setError(null)}
+                  className="shrink-0 rounded px-1 text-ui-13 leading-none text-[var(--amber)]/75 transition hover:bg-[var(--bg-hover)] hover:text-[var(--amber)]"
+                >
+                  ×
+                </button>
+              </div>
+            )}
+            {notice && (
+              <div
+                role="status"
+                className="pointer-events-auto flex items-start justify-between gap-3 rounded-[8px] border border-[var(--green)]/40 bg-[var(--bg-emblem)] px-3.5 py-2.5 text-ui-12 text-[var(--green)] shadow-xl"
+              >
+                <span className="leading-snug">{notice}</span>
+                <button
+                  type="button"
+                  aria-label="Dismiss notice"
+                  onClick={() => setNotice(null)}
+                  className="shrink-0 rounded px-1 text-ui-13 leading-none text-[var(--green)]/75 transition hover:bg-[var(--bg-hover)] hover:text-[var(--green)]"
+                >
+                  ×
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {settingsOpen && settings && (
+          <SettingsModal
+            settings={settings}
+            appearance={appearance}
+            onChangeAppearance={updateAppearance}
+            onListFonts={listSystemFonts}
+            quotas={quotas}
+            readiness={readiness}
+            updateInfo={updateInfo}
+            installingUpdate={installingUpdate}
             effectiveTheme={effectiveTheme}
-            rhythm={rhythm}
-            providerOverride={providerOverride}
-            capabilitiesText={capabilitiesText}
-            launching={launching}
-            busyKey={busyState?.key ?? null}
-            busyLabel={busyState?.label ?? null}
-            sessionLogs={sessionLogs}
-            waitingForInputReason={
-              activeRow?.latestSession?.tmux_session
-                ? (waitingBySession[activeRow.latestSession.tmux_session] ??
-                  null)
-                : null
-            }
-            lastVerification={lastVerification}
-            onChangeProviderOverride={setProviderOverride}
-            onChangeCapabilities={setCapabilitiesText}
-            onLaunchSession={launchSession}
-            onUnblockTask={unblockTask}
-            onBlockTask={blockTask}
-            onMarkDone={markDone}
-            onVerifyGate={verifySessionGate}
-            onFailoverSession={failoverSession}
-            onOpenTmuxTerminal={openTmuxTerminal}
-            onPtyAttach={ptyAttach}
+            onSave={saveSettings}
+            onCalibrateQuota={calibrateQuota}
+            onRecheckReadiness={recheckReadiness}
+            onCheckUpdate={checkForUpdate}
+            onInstallUpdate={installAvailableUpdate}
+            onPtyAttachSignin={ptyAttachSignin}
             onPtyWrite={ptyWrite}
             onPtyResize={ptyResize}
             onPtyDetach={ptyDetach}
             onOpenUrl={openExternalUrl}
             onPtySubscribeData={ptySubscribeData}
             onPtySubscribeExit={ptySubscribeExit}
-          onSubscribeFileDrop={subscribeFileDrop}
-            onOpenWorkspaceMemory={() => {
-              if (activeScopeProjectId) {
-                void openWorkspaceDrawer(activeScopeProjectId);
-              }
-            }}
+            onSubscribeFileDrop={subscribeFileDrop}
+            onClose={() => setSettingsOpen(false)}
           />
-        </>
-      )}
+        )}
 
-      {(error || notice) && (
-        <div className="pointer-events-none fixed bottom-4 right-5 z-40 flex max-w-md flex-col gap-2">
-          {error && (
-            <div
-              role="alert"
-              className="pointer-events-auto flex items-start justify-between gap-3 rounded-[8px] border border-[var(--amber)]/40 bg-[var(--bg-emblem)] px-3.5 py-2.5 text-[12px] text-[var(--amber)] shadow-xl"
-            >
-              <span className="leading-snug">{error}</span>
-              <button
-                type="button"
-                aria-label="Dismiss error"
-                onClick={() => setError(null)}
-                className="shrink-0 rounded px-1 text-[13px] leading-none text-[var(--amber)]/75 transition hover:bg-[var(--bg-hover)] hover:text-[var(--amber)]"
-              >
-                ×
-              </button>
-            </div>
-          )}
-          {notice && (
-            <div
-              role="status"
-              className="pointer-events-auto flex items-start justify-between gap-3 rounded-[8px] border border-[var(--green)]/40 bg-[var(--bg-emblem)] px-3.5 py-2.5 text-[12px] text-[var(--green)] shadow-xl"
-            >
-              <span className="leading-snug">{notice}</span>
-              <button
-                type="button"
-                aria-label="Dismiss notice"
-                onClick={() => setNotice(null)}
-                className="shrink-0 rounded px-1 text-[13px] leading-none text-[var(--green)]/75 transition hover:bg-[var(--bg-hover)] hover:text-[var(--green)]"
-              >
-                ×
-              </button>
-            </div>
-          )}
-        </div>
-      )}
+        {registerModalOpen && (
+          <RegisterProjectModal
+            onRegister={registerProject}
+            onClose={() => setRegisterModalOpen(false)}
+          />
+        )}
 
-      {settingsOpen && settings && (
-        <SettingsModal
-          settings={settings}
-          quotas={quotas}
-          readiness={readiness}
-          updateInfo={updateInfo}
-          installingUpdate={installingUpdate}
-          effectiveTheme={effectiveTheme}
-          onSave={saveSettings}
-          onCalibrateQuota={calibrateQuota}
-          onRecheckReadiness={recheckReadiness}
-          onCheckUpdate={checkForUpdate}
-          onInstallUpdate={installAvailableUpdate}
-          onPtyAttachSignin={ptyAttachSignin}
-          onPtyWrite={ptyWrite}
-          onPtyResize={ptyResize}
-          onPtyDetach={ptyDetach}
-          onOpenUrl={openExternalUrl}
-          onPtySubscribeData={ptySubscribeData}
-          onPtySubscribeExit={ptySubscribeExit}
-          onSubscribeFileDrop={subscribeFileDrop}
-          onClose={() => setSettingsOpen(false)}
-        />
-      )}
+        {newTaskModalOpen && (
+          <NewTaskModal
+            projects={projects}
+            providers={health?.configured_providers ?? []}
+            defaultProjectId={activeScopeProjectId ?? ""}
+            onCreate={createTask}
+            onTriageTurn={triageTaskTurn}
+            onStartScopedTask={startSpecificTask}
+            onClose={() => setNewTaskModalOpen(false)}
+          />
+        )}
 
-      {registerModalOpen && (
-        <RegisterProjectModal
-          onRegister={registerProject}
-          onClose={() => setRegisterModalOpen(false)}
-        />
-      )}
+        {drawerProject && (
+          <WorkspaceDrawer
+            project={drawerProject}
+            memory={memory}
+            onChangePhase={changePhase}
+            onBootstrapMemory={bootstrapMemory}
+            onSaveMemory={saveMemory}
+            onExportKanban={exportKanban}
+            onSyncSkills={syncSkills}
+            onImportTasks={importTasks}
+            onClose={() => setDrawerProjectId(null)}
+          />
+        )}
 
-      {newTaskModalOpen && (
-        <NewTaskModal
-          projects={projects}
-          providers={health?.configured_providers ?? []}
-          defaultProjectId={activeScopeProjectId ?? ""}
-          onCreate={createTask}
-          onTriageTurn={triageTaskTurn}
-          onStartScopedTask={startSpecificTask}
-          onClose={() => setNewTaskModalOpen(false)}
-        />
-      )}
-
-      {drawerProject && (
-        <WorkspaceDrawer
-          project={drawerProject}
-          memory={memory}
-          onChangePhase={changePhase}
-          onBootstrapMemory={bootstrapMemory}
-          onSaveMemory={saveMemory}
-          onExportKanban={exportKanban}
-          onSyncSkills={syncSkills}
-          onImportTasks={importTasks}
-          onClose={() => setDrawerProjectId(null)}
-        />
-      )}
-
-      {busyState && (
-        <div
-          data-testid="busy-overlay"
-          role="status"
-          aria-live="polite"
-          aria-busy="true"
-          className="fixed inset-0 z-50 flex cursor-wait items-center justify-center bg-black/25 backdrop-blur-[1px]"
-        >
-          <div className="flex items-center gap-3 rounded-[10px] border border-[var(--border-hover)] bg-[var(--bg-emblem)] px-5 py-3.5 shadow-2xl">
-            <span className="text-[var(--blue)]">
-              <Spinner size="md" />
-            </span>
-            <div>
-              <p className="text-[13px] font-semibold text-[var(--ink-primary)]">
-                {busyState.label}
-              </p>
-              <p className="text-[11px] text-[var(--ink-muted)]">
-                Please wait until the operation finishes.
-              </p>
+        {busyState && (
+          <div
+            data-testid="busy-overlay"
+            role="status"
+            aria-live="polite"
+            aria-busy="true"
+            className="fixed inset-0 z-50 flex cursor-wait items-center justify-center bg-black/25 backdrop-blur-[1px]"
+          >
+            <div className="flex items-center gap-3 rounded-[10px] border border-[var(--border-hover)] bg-[var(--bg-emblem)] px-5 py-3.5 shadow-2xl">
+              <span className="text-[var(--blue)]">
+                <Spinner size="md" />
+              </span>
+              <div>
+                <p className="text-ui-13 font-semibold text-[var(--ink-primary)]">
+                  {busyState.label}
+                </p>
+                <p className="text-ui-11 text-[var(--ink-muted)]">
+                  Please wait until the operation finishes.
+                </p>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {paletteOpen && (
-        <CommandPalette
-          items={buildPaletteItems(projects, tasks, sessions)}
-          onSelect={handlePaletteSelect}
-          onClose={() => setPaletteOpen(false)}
-        />
-      )}
-    </div>
+        {paletteOpen && (
+          <CommandPalette
+            items={buildPaletteItems(projects, tasks, sessions)}
+            onSelect={handlePaletteSelect}
+            onClose={() => setPaletteOpen(false)}
+          />
+        )}
+      </div>
+    </TerminalAppearanceContext.Provider>
   );
 }

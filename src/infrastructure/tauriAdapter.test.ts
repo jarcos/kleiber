@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { TauriSystemAdapter } from "./tauriAdapter";
+import { DEFAULT_APPEARANCE } from "../domain/appearance";
 import type { HealthSummary, ModelRecommendation } from "../domain/health";
 
 describe("TauriSystemAdapter", () => {
@@ -118,6 +119,9 @@ describe("TauriSystemAdapter", () => {
       "kleiber-s1",
       "Approval required",
     );
+    await adapter.getAppearance();
+    await adapter.saveAppearance(DEFAULT_APPEARANCE);
+    await adapter.listSystemFonts();
     await adapter.getSettings();
     await adapter.saveSettings({
       dataDir: "~/.kleiber",
@@ -175,6 +179,9 @@ describe("TauriSystemAdapter", () => {
       "cmd_pty_write",
       "cmd_pty_resize",
       "cmd_pty_detach",
+      "cmd_get_appearance",
+      "cmd_save_appearance",
+      "cmd_list_system_fonts",
       "cmd_get_settings",
       "cmd_save_settings",
       "cmd_check_providers_readiness",

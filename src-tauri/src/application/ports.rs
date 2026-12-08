@@ -1,3 +1,4 @@
+use crate::domain::appearance::FontFamily;
 use crate::domain::gate::GateEvaluation;
 use crate::domain::memory::WorkspaceSnapshot;
 use crate::domain::project::{Project, ProjectKind};
@@ -7,6 +8,11 @@ use crate::domain::routing::{ModelRecommendation, ProviderKind, ProviderProfile}
 use crate::domain::session::{ExecutionMode, SessionLogEntry, SessionRecord, SessionStatus};
 use crate::domain::task::{NewTaskInput, Task};
 use crate::domain::telemetry::{ImprovementProposal, TelemetryRecord};
+
+/// Narrow port over the operating system's installed fonts (one entry per face or family).
+pub trait SystemFontCatalog: Send + Sync {
+    fn installed_faces(&self) -> Result<Vec<FontFamily>, String>;
+}
 
 /// Narrow persistence port for the project portfolio.
 pub trait ProjectRepository: Send + Sync {

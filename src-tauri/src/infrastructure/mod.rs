@@ -1,5 +1,6 @@
 pub mod agents;
 pub mod config;
+pub mod fonts;
 pub mod git;
 pub mod importers;
 pub mod logs;

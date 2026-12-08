@@ -62,13 +62,13 @@ export function RegisterProjectModal({
         className="w-full max-w-md space-y-3 rounded-[10px] border border-[var(--border-hover)] bg-[var(--bg-emblem)] p-5 shadow-2xl"
       >
         <div className="flex items-center justify-between">
-          <h2 className="text-[13.5px] font-semibold text-[var(--ink-primary)]">
+          <h2 className="text-ui-13h font-semibold text-[var(--ink-primary)]">
             Register Workspace
           </h2>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2 py-0.5 text-[11px] text-[var(--ink-body)] hover:text-[var(--ink-primary)]"
+            className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2 py-0.5 text-ui-11 text-[var(--ink-body)] hover:text-[var(--ink-primary)]"
           >
             Esc
           </button>
@@ -79,14 +79,14 @@ export function RegisterProjectModal({
           placeholder="Workspace name"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-3 py-2 text-[13px] text-[var(--ink-primary)] placeholder-[var(--ink-ghost)] focus:border-[var(--border-hover)] focus:outline-none"
+          className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-3 py-2 text-ui-13 text-[var(--ink-primary)] placeholder-[var(--ink-ghost)] focus:border-[var(--border-hover)] focus:outline-none"
         />
         <input
           type="text"
           placeholder="~/Projects/my-app"
           value={path}
           onChange={(e) => setPath(e.target.value)}
-          className="kleiber-mono w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-3 py-2 text-[12px] text-[var(--ink-primary)] placeholder-[var(--ink-ghost)] focus:border-[var(--border-hover)] focus:outline-none"
+          className="kleiber-mono w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-3 py-2 text-ui-12 text-[var(--ink-primary)] placeholder-[var(--ink-ghost)] focus:border-[var(--border-hover)] focus:outline-none"
         />
 
         <div className="grid grid-cols-2 gap-2">
@@ -94,7 +94,7 @@ export function RegisterProjectModal({
             aria-label="Workspace kind"
             value={kind}
             onChange={(e) => setKind(e.target.value as ProjectKind)}
-            className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-2 text-[12px] text-[var(--ink-secondary)]"
+            className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-2 text-ui-12 text-[var(--ink-secondary)]"
           >
             <option value="git_repository">Git Repository</option>
             <option value="non_code_workspace">Non-Code Workspace</option>
@@ -103,7 +103,7 @@ export function RegisterProjectModal({
             aria-label="Initial phase"
             value={phase}
             onChange={(e) => setPhase(e.target.value as ProjectPhase)}
-            className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-2 text-[12px] text-[var(--ink-secondary)]"
+            className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-2 text-ui-12 text-[var(--ink-secondary)]"
           >
             {PROJECT_PHASES.map((p) => (
               <option key={p} value={p}>
@@ -117,13 +117,13 @@ export function RegisterProjectModal({
           <button
             type="button"
             onClick={onClose}
-            className="h-[30px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-[12px] text-[var(--ink-secondary)]"
+            className="h-[30px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-ui-12 text-[var(--ink-secondary)]"
           >
             Cancel
           </button>
           <button
             type="submit"
-            className="h-[30px] rounded-[5px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-ink)] hover:bg-[var(--btn-primary-hover)]"
+            className="h-[30px] rounded-[5px] bg-[var(--btn-primary-bg)] px-3 text-ui-12 font-medium text-[var(--btn-primary-ink)] hover:bg-[var(--btn-primary-hover)]"
           >
             Add workspace
           </button>
@@ -220,10 +220,10 @@ export function NewTaskModal({
       <div className="mb-12 w-full max-w-xl space-y-4 rounded-[10px] border border-[var(--border-hover)] bg-[var(--bg-emblem)] p-5 shadow-2xl">
         <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] pb-3">
           <div>
-            <h2 className="text-[14px] font-semibold text-[var(--ink-primary)]">
+            <h2 className="text-ui-14 font-semibold text-[var(--ink-primary)]">
               Task Scoping Session
             </h2>
-            <p className="text-[11px] text-[var(--ink-muted)]">
+            <p className="text-ui-11 text-[var(--ink-muted)]">
               Purpose: scope &amp; register a task with project context — does
               not start coding unless you ask.
             </p>
@@ -237,7 +237,7 @@ export function NewTaskModal({
               <button
                 type="button"
                 onClick={() => setEntryMode("agent")}
-                className={`rounded-[3px] px-2 py-0.5 text-[11px] font-medium ${
+                className={`rounded-[3px] px-2 py-0.5 text-ui-11 font-medium ${
                   entryMode === "agent"
                     ? "bg-[var(--bg-active-row)] text-[var(--ink-primary)]"
                     : "text-[var(--ink-muted)]"
@@ -248,7 +248,7 @@ export function NewTaskModal({
               <button
                 type="button"
                 onClick={() => setEntryMode("manual")}
-                className={`rounded-[3px] px-2 py-0.5 text-[11px] font-medium ${
+                className={`rounded-[3px] px-2 py-0.5 text-ui-11 font-medium ${
                   entryMode === "manual"
                     ? "bg-[var(--bg-active-row)] text-[var(--ink-primary)]"
                     : "text-[var(--ink-muted)]"
@@ -260,7 +260,7 @@ export function NewTaskModal({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2 py-0.5 text-[11px] text-[var(--ink-body)] hover:text-[var(--ink-primary)]"
+              className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2 py-0.5 text-ui-11 text-[var(--ink-body)] hover:text-[var(--ink-primary)]"
             >
               Esc
             </button>
@@ -273,7 +273,7 @@ export function NewTaskModal({
             value={projectId}
             disabled={Boolean(scopedResult)}
             onChange={(e) => setProjectId(e.target.value)}
-            className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-2 text-[12px] text-[var(--ink-secondary)] disabled:opacity-60"
+            className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-2 text-ui-12 text-[var(--ink-secondary)] disabled:opacity-60"
           >
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
@@ -287,7 +287,7 @@ export function NewTaskModal({
               aria-label="Scoping provider"
               value={providerOverride}
               onChange={(e) => setProviderOverride(e.target.value)}
-              className="kleiber-mono rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-2 text-[11.5px] text-[var(--ink-secondary)]"
+              className="kleiber-mono rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-2 text-ui-11h text-[var(--ink-secondary)]"
             >
               <option value="">Auto: fastest available provider</option>
               {providers
@@ -306,7 +306,7 @@ export function NewTaskModal({
             {scopedResult && (
               <div className="space-y-2.5 rounded-[8px] border border-[var(--border)] border-l-2 border-l-[var(--green)] bg-[var(--bg-window)] p-3.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold text-[var(--green)]">
+                  <span className="text-ui-11 font-semibold text-[var(--green)]">
                     {scopedResult.created
                       ? "Task created on board"
                       : "Task refined on board"}{" "}
@@ -315,19 +315,19 @@ export function NewTaskModal({
                       (c) => c.status === scopedResult.task.status,
                     )?.title ?? scopedResult.task.status}
                   </span>
-                  <span className="kleiber-mono text-[10px] text-[var(--ink-muted)]">
+                  <span className="kleiber-mono text-ui-10 text-[var(--ink-muted)]">
                     {scopedResult.provider_name.split(" (")[0]} ·{" "}
                     {scopedResult.model}
                   </span>
                 </div>
-                <p className="text-[13px] font-semibold text-[var(--ink-primary)]">
+                <p className="text-ui-13 font-semibold text-[var(--ink-primary)]">
                   {scopedResult.task.title}
                 </p>
-                <p className="text-[12px] leading-relaxed text-[var(--ink-secondary)]">
+                <p className="text-ui-12 leading-relaxed text-[var(--ink-secondary)]">
                   {scopedResult.assistant_reply}
                 </p>
                 {scopedResult.follow_up_questions.length > 0 && (
-                  <ul className="space-y-1 border-t border-[var(--border-subtle)] pt-2 text-[11.5px] text-[var(--ink-body)]">
+                  <ul className="space-y-1 border-t border-[var(--border-subtle)] pt-2 text-ui-11h text-[var(--ink-body)]">
                     {scopedResult.follow_up_questions.map((q, idx) => (
                       <li key={idx}>• {q}</li>
                     ))}
@@ -347,7 +347,7 @@ export function NewTaskModal({
                 }
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
-                className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-3 py-2 text-[13px] text-[var(--ink-primary)] placeholder-[var(--ink-ghost)] focus:border-[var(--border-hover)] focus:outline-none"
+                className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-3 py-2 text-ui-13 text-[var(--ink-primary)] placeholder-[var(--ink-ghost)] focus:border-[var(--border-hover)] focus:outline-none"
               />
 
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -356,7 +356,7 @@ export function NewTaskModal({
                     <button
                       type="button"
                       onClick={onClose}
-                      className="h-[30px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-[12px] text-[var(--ink-primary)]"
+                      className="h-[30px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-ui-12 text-[var(--ink-primary)]"
                     >
                       Close Session
                     </button>
@@ -367,7 +367,7 @@ export function NewTaskModal({
                           onClose();
                           await onStartScopedTask(scopedResult.task.id);
                         }}
-                        className="h-[30px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-3 text-[12px] text-[var(--blue)] hover:border-[var(--border-hover)]"
+                        className="h-[30px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-3 text-ui-12 text-[var(--blue)] hover:border-[var(--border-hover)]"
                       >
                         Start Implementing Now
                       </button>
@@ -377,7 +377,7 @@ export function NewTaskModal({
                   <button
                     type="button"
                     onClick={onClose}
-                    className="h-[30px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-[12px] text-[var(--ink-secondary)]"
+                    className="h-[30px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-ui-12 text-[var(--ink-secondary)]"
                   >
                     Cancel
                   </button>
@@ -386,7 +386,7 @@ export function NewTaskModal({
                 <button
                   type="submit"
                   disabled={scoping || !prompt.trim()}
-                  className="h-[30px] rounded-[5px] bg-[var(--btn-primary-bg)] px-3.5 text-[12px] font-medium text-[var(--btn-primary-ink)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-40"
+                  className="h-[30px] rounded-[5px] bg-[var(--btn-primary-bg)] px-3.5 text-ui-12 font-medium text-[var(--btn-primary-ink)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-40"
                 >
                   {scoping
                     ? "Scoping with agent..."
@@ -404,7 +404,7 @@ export function NewTaskModal({
               placeholder="Task title..."
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-3 py-2 text-[13px] text-[var(--ink-primary)] placeholder-[var(--ink-ghost)] focus:border-[var(--border-hover)] focus:outline-none"
+              className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-3 py-2 text-ui-13 text-[var(--ink-primary)] placeholder-[var(--ink-ghost)] focus:border-[var(--border-hover)] focus:outline-none"
             />
 
             <textarea
@@ -412,7 +412,7 @@ export function NewTaskModal({
               placeholder="Optional specification or acceptance criteria..."
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-3 py-2 text-[12px] text-[var(--ink-secondary)] placeholder-[var(--ink-ghost)] focus:border-[var(--border-hover)] focus:outline-none"
+              className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-3 py-2 text-ui-12 text-[var(--ink-secondary)] placeholder-[var(--ink-ghost)] focus:border-[var(--border-hover)] focus:outline-none"
             />
 
             <div className="grid grid-cols-2 gap-2">
@@ -420,7 +420,7 @@ export function NewTaskModal({
                 aria-label="Task priority"
                 value={priority}
                 onChange={(e) => setPriority(e.target.value as TaskPriority)}
-                className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-2 text-[12px] text-[var(--ink-secondary)]"
+                className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-2 text-ui-12 text-[var(--ink-secondary)]"
               >
                 <option value="high">High priority</option>
                 <option value="medium">Medium priority</option>
@@ -432,7 +432,7 @@ export function NewTaskModal({
                 onChange={(e) =>
                   setComplexity(e.target.value as TaskComplexity)
                 }
-                className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-2 text-[12px] text-[var(--ink-secondary)]"
+                className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-2 text-ui-12 text-[var(--ink-secondary)]"
               >
                 <option value="light">Light tier</option>
                 <option value="standard">Standard tier</option>
@@ -444,13 +444,13 @@ export function NewTaskModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="h-[30px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-[12px] text-[var(--ink-secondary)]"
+                className="h-[30px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-ui-12 text-[var(--ink-secondary)]"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="h-[30px] rounded-[5px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-ink)] hover:bg-[var(--btn-primary-hover)]"
+                className="h-[30px] rounded-[5px] bg-[var(--btn-primary-bg)] px-3 text-ui-12 font-medium text-[var(--btn-primary-ink)] hover:bg-[var(--btn-primary-hover)]"
               >
                 Create task
               </button>
@@ -517,24 +517,24 @@ export function WorkspaceDrawer({
       <div className="flex h-full w-full max-w-xl flex-col overflow-y-auto border-l border-[var(--border)] bg-[var(--bg-sidebar)] p-5 shadow-2xl">
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3.5">
           <div>
-            <h2 className="text-[14px] font-semibold text-[var(--ink-primary)]">
+            <h2 className="text-ui-14 font-semibold text-[var(--ink-primary)]">
               {project.name}
             </h2>
-            <p className="kleiber-mono mt-0.5 text-[11px] text-[var(--ink-muted)]">
+            <p className="kleiber-mono mt-0.5 text-ui-11 text-[var(--ink-muted)]">
               {projectKindLabel(project.kind)} · {project.relative_path}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2.5 py-1 text-[11px] text-[var(--ink-secondary)] hover:border-[var(--border-hover)]"
+            className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2.5 py-1 text-ui-11 text-[var(--ink-secondary)] hover:border-[var(--border-hover)]"
           >
             Close
           </button>
         </div>
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-          <label className="flex items-center gap-2 text-[12px] text-[var(--ink-body)]">
+          <label className="flex items-center gap-2 text-ui-12 text-[var(--ink-body)]">
             Focus Phase
             <select
               aria-label={`Phase of ${project.name}`}
@@ -542,7 +542,7 @@ export function WorkspaceDrawer({
               onChange={(e) =>
                 onChangePhase(project.id, e.target.value as ProjectPhase)
               }
-              className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1 text-[12px] text-[var(--ink-primary)]"
+              className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1 text-ui-12 text-[var(--ink-primary)]"
             >
               {PROJECT_PHASES.map((p) => (
                 <option key={p} value={p}>
@@ -556,14 +556,14 @@ export function WorkspaceDrawer({
             <button
               type="button"
               onClick={() => onSyncSkills(project.id)}
-              className="h-[28px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-2.5 text-[11.5px] text-[var(--ink-secondary)] hover:border-[var(--border-hover)]"
+              className="h-[28px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-2.5 text-ui-11h text-[var(--ink-secondary)] hover:border-[var(--border-hover)]"
             >
               Sync SKILL.md
             </button>
             <button
               type="button"
               onClick={() => onExportKanban(project.id)}
-              className="h-[28px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-2.5 text-[11.5px] text-[var(--ink-secondary)] hover:border-[var(--border-hover)]"
+              className="h-[28px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-2.5 text-ui-11h text-[var(--ink-secondary)] hover:border-[var(--border-hover)]"
             >
               Export kanban.md
             </button>
@@ -572,12 +572,12 @@ export function WorkspaceDrawer({
 
         <div className="mt-5 flex flex-1 flex-col gap-2">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-medium uppercase tracking-[0.4px] text-[var(--ink-muted)]">
+            <span className="text-ui-11 font-medium uppercase tracking-[0.4px] text-[var(--ink-muted)]">
               Shared Markdown Memory (MEMORY.md · L0)
             </span>
             {memory && (
               <span
-                className={`kleiber-mono text-[10.5px] ${
+                className={`kleiber-mono text-ui-10h ${
                   memory.exceeds_l0_limit
                     ? "text-[var(--amber)]"
                     : "text-[var(--green)]"
@@ -593,7 +593,7 @@ export function WorkspaceDrawer({
             rows={14}
             value={editorValue}
             onChange={(e) => setDraft(e.target.value)}
-            className="kleiber-mono w-full flex-1 rounded-[8px] border border-[var(--border)] bg-[var(--bg-window)] p-3 text-[11.5px] leading-relaxed text-[var(--ink-primary)] focus:border-[var(--border-hover)] focus:outline-none"
+            className="kleiber-mono w-full flex-1 rounded-[8px] border border-[var(--border)] bg-[var(--bg-window)] p-3 text-ui-11h leading-relaxed text-[var(--ink-primary)] focus:border-[var(--border-hover)] focus:outline-none"
           />
 
           <div className="flex justify-end gap-2">
@@ -603,14 +603,14 @@ export function WorkspaceDrawer({
                 await onBootstrapMemory(project.id);
                 setDraft(null);
               }}
-              className="h-[30px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-[12px] text-[var(--ink-secondary)] hover:border-[var(--border-hover)]"
+              className="h-[30px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-ui-12 text-[var(--ink-secondary)] hover:border-[var(--border-hover)]"
             >
               Auto-fill from repo
             </button>
             <button
               type="button"
               onClick={handleSave}
-              className="h-[30px] rounded-[5px] bg-[var(--btn-primary-bg)] px-3.5 text-[12px] font-medium text-[var(--btn-primary-ink)] hover:bg-[var(--btn-primary-hover)]"
+              className="h-[30px] rounded-[5px] bg-[var(--btn-primary-bg)] px-3.5 text-ui-12 font-medium text-[var(--btn-primary-ink)] hover:bg-[var(--btn-primary-hover)]"
             >
               Save MEMORY.md
             </button>
@@ -621,7 +621,7 @@ export function WorkspaceDrawer({
           onSubmit={handleImport}
           className="mt-5 space-y-2 border-t border-[var(--border-subtle)] pt-4"
         >
-          <span className="text-[11px] font-medium uppercase tracking-[0.4px] text-[var(--ink-muted)]">
+          <span className="text-ui-11 font-medium uppercase tracking-[0.4px] text-[var(--ink-muted)]">
             One-Shot Import into {project.name}
           </span>
           <div className="flex flex-wrap gap-2">
@@ -631,7 +631,7 @@ export function WorkspaceDrawer({
               onChange={(e) =>
                 setImportFormat(e.target.value as ImportFormat)
               }
-              className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1.5 text-[11.5px] text-[var(--ink-secondary)]"
+              className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1.5 text-ui-11h text-[var(--ink-secondary)]"
             >
               <option value="features_json">FEATURES.json</option>
               <option value="markdown_kanban">Markdown Kanban</option>
@@ -641,11 +641,11 @@ export function WorkspaceDrawer({
               placeholder="~/Projects/demo/FEATURES.json"
               value={importPath}
               onChange={(e) => setImportPath(e.target.value)}
-              className="kleiber-mono flex-1 rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1.5 text-[11.5px] text-[var(--ink-primary)] placeholder-[var(--ink-ghost)]"
+              className="kleiber-mono flex-1 rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1.5 text-ui-11h text-[var(--ink-primary)] placeholder-[var(--ink-ghost)]"
             />
             <button
               type="submit"
-              className="h-[30px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-[12px] text-[var(--ink-primary)] hover:border-[var(--border-hover)]"
+              className="h-[30px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-ui-12 text-[var(--ink-primary)] hover:border-[var(--border-hover)]"
             >
               Import
             </button>

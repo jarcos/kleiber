@@ -1,6 +1,20 @@
 @import "tailwindcss";
 @import "@xterm/xterm/css/xterm.css";
 
+/* UI text sizes scale with the appearance setting. */
+@theme inline {
+  --text-ui-9h: calc(9.5px * var(--ui-font-scale, 1));
+  --text-ui-10: calc(10px * var(--ui-font-scale, 1));
+  --text-ui-10h: calc(10.5px * var(--ui-font-scale, 1));
+  --text-ui-11: calc(11px * var(--ui-font-scale, 1));
+  --text-ui-11h: calc(11.5px * var(--ui-font-scale, 1));
+  --text-ui-12: calc(12px * var(--ui-font-scale, 1));
+  --text-ui-12h: calc(12.5px * var(--ui-font-scale, 1));
+  --text-ui-13: calc(13px * var(--ui-font-scale, 1));
+  --text-ui-13h: calc(13.5px * var(--ui-font-scale, 1));
+  --text-ui-14: calc(14px * var(--ui-font-scale, 1));
+}
+
 :root,
 [data-theme="dark"] {
   --bg-outer: #111111;
@@ -86,7 +100,7 @@ body,
   background: var(--bg-outer);
   color: var(--ink-primary);
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-font-scale, 1));
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
@@ -120,18 +134,18 @@ body,
   height: 100%;
   width: 100%;
   overflow: hidden;
-  background: var(--bg-window);
+  background: var(--term-bg, var(--bg-window));
 }
 
 .kleiber-xterm-host .xterm {
   height: 100%;
   padding: 0;
-  background: var(--bg-window);
+  background: var(--term-bg, var(--bg-window));
 }
 
 .kleiber-xterm-host .xterm-viewport {
   overflow-y: auto !important;
-  background-color: var(--bg-window) !important;
+  background-color: var(--term-bg, var(--bg-window)) !important;
 }
 
 @keyframes kleiberRowIn {

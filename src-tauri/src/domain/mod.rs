@@ -1,3 +1,4 @@
+pub mod appearance;
 pub mod context_pack;
 pub mod gate;
 pub mod handoff;

@@ -1,3 +1,4 @@
+import type { AppearanceSettings, FontFamily } from "../domain/appearance";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview, type DragDropEvent } from "@tauri-apps/api/webview";
@@ -288,6 +289,18 @@ export class TauriSystemAdapter implements SystemPort {
       "pty-needs-input",
       (payload) => handler(payload.session, payload.reason),
     );
+  }
+
+  getAppearance(): Promise<AppearanceSettings> {
+    return this.call<AppearanceSettings>("cmd_get_appearance");
+  }
+
+  saveAppearance(appearance: AppearanceSettings): Promise<AppearanceSettings> {
+    return this.call<AppearanceSettings>("cmd_save_appearance", { appearance });
+  }
+
+  listSystemFonts(): Promise<FontFamily[]> {
+    return this.call<FontFamily[]>("cmd_list_system_fonts");
   }
 
   getSettings(): Promise<AppSettings> {

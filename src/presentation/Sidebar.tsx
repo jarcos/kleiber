@@ -82,11 +82,11 @@ export function Sidebar({
             </svg>
           </div>
           <div>
-            <h1 className="text-[13.5px] font-semibold leading-none tracking-[-0.2px] text-[var(--ink-primary)]">
+            <h1 className="text-ui-13h font-semibold leading-none tracking-[-0.2px] text-[var(--ink-primary)]">
               Kleiber
             </h1>
             {version && (
-              <p className="mt-0.5 text-[10px] text-[var(--ink-muted)]">
+              <p className="mt-0.5 text-ui-10 text-[var(--ink-muted)]">
                 v{version} · MIT
               </p>
             )}
@@ -96,7 +96,7 @@ export function Sidebar({
           type="button"
           onClick={onOpenCommandPalette}
           title="Command Palette (⌘K)"
-          className="kleiber-mono inline-flex items-center gap-1 rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2 py-0.5 text-[10.5px] text-[var(--ink-body)] transition hover:border-[var(--border-hover)] hover:text-[var(--ink-primary)]"
+          className="kleiber-mono inline-flex items-center gap-1 rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2 py-0.5 text-ui-10h text-[var(--ink-body)] transition hover:border-[var(--border-hover)] hover:text-[var(--ink-primary)]"
         >
           ⌘K
         </button>
@@ -104,10 +104,10 @@ export function Sidebar({
 
       <div className="flex-1 overflow-y-auto pr-0.5">
         <div className="mt-2">
-          <div className="flex items-center justify-between px-2 pb-1.5 text-[10.5px] font-medium uppercase tracking-[0.4px] text-[var(--ink-muted)]">
+          <div className="flex items-center justify-between px-2 pb-1.5 text-ui-10h font-medium uppercase tracking-[0.4px] text-[var(--ink-muted)]">
             <span>Focus</span>
             <div className="flex items-center gap-1.5">
-              <span className="kleiber-mono text-[10.5px]">
+              <span className="kleiber-mono text-ui-10h">
                 {focused.length} / {totalProjects}
               </span>
               <button
@@ -135,7 +135,7 @@ export function Sidebar({
                       projectId: item.project.id,
                     })
                   }
-                  className={`flex w-full items-center justify-between rounded-[6px] border px-2 py-[7px] text-left text-[12.5px] font-medium transition ${
+                  className={`flex w-full items-center justify-between rounded-[6px] border px-2 py-[7px] text-left text-ui-12h font-medium transition ${
                     active
                       ? "border-[var(--border)] bg-[var(--bg-active-sidebar)] text-[var(--ink-primary)]"
                       : "border-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)]"
@@ -148,7 +148,7 @@ export function Sidebar({
                     <span className="truncate">{item.project.name}</span>
                   </span>
                   <span
-                    className={`kleiber-mono text-[10.5px] ${
+                    className={`kleiber-mono text-ui-10h ${
                       item.blockedCount > 0
                         ? "text-[var(--amber)]"
                         : "text-[var(--ink-muted)]"
@@ -166,9 +166,9 @@ export function Sidebar({
               <button
                 type="button"
                 onClick={() => setShowParked((prev) => !prev)}
-                className="flex w-full items-center gap-1.5 rounded-[6px] px-2 py-1.5 text-[11.5px] text-[var(--ink-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--ink-secondary)]"
+                className="flex w-full items-center gap-1.5 rounded-[6px] px-2 py-1.5 text-ui-11h text-[var(--ink-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--ink-secondary)]"
               >
-                <span className="text-[10px]">{showParked ? "▾" : "▸"}</span>
+                <span className="text-ui-10">{showParked ? "▾" : "▸"}</span>
                 <span>{parked.length} parked workspaces</span>
               </button>
               {showParked && (
@@ -185,7 +185,7 @@ export function Sidebar({
                             projectId: item.project.id,
                           })
                         }
-                        className={`flex w-full items-center justify-between rounded-[6px] border px-2 py-1.5 text-left text-[12px] transition ${
+                        className={`flex w-full items-center justify-between rounded-[6px] border px-2 py-1.5 text-left text-ui-12 transition ${
                           active
                             ? "border-[var(--border)] bg-[var(--bg-active-sidebar)] text-[var(--ink-primary)]"
                             : "border-transparent text-[var(--ink-body)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)]"
@@ -197,7 +197,7 @@ export function Sidebar({
                           />
                           <span className="truncate">{item.project.name}</span>
                         </span>
-                        <span className="kleiber-mono text-[10px] text-[var(--ink-muted)]">
+                        <span className="kleiber-mono text-ui-10 text-[var(--ink-muted)]">
                           {item.openCount}
                         </span>
                       </button>
@@ -210,14 +210,14 @@ export function Sidebar({
         </div>
 
         <div className="mt-4">
-          <div className="px-2 pb-1.5 text-[10.5px] font-medium uppercase tracking-[0.4px] text-[var(--ink-muted)]">
+          <div className="px-2 pb-1.5 text-ui-10h font-medium uppercase tracking-[0.4px] text-[var(--ink-muted)]">
             Attention
           </div>
           <div className="flex flex-col gap-0.5">
             <button
               type="button"
               onClick={() => onSelectScope({ kind: "decisions" })}
-              className={`flex w-full items-center justify-between rounded-[6px] border px-2 py-[7px] text-left text-[12.5px] font-medium transition ${
+              className={`flex w-full items-center justify-between rounded-[6px] border px-2 py-[7px] text-left text-ui-12h font-medium transition ${
                 scope.kind === "decisions"
                   ? "border-[var(--border)] bg-[var(--bg-active-sidebar)] text-[var(--ink-primary)]"
                   : "border-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]"
@@ -227,7 +227,7 @@ export function Sidebar({
                 <span className="h-[7px] w-[7px] rounded-full bg-[var(--amber)]" />
                 Decisions
               </span>
-              <span className="kleiber-mono text-[10.5px] text-[var(--amber)]">
+              <span className="kleiber-mono text-ui-10h text-[var(--amber)]">
                 {decisionCount}
               </span>
             </button>
@@ -235,7 +235,7 @@ export function Sidebar({
             <button
               type="button"
               onClick={() => onSelectScope({ kind: "ready" })}
-              className={`flex w-full items-center justify-between rounded-[6px] border px-2 py-[7px] text-left text-[12.5px] font-medium transition ${
+              className={`flex w-full items-center justify-between rounded-[6px] border px-2 py-[7px] text-left text-ui-12h font-medium transition ${
                 scope.kind === "ready"
                   ? "border-[var(--border)] bg-[var(--bg-active-sidebar)] text-[var(--ink-primary)]"
                   : "border-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]"
@@ -245,7 +245,7 @@ export function Sidebar({
                 <span className="h-[7px] w-[7px] rounded-full bg-[var(--blue)]" />
                 Ready Queue
               </span>
-              <span className="kleiber-mono text-[10.5px] text-[var(--ink-muted)]">
+              <span className="kleiber-mono text-ui-10h text-[var(--ink-muted)]">
                 {readyCount}
               </span>
             </button>
@@ -253,7 +253,7 @@ export function Sidebar({
             <button
               type="button"
               onClick={() => onSelectScope({ kind: "insights" })}
-              className={`flex w-full items-center justify-between rounded-[6px] border px-2 py-[7px] text-left text-[12.5px] font-medium transition ${
+              className={`flex w-full items-center justify-between rounded-[6px] border px-2 py-[7px] text-left text-ui-12h font-medium transition ${
                 scope.kind === "insights"
                   ? "border-[var(--border)] bg-[var(--bg-active-sidebar)] text-[var(--ink-primary)]"
                   : "border-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]"
@@ -263,7 +263,7 @@ export function Sidebar({
                 <span className="h-[7px] w-[7px] rounded-full bg-[var(--purple)]" />
                 Orchestrator &amp; Insights
               </span>
-              <span className="kleiber-mono text-[10.5px] text-[var(--ink-muted)]">
+              <span className="kleiber-mono text-ui-10h text-[var(--ink-muted)]">
                 {pendingProposalCount}
               </span>
             </button>
@@ -272,7 +272,7 @@ export function Sidebar({
       </div>
 
       <div className="mt-auto border-t border-[var(--border-subtle)] pt-3">
-        <div className="flex items-center justify-between px-2 pb-1 text-[10.5px] font-medium uppercase tracking-[0.4px] text-[var(--ink-muted)]">
+        <div className="flex items-center justify-between px-2 pb-1 text-ui-10h font-medium uppercase tracking-[0.4px] text-[var(--ink-muted)]">
           <span>Live Quotas</span>
           <button
             type="button"
@@ -280,7 +280,7 @@ export function Sidebar({
             aria-label="Sync live quotas"
             title="Fetch live quotas from connected CLIs"
             onClick={onSyncQuotas}
-            className="kleiber-mono inline-flex items-center gap-1 text-[10px] normal-case text-[var(--ink-muted)] transition hover:text-[var(--ink-primary)] disabled:cursor-not-allowed disabled:opacity-50"
+            className="kleiber-mono inline-flex items-center gap-1 text-ui-10 normal-case text-[var(--ink-muted)] transition hover:text-[var(--ink-primary)] disabled:cursor-not-allowed disabled:opacity-50"
           >
             {busyKey === "sync_quotas" ? (
               <>
@@ -326,7 +326,7 @@ export function Sidebar({
                 key={provider.id}
                 className="flex flex-col gap-1.5 px-2 py-1.5"
               >
-                <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                <div className="flex items-center justify-between gap-2 text-ui-11h">
                   <span className="flex min-w-0 items-center gap-1.5">
                     <span className="truncate font-medium text-[var(--ink-secondary)]">
                       {provider.display_name.split(" (")[0]}
@@ -336,7 +336,7 @@ export function Sidebar({
                         type="button"
                         onClick={onOpenSettings}
                         title={auth.detail}
-                        className="kleiber-mono shrink-0 rounded-[4px] border border-[var(--amber)]/40 bg-[var(--bg-btn)] px-1.5 py-0 text-[9.5px] text-[var(--amber)] hover:border-[var(--amber)]"
+                        className="kleiber-mono shrink-0 rounded-[4px] border border-[var(--amber)]/40 bg-[var(--bg-btn)] px-1.5 py-0 text-ui-9h text-[var(--amber)] hover:border-[var(--amber)]"
                       >
                         {auth.state === "cli_not_found"
                           ? "No CLI"
@@ -349,7 +349,7 @@ export function Sidebar({
                     aria-label={`Reset quota for ${provider.display_name}`}
                     title="Reset both 5h and weekly quotas to 100%"
                     onClick={() => onResetQuota(provider.id)}
-                    className={`kleiber-mono shrink-0 text-[10px] transition hover:underline ${
+                    className={`kleiber-mono shrink-0 text-ui-10 transition hover:underline ${
                       isLow
                         ? "text-[var(--amber)]"
                         : "text-[var(--ink-ghost)] hover:text-[var(--ink-secondary)]"
@@ -360,7 +360,7 @@ export function Sidebar({
                 </div>
 
                 <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[10px]">
+                  <div className="flex items-center justify-between text-ui-10">
                     <span className="kleiber-mono text-[var(--ink-muted)]">
                       5h{reset5h ? ` · ${reset5h}` : ""}
                     </span>
@@ -383,7 +383,7 @@ export function Sidebar({
                 </div>
 
                 <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[10px]">
+                  <div className="flex items-center justify-between text-ui-10">
                     <span className="kleiber-mono text-[var(--ink-muted)]">
                       Weekly{resetWeekly ? ` · ${resetWeekly}` : ""}
                     </span>
@@ -413,7 +413,7 @@ export function Sidebar({
             type="button"
             disabled={installingUpdate || busyKey !== null}
             onClick={onInstallUpdate}
-            className="mt-2 flex w-full items-center justify-between rounded-[6px] border border-[var(--blue)]/50 bg-[var(--bg-btn)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--blue)] transition hover:border-[var(--blue)] disabled:cursor-not-allowed disabled:opacity-50"
+            className="mt-2 flex w-full items-center justify-between rounded-[6px] border border-[var(--blue)]/50 bg-[var(--bg-btn)] px-2.5 py-1.5 text-ui-11h font-medium text-[var(--blue)] transition hover:border-[var(--blue)] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <span className="inline-flex items-center gap-1.5">
               {installingUpdate && <Spinner />}
@@ -421,17 +421,17 @@ export function Sidebar({
                 ? "Updating..."
                 : `Update to v${updateInfo.latest_version}`}
             </span>
-            <span className="kleiber-mono text-[10px]">↻</span>
+            <span className="kleiber-mono text-ui-10">↻</span>
           </button>
         )}
 
         <button
           type="button"
           onClick={onOpenSettings}
-          className="mt-2 flex w-full items-center justify-between rounded-[6px] border border-[var(--border)] bg-[var(--bg-btn)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--ink-secondary)] transition hover:border-[var(--border-hover)] hover:text-[var(--ink-primary)]"
+          className="mt-2 flex w-full items-center justify-between rounded-[6px] border border-[var(--border)] bg-[var(--bg-btn)] px-2.5 py-1.5 text-ui-12 font-medium text-[var(--ink-secondary)] transition hover:border-[var(--border-hover)] hover:text-[var(--ink-primary)]"
         >
           <span>Settings &amp; Subscriptions</span>
-          <span className="kleiber-mono text-[10px] text-[var(--ink-muted)]">
+          <span className="kleiber-mono text-ui-10 text-[var(--ink-muted)]">
             ⌘,
           </span>
         </button>

@@ -93,6 +93,7 @@ Kleiber uses a calm, keyboard-first **3-pane macOS Conductor layout** (zero form
 - **Right Pane (`Conductor Stage`)** — Displays the selected task's **Fresh Context Pack** strip (`0 chat history`, `AGENTS.md`, `MEMORY.md`, `0 MCP` savings, `rtk`), an inline **Decision Required** card (`Unblock & Ready`), live `tmux` / `.jsonl` / `.gate` terminal output, 1-click **`Run .gate`** & **`Failover`**, and a bottom **Conductor Composer** (`Guide Conductor`) with provider & MCP override controls.
 - **Orchestrator & Insights** — Full-stage view for running bounded autonomous batches (1–5 eligible tasks, retry cap, human escalation, `ntfy`), per-model telemetry, and a 1-click **Self-Improvement Proposals** inbox.
 - **`⌘K` Command Palette & macOS Menu Bar Tray** — Press `⌘K` / `Ctrl+K` anywhere to jump across workspaces, tasks, or sessions; toggle Kleiber directly from the macOS menu bar.
+- **Appearance (Settings)** — Pick any installed font, size, theme mode, and accent for the interface, plus an independent font, size, line height, and color preset for the terminal. Changes apply live to running sessions and persist in `~/.kleiber/config.json`.
 
 ### Privacy & Open-Source Hygiene by Design
 

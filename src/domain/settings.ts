@@ -1,6 +1,7 @@
+import type { ThemeMode } from "./appearance";
 import type { ProviderKind, ProviderProfile } from "./health";
 
-export type ThemeMode = "dark" | "light" | "system";
+export type { ThemeMode };
 
 export type PreferredTerminal =
   | "auto"

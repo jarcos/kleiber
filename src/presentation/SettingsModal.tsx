@@ -9,13 +9,17 @@ import {
   type AppSettings,
   type PreferredTerminal,
   type ProviderReadiness,
-  type ThemeMode,
   type UpdateInfo,
 } from "../domain/settings";
+import type { AppearanceSettings, FontFamily } from "../domain/appearance";
+import { AppearanceSection } from "./AppearanceSection";
 import { EmbeddedTerminal } from "./EmbeddedTerminal";
 
 interface SettingsModalProps {
   settings: AppSettings;
+  appearance: AppearanceSettings;
+  onChangeAppearance: (next: AppearanceSettings) => void;
+  onListFonts: () => Promise<FontFamily[]>;
   quotas: QuotaState[];
   readiness: ProviderReadiness[];
   updateInfo: UpdateInfo | null;
@@ -55,14 +59,11 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-const THEMES: { id: ThemeMode; label: string }[] = [
-  { id: "dark", label: "Dark" },
-  { id: "light", label: "Light" },
-  { id: "system", label: "System" },
-];
-
 export function SettingsModal({
   settings,
+  appearance,
+  onChangeAppearance,
+  onListFonts,
   quotas,
   readiness,
   updateInfo,
@@ -215,10 +216,10 @@ export function SettingsModal({
       >
         <div className="flex items-center justify-between border-b border-[var(--border)] pb-3">
           <div>
-            <h2 className="text-[14px] font-semibold text-[var(--ink-primary)]">
+            <h2 className="text-ui-14 font-semibold text-[var(--ink-primary)]">
               Settings
             </h2>
-            <p className="text-[11.5px] text-[var(--ink-muted)]">
+            <p className="text-ui-11h text-[var(--ink-muted)]">
               Saved locally in{" "}
               <code className="kleiber-mono">~/.kleiber/config.json</code>{" "}
               (never committed to Git).
@@ -227,43 +228,22 @@ export function SettingsModal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2.5 py-1 text-[11px] text-[var(--ink-body)] hover:text-[var(--ink-primary)]"
+            className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2.5 py-1 text-ui-11 text-[var(--ink-body)] hover:text-[var(--ink-primary)]"
           >
             Esc
           </button>
         </div>
 
-        <section className="grid gap-3 sm:grid-cols-2">
-          <div className="space-y-2">
-            <p className="text-[11px] font-medium uppercase tracking-[0.4px] text-[var(--ink-muted)]">
-              Appearance
-            </p>
-            <div
-              role="group"
-              aria-label="Theme mode"
-              className="inline-flex rounded-[6px] border border-[var(--border)] bg-[var(--bg-sidebar)] p-0.5"
-            >
-              {THEMES.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() =>
-                    setDraft((prev) => ({ ...prev, theme: item.id }))
-                  }
-                  className={`rounded-[4px] px-3 py-1 text-[12px] font-medium transition ${
-                    draft.theme === item.id
-                      ? "bg-[var(--bg-active-row)] text-[var(--ink-primary)]"
-                      : "text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]"
-                  }`}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-          </div>
+        <AppearanceSection
+          appearance={appearance}
+          effectiveTheme={effectiveTheme}
+          onChange={onChangeAppearance}
+          onListFonts={onListFonts}
+        />
 
+        <section>
           <label className="flex flex-col gap-1.5">
-            <span className="text-[11px] font-medium uppercase tracking-[0.4px] text-[var(--ink-muted)]">
+            <span className="text-ui-11 font-medium uppercase tracking-[0.4px] text-[var(--ink-muted)]">
               External Terminal App
             </span>
             <select
@@ -275,7 +255,7 @@ export function SettingsModal({
                   preferredTerminal: e.target.value as PreferredTerminal,
                 }))
               }
-              className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1.5 text-[12px] text-[var(--ink-primary)]"
+              className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1.5 text-ui-12 text-[var(--ink-primary)]"
             >
               <option value="auto">Auto (iTerm2 / Ghostty / Terminal)</option>
               <option value="iterm">iTerm2</option>
@@ -288,7 +268,7 @@ export function SettingsModal({
 
         <section className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-[11px] font-medium uppercase tracking-[0.4px] text-[var(--ink-muted)]">
+            <p className="text-ui-11 font-medium uppercase tracking-[0.4px] text-[var(--ink-muted)]">
               Connected AI Subscriptions &amp; Providers ({draft.providers.length})
             </p>
             <div className="flex items-center gap-1.5">
@@ -296,14 +276,14 @@ export function SettingsModal({
                 type="button"
                 disabled={checking}
                 onClick={() => void handleRecheck()}
-                className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2.5 py-1 text-[11.5px] text-[var(--ink-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--ink-primary)] disabled:opacity-50"
+                className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2.5 py-1 text-ui-11h text-[var(--ink-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--ink-primary)] disabled:opacity-50"
               >
                 {checking ? "Checking..." : "Re-check Status"}
               </button>
               <button
                 type="button"
                 onClick={() => setShowAddProvider((v) => !v)}
-                className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2.5 py-1 text-[11.5px] text-[var(--ink-primary)] hover:border-[var(--border-hover)]"
+                className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2.5 py-1 text-ui-11h text-[var(--ink-primary)] hover:border-[var(--border-hover)]"
               >
                 {showAddProvider ? "Cancel" : "+ Connect Provider"}
               </button>
@@ -313,7 +293,7 @@ export function SettingsModal({
           {signinProviderId && (
             <div className="flex h-64 flex-col overflow-hidden rounded-[8px] border border-[var(--blue)]/50 bg-[var(--bg-window)]">
               <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3 py-1.5">
-                <span className="kleiber-mono text-[11px] text-[var(--ink-secondary)]">
+                <span className="kleiber-mono text-ui-11 text-[var(--ink-secondary)]">
                   Interactive Sign-in · {signinProviderId}
                 </span>
                 <button
@@ -322,7 +302,7 @@ export function SettingsModal({
                     setSigninProviderId(null);
                     void handleRecheck();
                   }}
-                  className="rounded-[4px] border border-[var(--border)] bg-[var(--bg-btn)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ink-primary)] hover:border-[var(--border-hover)]"
+                  className="rounded-[4px] border border-[var(--border)] bg-[var(--bg-btn)] px-2 py-0.5 text-ui-10h font-medium text-[var(--ink-primary)] hover:border-[var(--border-hover)]"
                 >
                   Done &amp; Re-check
                 </button>
@@ -351,7 +331,7 @@ export function SettingsModal({
                   onChange={(e) =>
                     handlePresetChange(e.target.value as ProviderKind)
                   }
-                  className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-sidebar)] px-2.5 py-1.5 text-[12px] text-[var(--ink-primary)]"
+                  className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-sidebar)] px-2.5 py-1.5 text-ui-12 text-[var(--ink-primary)]"
                 >
                   {PROVIDER_PRESETS.map((preset) => (
                     <option key={preset.kind} value={preset.kind}>
@@ -365,7 +345,7 @@ export function SettingsModal({
                   placeholder="Display name"
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
-                  className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-sidebar)] px-2.5 py-1.5 text-[12px] text-[var(--ink-primary)]"
+                  className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-sidebar)] px-2.5 py-1.5 text-ui-12 text-[var(--ink-primary)]"
                 />
               </div>
               <div className="grid gap-2 sm:grid-cols-2">
@@ -375,7 +355,7 @@ export function SettingsModal({
                   placeholder="CLI binary (e.g. codex, claude, agy)"
                   value={newBinary}
                   onChange={(e) => setNewBinary(e.target.value)}
-                  className="kleiber-mono rounded-[5px] border border-[var(--border)] bg-[var(--bg-sidebar)] px-2.5 py-1.5 text-[11.5px] text-[var(--ink-primary)]"
+                  className="kleiber-mono rounded-[5px] border border-[var(--border)] bg-[var(--bg-sidebar)] px-2.5 py-1.5 text-ui-11h text-[var(--ink-primary)]"
                 />
                 <input
                   type="text"
@@ -383,14 +363,14 @@ export function SettingsModal({
                   placeholder="Optional config dir (e.g. ~/.claude-personal)"
                   value={newConfigDir}
                   onChange={(e) => setNewConfigDir(e.target.value)}
-                  className="kleiber-mono rounded-[5px] border border-[var(--border)] bg-[var(--bg-sidebar)] px-2.5 py-1.5 text-[11.5px] text-[var(--ink-primary)]"
+                  className="kleiber-mono rounded-[5px] border border-[var(--border)] bg-[var(--bg-sidebar)] px-2.5 py-1.5 text-ui-11h text-[var(--ink-primary)]"
                 />
               </div>
               <div className="flex justify-end">
                 <button
                   type="button"
                   onClick={handleAddProvider}
-                  className="h-[28px] rounded-[5px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-ink)] hover:bg-[var(--btn-primary-hover)]"
+                  className="h-[28px] rounded-[5px] bg-[var(--btn-primary-bg)] px-3 text-ui-12 font-medium text-[var(--btn-primary-ink)] hover:bg-[var(--btn-primary-hover)]"
                 >
                   Add Provider
                 </button>
@@ -418,19 +398,19 @@ export function SettingsModal({
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <p className="truncate text-[12.5px] font-medium text-[var(--ink-primary)]">
+                        <p className="truncate text-ui-12h font-medium text-[var(--ink-primary)]">
                           {provider.display_name}
                         </p>
                         {auth && (
                           <span
                             title={auth.detail}
-                            className={`kleiber-mono rounded-[4px] border border-[var(--border)] bg-[var(--bg-sidebar)] px-1.5 py-0 text-[10px] ${authTone}`}
+                            className={`kleiber-mono rounded-[4px] border border-[var(--border)] bg-[var(--bg-sidebar)] px-1.5 py-0 text-ui-10 ${authTone}`}
                           >
                             {readinessLabel(auth.state)}
                           </span>
                         )}
                       </div>
-                      <p className="kleiber-mono text-[10.5px] text-[var(--ink-muted)]">
+                      <p className="kleiber-mono text-ui-10h text-[var(--ink-muted)]">
                         {auth?.detail ??
                           `${provider.kind} · ${provider.models.light} / ${provider.models.standard} / ${provider.models.deep}`}
                       </p>
@@ -441,7 +421,7 @@ export function SettingsModal({
                           type="button"
                           aria-label={`Sign in to ${provider.display_name}`}
                           onClick={() => setSigninProviderId(provider.id)}
-                          className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2 py-1 text-[11px] font-medium text-[var(--ink-primary)] hover:border-[var(--border-hover)]"
+                          className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2 py-1 text-ui-11 font-medium text-[var(--ink-primary)] hover:border-[var(--border-hover)]"
                         >
                           Sign in
                         </button>
@@ -450,7 +430,7 @@ export function SettingsModal({
                         type="button"
                         aria-label={`${provider.enabled ? "Disconnect" : "Connect"} ${provider.display_name}`}
                         onClick={() => toggleProvider(provider.id)}
-                        className={`rounded-[5px] border px-2.5 py-1 text-[11px] font-medium transition ${
+                        className={`rounded-[5px] border px-2.5 py-1 text-ui-11 font-medium transition ${
                           provider.enabled
                             ? "border-[var(--green)]/40 bg-[var(--bg-btn)] text-[var(--green)]"
                             : "border-[var(--border)] bg-[var(--bg-sidebar)] text-[var(--ink-muted)]"
@@ -463,7 +443,7 @@ export function SettingsModal({
                           type="button"
                           aria-label={`Remove ${provider.display_name}`}
                           onClick={() => removeProvider(provider.id)}
-                          className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2 py-1 text-[11px] text-[var(--ink-muted)] hover:text-[var(--amber)]"
+                          className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2 py-1 text-ui-11 text-[var(--ink-muted)] hover:text-[var(--amber)]"
                         >
                           Remove
                         </button>
@@ -480,7 +460,7 @@ export function SettingsModal({
                       onChange={(e) =>
                         updateRuntime(provider.id, "binary", e.target.value)
                       }
-                      className="kleiber-mono rounded-[5px] border border-[var(--border)] bg-[var(--bg-sidebar)] px-2 py-1 text-[11px] text-[var(--ink-secondary)]"
+                      className="kleiber-mono rounded-[5px] border border-[var(--border)] bg-[var(--bg-sidebar)] px-2 py-1 text-ui-11 text-[var(--ink-secondary)]"
                     />
                     <input
                       type="text"
@@ -490,13 +470,13 @@ export function SettingsModal({
                       onChange={(e) =>
                         updateRuntime(provider.id, "config_dir", e.target.value)
                       }
-                      className="kleiber-mono rounded-[5px] border border-[var(--border)] bg-[var(--bg-sidebar)] px-2 py-1 text-[11px] text-[var(--ink-secondary)]"
+                      className="kleiber-mono rounded-[5px] border border-[var(--border)] bg-[var(--bg-sidebar)] px-2 py-1 text-ui-11 text-[var(--ink-secondary)]"
                     />
                   </div>
 
                   {quotaDrafts[provider.id] && (
                     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2">
-                      <div className="flex flex-wrap items-center gap-3 text-[11px] text-[var(--ink-muted)]">
+                      <div className="flex flex-wrap items-center gap-3 text-ui-11 text-[var(--ink-muted)]">
                         <label className="flex items-center gap-1.5">
                           <span>5h left (%)</span>
                           <input
@@ -518,7 +498,7 @@ export function SettingsModal({
                                 },
                               }));
                             }}
-                            className="kleiber-mono w-14 rounded-[4px] border border-[var(--border)] bg-[var(--bg-sidebar)] px-1.5 py-0.5 text-[11px] text-[var(--ink-primary)]"
+                            className="kleiber-mono w-14 rounded-[4px] border border-[var(--border)] bg-[var(--bg-sidebar)] px-1.5 py-0.5 text-ui-11 text-[var(--ink-primary)]"
                           />
                         </label>
                         <label className="flex items-center gap-1.5">
@@ -542,7 +522,7 @@ export function SettingsModal({
                                 },
                               }));
                             }}
-                            className="kleiber-mono w-14 rounded-[4px] border border-[var(--border)] bg-[var(--bg-sidebar)] px-1.5 py-0.5 text-[11px] text-[var(--ink-primary)]"
+                            className="kleiber-mono w-14 rounded-[4px] border border-[var(--border)] bg-[var(--bg-sidebar)] px-1.5 py-0.5 text-ui-11 text-[var(--ink-primary)]"
                           />
                         </label>
                       </div>
@@ -556,7 +536,7 @@ export function SettingsModal({
                             quotaDrafts[provider.id]!.weekly,
                           )
                         }
-                        className="rounded-[4px] border border-[var(--border)] bg-[var(--bg-btn)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--ink-primary)]"
+                        className="rounded-[4px] border border-[var(--border)] bg-[var(--bg-btn)] px-2 py-0.5 text-ui-10h font-medium text-[var(--ink-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--ink-primary)]"
                       >
                         Sync Quotas
                       </button>
@@ -569,7 +549,7 @@ export function SettingsModal({
         </section>
 
         <section className="grid gap-3 border-t border-[var(--border-subtle)] pt-3.5 sm:grid-cols-2">
-          <label className="flex flex-col gap-1 text-[12px] text-[var(--ink-body)]">
+          <label className="flex flex-col gap-1 text-ui-12 text-[var(--ink-body)]">
             <span>Max Prioritized Focus Projects</span>
             <select
               aria-label="Max prioritized projects"
@@ -580,7 +560,7 @@ export function SettingsModal({
                   maxPrioritizedProjects: Number(e.target.value),
                 }))
               }
-              className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1.5 text-[12px] text-[var(--ink-primary)]"
+              className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1.5 text-ui-12 text-[var(--ink-primary)]"
             >
               {[1, 2, 3, 4, 5].map((n) => (
                 <option key={n} value={n}>
@@ -590,7 +570,7 @@ export function SettingsModal({
             </select>
           </label>
 
-          <label className="flex items-center gap-2.5 self-end pb-1.5 text-[12px] text-[var(--ink-primary)]">
+          <label className="flex items-center gap-2.5 self-end pb-1.5 text-ui-12 text-[var(--ink-primary)]">
             <input
               type="checkbox"
               checked={draft.useRtk}
@@ -601,7 +581,7 @@ export function SettingsModal({
             Enable rtk (Rust Token Killer CLI compression)
           </label>
 
-          <label className="flex flex-col gap-1 text-[12px] text-[var(--ink-body)]">
+          <label className="flex flex-col gap-1 text-ui-12 text-[var(--ink-body)]">
             <span>ntfy Server URL</span>
             <input
               type="text"
@@ -609,11 +589,11 @@ export function SettingsModal({
               onChange={(e) =>
                 setDraft((prev) => ({ ...prev, ntfyServer: e.target.value }))
               }
-              className="kleiber-mono rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1.5 text-[11.5px] text-[var(--ink-primary)]"
+              className="kleiber-mono rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1.5 text-ui-11h text-[var(--ink-primary)]"
             />
           </label>
 
-          <label className="flex flex-col gap-1 text-[12px] text-[var(--ink-body)]">
+          <label className="flex flex-col gap-1 text-ui-12 text-[var(--ink-body)]">
             <span>ntfy Mobile Alert Topic (optional)</span>
             <input
               type="text"
@@ -625,17 +605,17 @@ export function SettingsModal({
                   ntfyTopic: e.target.value.trim() || null,
                 }))
               }
-              className="kleiber-mono rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1.5 text-[11.5px] text-[var(--ink-primary)]"
+              className="kleiber-mono rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1.5 text-ui-11h text-[var(--ink-primary)]"
             />
           </label>
         </section>
 
         <section className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--bg-window)] px-3.5 py-2.5">
           <div>
-            <p className="text-[12px] font-medium text-[var(--ink-primary)]">
+            <p className="text-ui-12 font-medium text-[var(--ink-primary)]">
               App Updates
             </p>
-            <p className="text-[11px] text-[var(--ink-muted)]">
+            <p className="text-ui-11 text-[var(--ink-muted)]">
               {updateInfo?.available && updateInfo.latest_version
                 ? `Kleiber v${updateInfo.latest_version} is ready to install.`
                 : `Running Kleiber v${updateInfo?.current_version ?? "0.1.1"} (signed auto-updater enabled).`}
@@ -645,7 +625,7 @@ export function SettingsModal({
             <button
               type="button"
               onClick={() => void onCheckUpdate()}
-              className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2.5 py-1 text-[11px] text-[var(--ink-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--ink-primary)]"
+              className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2.5 py-1 text-ui-11 text-[var(--ink-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--ink-primary)]"
             >
               Check for Updates
             </button>
@@ -654,7 +634,7 @@ export function SettingsModal({
                 type="button"
                 disabled={installingUpdate}
                 onClick={() => void onInstallUpdate()}
-                className="rounded-[5px] bg-[var(--btn-primary-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--btn-primary-ink)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-50"
+                className="rounded-[5px] bg-[var(--btn-primary-bg)] px-2.5 py-1 text-ui-11 font-medium text-[var(--btn-primary-ink)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-50"
               >
                 {installingUpdate ? "Installing..." : "Download & Restart"}
               </button>
@@ -666,13 +646,13 @@ export function SettingsModal({
           <button
             type="button"
             onClick={onClose}
-            className="h-[30px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-[12px] text-[var(--ink-primary)]"
+            className="h-[30px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-ui-12 text-[var(--ink-primary)]"
           >
             Cancel
           </button>
           <button
             type="submit"
-            className="h-[30px] rounded-[5px] bg-[var(--btn-primary-bg)] px-3.5 text-[12px] font-medium text-[var(--btn-primary-ink)] hover:bg-[var(--btn-primary-hover)]"
+            className="h-[30px] rounded-[5px] bg-[var(--btn-primary-bg)] px-3.5 text-ui-12 font-medium text-[var(--btn-primary-ink)] hover:bg-[var(--btn-primary-hover)]"
           >
             Save Settings
           </button>
