@@ -838,7 +838,9 @@ describe("Kleiber 3-Pane Conductor App", () => {
       await screen.findByRole("dialog", { name: "Settings" }),
     ).toBeInTheDocument();
 
+    await user.click(screen.getByRole("tab", { name: "Appearance" }));
     await user.click(screen.getByRole("button", { name: "Light" }));
+    await user.click(screen.getByRole("tab", { name: "Providers" }));
     await user.click(screen.getByRole("button", { name: "Re-check Status" }));
     expect(
       await screen.findByText(/Provider authentication status refreshed/),
@@ -856,6 +858,7 @@ describe("Kleiber 3-Pane Conductor App", () => {
       );
     });
     await user.click(screen.getByRole("button", { name: /Done & Re-check/ }));
+    await user.click(screen.getByRole("tab", { name: "Updates" }));
     await user.click(screen.getByRole("button", { name: "Check for Updates" }));
     expect(
       await screen.findByText(/Kleiber v0\.1\.2 is available/),
@@ -865,10 +868,12 @@ describe("Kleiber 3-Pane Conductor App", () => {
     );
     expect(system.installUpdate).toHaveBeenCalled();
 
+    await user.click(screen.getByRole("tab", { name: "General" }));
     await user.selectOptions(
       screen.getByLabelText("Preferred external terminal"),
       "iterm",
     );
+    await user.click(screen.getByRole("tab", { name: "Providers" }));
     await user.click(
       screen.getByRole("button", {
         name: "Disconnect Claude Code (Claude Pro)",
