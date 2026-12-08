@@ -12,6 +12,10 @@ const tauri = JSON.parse(read("src-tauri/tauri.conf.json"));
 const version: string = tauri.version;
 
 describe("macOS bundle configuration", () => {
+  it("keeps native file drag-and-drop on so drops never navigate the webview", () => {
+    expect(tauri.app.windows[0].dragDropEnabled).toBe(true);
+  });
+
   it("uses an identifier that does not collide with the .app bundle extension", () => {
     expect(tauri.identifier).toBe("dev.kleiber.desktop");
   });

@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import type { FileDropEvent } from "../domain/terminalDrop";
 import type { TaskRowPresentation } from "../domain/conductorStage";
 import type { ProviderProfile } from "../domain/health";
 import {
@@ -63,6 +64,9 @@ interface ConductorStageProps {
   onPtySubscribeExit: (
     handler: (session: string) => void,
   ) => Promise<() => void>;
+  onSubscribeFileDrop: (
+    handler: (event: FileDropEvent) => void,
+  ) => Promise<() => void>;
   onOpenWorkspaceMemory: () => void;
 }
 
@@ -97,6 +101,7 @@ export function ConductorStage({
   onOpenUrl,
   onPtySubscribeData,
   onPtySubscribeExit,
+  onSubscribeFileDrop,
   onOpenWorkspaceMemory,
 }: ConductorStageProps) {
   const [composerText, setComposerText] = useState("");
@@ -431,6 +436,7 @@ export function ConductorStage({
               onOpenUrl={onOpenUrl}
               onSubscribeData={onPtySubscribeData}
               onSubscribeExit={onPtySubscribeExit}
+              onSubscribeFileDrop={onSubscribeFileDrop}
             />
           ) : (
             <div className="kleiber-mono flex-1 min-h-0 overflow-y-auto px-4 py-3.5 text-[11.5px] leading-[1.65] text-[var(--ink-body)] whitespace-pre-wrap">

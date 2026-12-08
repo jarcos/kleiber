@@ -41,6 +41,7 @@ import type {
   TriageSessionRequest,
   TriageSessionResponse,
 } from "../domain/triage";
+import type { FileDropEvent } from "../domain/terminalDrop";
 
 /** Narrow application port bridging the UI to Kleiber's Rust core. */
 export interface SystemPort {
@@ -96,6 +97,7 @@ export interface SystemPort {
   ptyDetach(tmuxSession: string): Promise<void>;
   onPtyData(handler: (session: string, data: string) => void): Promise<() => void>;
   onPtyExit(handler: (session: string) => void): Promise<() => void>;
+  onFileDrop(handler: (event: FileDropEvent) => void): Promise<() => void>;
   onPtyNeedsInput(
     handler: (session: string, reason: string) => void,
   ): Promise<() => void>;

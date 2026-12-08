@@ -191,4 +191,30 @@ describe("TauriSystemAdapter", () => {
       "cmd_sync_project_skills",
     ]);
   });
+
+  it("translates native webview drag-drop events into file drop events", async () => {
+    const stop = vi.fn();
+    let emit: (payload: unknown) => void = () => {};
+    const adapter = new TauriSystemAdapter(vi.fn(), vi.fn(), async (handler) => {
+      emit = (payload) => handler({ payload } as never);
+      return stop;
+    });
+    const handler = vi.fn();
+
+    const unlisten = await adapter.onFileDrop(handler);
+    const position = { x: 12, y: 34 };
+    emit({ type: "enter", paths: ["/tmp/a"], position });
+    emit({ type: "over", position });
+    emit({ type: "drop", paths: ["/tmp/a", "/tmp/b"], position });
+    emit({ type: "leave" });
+
+    expect(handler.mock.calls.map((c) => c[0])).toEqual([
+      { type: "over", x: 12, y: 34 },
+      { type: "over", x: 12, y: 34 },
+      { type: "drop", paths: ["/tmp/a", "/tmp/b"], x: 12, y: 34 },
+      { type: "leave" },
+    ]);
+    expect(unlisten).toBe(stop);
+  });
+
 });

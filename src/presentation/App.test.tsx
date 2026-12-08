@@ -338,6 +338,7 @@ function createInMemorySystem(): SystemPort {
       return () => {};
     }),
     onPtyExit: vi.fn().mockImplementation(async () => () => {}),
+    onFileDrop: vi.fn().mockImplementation(async () => () => {}),
     onPtyNeedsInput: vi.fn().mockImplementation(async (cb) => {
       cb("kleiber-sess-1", "Permission approval required");
       return () => {};

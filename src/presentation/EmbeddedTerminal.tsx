@@ -3,6 +3,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import { resolveCustomTerminalKeySequence } from "../domain/session";
+import { formatDroppedPaths, type FileDropEvent } from "../domain/terminalDrop";
 
 export interface EmbeddedTerminalProps {
   tmuxSession: string;
@@ -16,6 +17,9 @@ export interface EmbeddedTerminalProps {
     handler: (session: string, data: string) => void,
   ) => Promise<() => void>;
   onSubscribeExit: (handler: (session: string) => void) => Promise<() => void>;
+  onSubscribeFileDrop: (
+    handler: (event: FileDropEvent) => void,
+  ) => Promise<() => void>;
 }
 
 const DARK_XTERM_THEME: ITheme = {
@@ -76,6 +80,7 @@ export function EmbeddedTerminal({
   onOpenUrl,
   onSubscribeData,
   onSubscribeExit,
+  onSubscribeFileDrop,
 }: EmbeddedTerminalProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
@@ -87,6 +92,7 @@ export function EmbeddedTerminal({
     onOpenUrl,
     onSubscribeData,
     onSubscribeExit,
+    onSubscribeFileDrop,
   });
   callbacksRef.current = {
     onAttach,
@@ -96,7 +102,10 @@ export function EmbeddedTerminal({
     onOpenUrl,
     onSubscribeData,
     onSubscribeExit,
+    onSubscribeFileDrop,
   };
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const [isDropTarget, setDropTarget] = useState(false);
   const [status, setStatus] = useState<"connecting" | "live" | "exited">(
     "connecting",
   );
@@ -108,6 +117,44 @@ export function EmbeddedTerminal({
         effectiveTheme === "light" ? LIGHT_XTERM_THEME : DARK_XTERM_THEME;
     }
   }, [effectiveTheme]);
+
+  useEffect(() => {
+    if (status !== "live") return;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+
+    // Native drops are window-wide; hit-testing also respects overlays on top.
+    const isOverTerminal = (x: number, y: number) =>
+      rootRef.current?.contains(document.elementFromPoint(x, y)) ?? false;
+
+    void callbacksRef.current
+      .onSubscribeFileDrop((event) => {
+        if (disposed) return;
+        if (event.type === "over") {
+          setDropTarget(isOverTerminal(event.x, event.y));
+          return;
+        }
+        setDropTarget(false);
+        if (event.type !== "drop" || !isOverTerminal(event.x, event.y)) return;
+        const text = formatDroppedPaths(event.paths);
+        const term = termRef.current;
+        if (!text || !term) return;
+        // paste() honors bracketed-paste mode and flows through onData to the PTY.
+        term.paste(text);
+        term.focus();
+      })
+      .then((stop) => {
+        if (disposed) stop();
+        else unlisten = stop;
+      })
+      .catch(() => {});
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+      setDropTarget(false);
+    };
+  }, [status, tmuxSession]);
 
   useEffect(() => {
     const container = hostRef.current;
@@ -255,6 +302,7 @@ export function EmbeddedTerminal({
 
   return (
     <div
+      ref={rootRef}
       data-testid="embedded-pty-terminal"
       data-status={status}
       className="relative flex flex-1 min-h-0 flex-col overflow-hidden bg-[var(--bg-window)]"
@@ -268,6 +316,14 @@ export function EmbeddedTerminal({
       <div className="flex-1 min-h-0 overflow-hidden bg-[var(--bg-window)] p-3">
         <div ref={hostRef} className="kleiber-xterm-host" />
       </div>
+      {isDropTarget && (
+        <div
+          data-testid="terminal-drop-overlay"
+          className="pointer-events-none absolute inset-1.5 z-10 flex items-center justify-center rounded-[8px] border-2 border-dashed border-[var(--blue)] bg-[var(--bg-window)]/70 text-[12px] font-medium text-[var(--blue)]"
+        >
+          Drop to insert file paths
+        </div>
+      )}
     </div>
   );
 }

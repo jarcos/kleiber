@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview, type DragDropEvent } from "@tauri-apps/api/webview";
 import type { SystemPort } from "../application/systemPort";
 import type {
   HealthSummary,
@@ -7,6 +8,7 @@ import type {
   ProviderProfile,
   TaskComplexity,
 } from "../domain/health";
+import type { FileDropEvent } from "../domain/terminalDrop";
 import type {
   BatchRunReport,
   BatchRunRequest,
@@ -58,16 +60,38 @@ export type EventSubscriber = <T>(
 const defaultEventSubscriber: EventSubscriber = (event, handler) =>
   listen(event, (ev) => handler(ev.payload as never));
 
+type DragDropSubscriber = (
+  handler: (event: { payload: DragDropEvent }) => void,
+) => Promise<() => void>;
+
+const defaultDragDropSubscriber: DragDropSubscriber = (handler) =>
+  getCurrentWebview().onDragDropEvent(handler);
+
+/**
+ * macOS `wry` reports drag positions in logical points (CSS pixels) even though
+ * Tauri types them as physical, so they are deliberately not rescaled.
+ */
+function toFileDropEvent(payload: DragDropEvent): FileDropEvent {
+  if (payload.type === "leave") return { type: "leave" };
+  const { x, y } = payload.position;
+  return payload.type === "drop"
+    ? { type: "drop", paths: payload.paths, x, y }
+    : { type: "over", x, y };
+}
+
 export class TauriSystemAdapter implements SystemPort {
   private readonly call: IpcInvoker;
   private readonly subscribe: EventSubscriber;
+  private readonly subscribeDragDrop: DragDropSubscriber;
 
   constructor(
     call: IpcInvoker = invoke,
     subscribe: EventSubscriber = defaultEventSubscriber,
+    subscribeDragDrop: DragDropSubscriber = defaultDragDropSubscriber,
   ) {
     this.call = call;
     this.subscribe = subscribe;
+    this.subscribeDragDrop = subscribeDragDrop;
   }
 
   getHealth(): Promise<HealthSummary> {
@@ -248,6 +272,12 @@ export class TauriSystemAdapter implements SystemPort {
   onPtyExit(handler: (session: string) => void): Promise<() => void> {
     return this.subscribe<{ session: string }>("pty-exit", (payload) =>
       handler(payload.session),
+    );
+  }
+
+  onFileDrop(handler: (event: FileDropEvent) => void): Promise<() => void> {
+    return this.subscribeDragDrop(({ payload }) =>
+      handler(toFileDropEvent(payload)),
     );
   }
 

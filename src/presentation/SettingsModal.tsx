@@ -1,4 +1,5 @@
 import { useCallback, useState, type FormEvent } from "react";
+import type { FileDropEvent } from "../domain/terminalDrop";
 import type { ProviderKind } from "../domain/health";
 import type { QuotaState } from "../domain/session";
 import {
@@ -48,6 +49,9 @@ interface SettingsModalProps {
   onPtySubscribeExit: (
     handler: (session: string) => void,
   ) => Promise<() => void>;
+  onSubscribeFileDrop: (
+    handler: (event: FileDropEvent) => void,
+  ) => Promise<() => void>;
   onClose: () => void;
 }
 
@@ -76,6 +80,7 @@ export function SettingsModal({
   onOpenUrl,
   onPtySubscribeData,
   onPtySubscribeExit,
+  onSubscribeFileDrop,
   onClose,
 }: SettingsModalProps) {
   const [signinProviderId, setSigninProviderId] = useState<string | null>(null);
@@ -332,6 +337,7 @@ export function SettingsModal({
                 onOpenUrl={onOpenUrl}
                 onSubscribeData={onPtySubscribeData}
                 onSubscribeExit={onPtySubscribeExit}
+                onSubscribeFileDrop={onSubscribeFileDrop}
               />
             </div>
           )}

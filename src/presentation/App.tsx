@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SystemPort } from "../application/systemPort";
+import type { FileDropEvent } from "../domain/terminalDrop";
 import {
   buildPaletteItems,
   type PaletteItem,
@@ -568,6 +569,10 @@ export function App({ system }: AppProps) {
       system.onPtyData(handler),
     [system],
   );
+  const subscribeFileDrop = useCallback(
+    (handler: (event: FileDropEvent) => void) => system.onFileDrop(handler),
+    [system],
+  );
   const ptySubscribeExit = useCallback(
     (handler: (session: string) => void) =>
       system.onPtyExit((session) => {
@@ -913,6 +918,7 @@ export function App({ system }: AppProps) {
             onOpenUrl={openExternalUrl}
             onPtySubscribeData={ptySubscribeData}
             onPtySubscribeExit={ptySubscribeExit}
+          onSubscribeFileDrop={subscribeFileDrop}
             onOpenWorkspaceMemory={() => {
               if (activeScopeProjectId) {
                 void openWorkspaceDrawer(activeScopeProjectId);
@@ -979,6 +985,7 @@ export function App({ system }: AppProps) {
           onOpenUrl={openExternalUrl}
           onPtySubscribeData={ptySubscribeData}
           onPtySubscribeExit={ptySubscribeExit}
+          onSubscribeFileDrop={subscribeFileDrop}
           onClose={() => setSettingsOpen(false)}
         />
       )}
