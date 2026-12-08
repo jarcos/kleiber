@@ -9,6 +9,33 @@ export type PreferredTerminal =
   | "ghostty"
   | "warp";
 
+export type ProviderReadinessState =
+  | "ready"
+  | "sign_in_required"
+  | "cli_not_found"
+  | "unsupported";
+
+export interface ProviderReadiness {
+  provider_id: string;
+  display_name: string;
+  state: ProviderReadinessState;
+  detail: string;
+  can_sign_in: boolean;
+}
+
+export function readinessLabel(state: ProviderReadinessState): string {
+  switch (state) {
+    case "ready":
+      return "Ready";
+    case "sign_in_required":
+      return "Sign-in required";
+    case "cli_not_found":
+      return "CLI not found";
+    case "unsupported":
+      return "Manual setup";
+  }
+}
+
 export interface ProviderRuntimeSettings {
   provider_id: string;
   binary: string | null;
@@ -48,7 +75,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     kind: "claude_cli",
     label: "Claude Code (Claude Pro / Max)",
     defaultBinary: "claude",
-    defaultConfigDir: "~/.claude-personal",
+    defaultConfigDir: null,
     models: { light: "sonnet", standard: "sonnet", deep: "opus" },
   },
   {

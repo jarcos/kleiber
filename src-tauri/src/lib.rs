@@ -100,6 +100,8 @@ pub fn run() {
             interfaces::commands::cmd_pty_write,
             interfaces::commands::cmd_pty_resize,
             interfaces::commands::cmd_pty_detach,
+            interfaces::commands::cmd_check_providers_readiness,
+            interfaces::commands::cmd_pty_attach_signin,
             interfaces::commands::cmd_tmux_open_in_terminal,
             interfaces::commands::cmd_get_settings,
             interfaces::commands::cmd_save_settings,

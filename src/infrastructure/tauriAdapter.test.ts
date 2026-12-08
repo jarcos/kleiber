@@ -122,6 +122,8 @@ describe("TauriSystemAdapter", () => {
       ntfyTopic: null,
       ntfyServer: "https://ntfy.sh",
     });
+    await adapter.checkProvidersReadiness();
+    await adapter.ptyAttachSignin("claude-personal", 90, 20);
     await adapter.listQuotas();
     await adapter.syncLiveQuotas();
     await adapter.setProviderQuota("antigravity", 100);
@@ -163,6 +165,8 @@ describe("TauriSystemAdapter", () => {
       "cmd_pty_detach",
       "cmd_get_settings",
       "cmd_save_settings",
+      "cmd_check_providers_readiness",
+      "cmd_pty_attach_signin",
       "cmd_list_quotas",
       "cmd_sync_live_quotas",
       "cmd_set_provider_quota",

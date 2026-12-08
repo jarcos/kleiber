@@ -335,6 +335,23 @@ function createInMemorySystem(): SystemPort {
       currentSettings = next;
       return next;
     }),
+    checkProvidersReadiness: vi.fn().mockResolvedValue([
+      {
+        provider_id: "antigravity",
+        display_name: "Antigravity (Google AI Pro)",
+        state: "ready",
+        detail: "Signed in (Antigravity CLI)",
+        can_sign_in: true,
+      },
+      {
+        provider_id: "claude-personal",
+        display_name: "Claude Code (Claude Pro)",
+        state: "sign_in_required",
+        detail: "Sign in required (run claude auth login)",
+        can_sign_in: true,
+      },
+    ]),
+    ptyAttachSignin: vi.fn().mockResolvedValue("signin-claude-personal"),
     listQuotas: vi.fn().mockResolvedValue([
       {
         provider_id: "antigravity",
@@ -781,6 +798,23 @@ describe("Kleiber 3-Pane Conductor App", () => {
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Light" }));
+    await user.click(screen.getByRole("button", { name: "Re-check Status" }));
+    expect(
+      await screen.findByText(/Provider authentication status refreshed/),
+    ).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", {
+        name: "Sign in to Claude Code (Claude Pro)",
+      }),
+    );
+    await waitFor(() => {
+      expect(system.ptyAttachSignin).toHaveBeenCalledWith(
+        "claude-personal",
+        expect.any(Number),
+        expect.any(Number),
+      );
+    });
+    await user.click(screen.getByRole("button", { name: /Done & Re-check/ }));
     await user.selectOptions(
       screen.getByLabelText("Preferred external terminal"),
       "iterm",

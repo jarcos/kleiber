@@ -1,23 +1,47 @@
-import { useState, type FormEvent } from "react";
+import { useCallback, useState, type FormEvent } from "react";
 import type { ProviderKind } from "../domain/health";
 import type { QuotaState } from "../domain/session";
 import {
   createProviderFromPreset,
   PROVIDER_PRESETS,
+  readinessLabel,
   type AppSettings,
   type PreferredTerminal,
+  type ProviderReadiness,
   type ThemeMode,
 } from "../domain/settings";
+import { EmbeddedTerminal } from "./EmbeddedTerminal";
 
 interface SettingsModalProps {
   settings: AppSettings;
   quotas: QuotaState[];
+  readiness: ProviderReadiness[];
+  effectiveTheme: "dark" | "light";
   onSave: (next: AppSettings) => Promise<void>;
   onCalibrateQuota: (
     providerId: string,
     window5hPct: number,
     weeklyPct: number,
   ) => Promise<void>;
+  onRecheckReadiness: () => Promise<void>;
+  onPtyAttachSignin: (
+    providerId: string,
+    cols: number,
+    rows: number,
+  ) => Promise<string>;
+  onPtyWrite: (sessionKey: string, data: string) => Promise<void>;
+  onPtyResize: (
+    sessionKey: string,
+    cols: number,
+    rows: number,
+  ) => Promise<void>;
+  onPtyDetach: (sessionKey: string) => Promise<void>;
+  onPtySubscribeData: (
+    handler: (session: string, data: string) => void,
+  ) => Promise<() => void>;
+  onPtySubscribeExit: (
+    handler: (session: string) => void,
+  ) => Promise<() => void>;
   onClose: () => void;
 }
 
@@ -30,10 +54,38 @@ const THEMES: { id: ThemeMode; label: string }[] = [
 export function SettingsModal({
   settings,
   quotas,
+  readiness,
+  effectiveTheme,
   onSave,
   onCalibrateQuota,
+  onRecheckReadiness,
+  onPtyAttachSignin,
+  onPtyWrite,
+  onPtyResize,
+  onPtyDetach,
+  onPtySubscribeData,
+  onPtySubscribeExit,
   onClose,
 }: SettingsModalProps) {
+  const [signinProviderId, setSigninProviderId] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+
+  const attachSignin = useCallback(
+    async (_sessionKey: string, cols: number, rows: number) => {
+      if (!signinProviderId) return;
+      await onPtyAttachSignin(signinProviderId, cols, rows);
+    },
+    [onPtyAttachSignin, signinProviderId],
+  );
+
+  async function handleRecheck() {
+    setChecking(true);
+    try {
+      await onRecheckReadiness();
+    } finally {
+      setChecking(false);
+    }
+  }
   const [draft, setDraft] = useState<AppSettings>(() => ({
     ...settings,
     providers: settings.providers.map((p) => ({ ...p, models: { ...p.models } })),
@@ -219,18 +271,58 @@ export function SettingsModal({
         </section>
 
         <section className="space-y-2.5">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-[11px] font-medium uppercase tracking-[0.4px] text-[var(--ink-muted)]">
               Connected AI Subscriptions &amp; Providers ({draft.providers.length})
             </p>
-            <button
-              type="button"
-              onClick={() => setShowAddProvider((v) => !v)}
-              className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2.5 py-1 text-[11.5px] text-[var(--ink-primary)] hover:border-[var(--border-hover)]"
-            >
-              {showAddProvider ? "Cancel" : "+ Connect Provider"}
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={checking}
+                onClick={() => void handleRecheck()}
+                className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2.5 py-1 text-[11.5px] text-[var(--ink-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--ink-primary)] disabled:opacity-50"
+              >
+                {checking ? "Checking..." : "Re-check Status"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAddProvider((v) => !v)}
+                className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2.5 py-1 text-[11.5px] text-[var(--ink-primary)] hover:border-[var(--border-hover)]"
+              >
+                {showAddProvider ? "Cancel" : "+ Connect Provider"}
+              </button>
+            </div>
           </div>
+
+          {signinProviderId && (
+            <div className="flex h-64 flex-col overflow-hidden rounded-[8px] border border-[var(--blue)]/50 bg-[var(--bg-window)]">
+              <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3 py-1.5">
+                <span className="kleiber-mono text-[11px] text-[var(--ink-secondary)]">
+                  Interactive Sign-in · {signinProviderId}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSigninProviderId(null);
+                    void handleRecheck();
+                  }}
+                  className="rounded-[4px] border border-[var(--border)] bg-[var(--bg-btn)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ink-primary)] hover:border-[var(--border-hover)]"
+                >
+                  Done &amp; Re-check
+                </button>
+              </div>
+              <EmbeddedTerminal
+                tmuxSession={`signin-${signinProviderId}`}
+                effectiveTheme={effectiveTheme}
+                onAttach={attachSignin}
+                onWrite={onPtyWrite}
+                onResize={onPtyResize}
+                onDetach={onPtyDetach}
+                onSubscribeData={onPtySubscribeData}
+                onSubscribeExit={onPtySubscribeExit}
+              />
+            </div>
+          )}
 
           {showAddProvider && (
             <div className="space-y-2.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg-window)] p-3.5">
@@ -293,6 +385,13 @@ export function SettingsModal({
               const runtime = draft.providerRuntime.find(
                 (r) => r.provider_id === provider.id,
               );
+              const auth = readiness.find((r) => r.provider_id === provider.id);
+              const authTone =
+                auth?.state === "ready"
+                  ? "text-[var(--green)]"
+                  : auth
+                    ? "text-[var(--amber)]"
+                    : "text-[var(--ink-muted)]";
               return (
                 <div
                   key={provider.id}
@@ -300,15 +399,35 @@ export function SettingsModal({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="truncate text-[12.5px] font-medium text-[var(--ink-primary)]">
-                        {provider.display_name}
-                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="truncate text-[12.5px] font-medium text-[var(--ink-primary)]">
+                          {provider.display_name}
+                        </p>
+                        {auth && (
+                          <span
+                            title={auth.detail}
+                            className={`kleiber-mono rounded-[4px] border border-[var(--border)] bg-[var(--bg-sidebar)] px-1.5 py-0 text-[10px] ${authTone}`}
+                          >
+                            {readinessLabel(auth.state)}
+                          </span>
+                        )}
+                      </div>
                       <p className="kleiber-mono text-[10.5px] text-[var(--ink-muted)]">
-                        {provider.kind} · {provider.models.light} /{" "}
-                        {provider.models.standard} / {provider.models.deep}
+                        {auth?.detail ??
+                          `${provider.kind} · ${provider.models.light} / ${provider.models.standard} / ${provider.models.deep}`}
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
+                      {auth?.can_sign_in && (
+                        <button
+                          type="button"
+                          aria-label={`Sign in to ${provider.display_name}`}
+                          onClick={() => setSigninProviderId(provider.id)}
+                          className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2 py-1 text-[11px] font-medium text-[var(--ink-primary)] hover:border-[var(--border-hover)]"
+                        >
+                          Sign in
+                        </button>
+                      )}
                       <button
                         type="button"
                         aria-label={`${provider.enabled ? "Disconnect" : "Connect"} ${provider.display_name}`}

@@ -39,6 +39,7 @@ import {
 import {
   resolveEffectiveTheme,
   type AppSettings,
+  type ProviderReadiness,
 } from "../domain/settings";
 import type {
   TriageSessionRequest,
@@ -87,6 +88,7 @@ export function App({ system }: AppProps) {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [readiness, setReadiness] = useState<ProviderReadiness[]>([]);
   const [effectiveTheme, setEffectiveTheme] = useState<"dark" | "light">(
     "dark",
   );
@@ -184,6 +186,14 @@ export function App({ system }: AppProps) {
       })
       .catch(() => {
         // Non-blocking startup probe; persisted quotas remain visible.
+      });
+    system
+      .checkProvidersReadiness()
+      .then((statusList) => {
+        if (active) setReadiness(statusList);
+      })
+      .catch(() => {
+        // Non-blocking startup auth check.
       });
     return () => {
       active = false;
@@ -498,6 +508,20 @@ export function App({ system }: AppProps) {
     [reloadAll, system],
   );
 
+  const ptyAttachSignin = useCallback(
+    (providerId: string, cols: number, rows: number) =>
+      system.ptyAttachSignin(providerId, cols, rows),
+    [system],
+  );
+
+  async function recheckReadiness() {
+    await runAction(async () => {
+      const next = await system.checkProvidersReadiness();
+      setReadiness(next);
+      setNotice("Provider authentication status refreshed.");
+    });
+  }
+
   async function openTmuxTerminal(tmuxSession: string) {
     await runAction(async () => {
       await system.tmuxOpenInTerminal(tmuxSession);
@@ -708,6 +732,7 @@ export function App({ system }: AppProps) {
         pendingProposalCount={pendingProposalCount}
         providers={health?.configured_providers ?? []}
         quotas={quotas}
+        readiness={readiness}
         onSelectScope={(next) => {
           setScope(next);
           setListTab("now");
@@ -829,8 +854,17 @@ export function App({ system }: AppProps) {
         <SettingsModal
           settings={settings}
           quotas={quotas}
+          readiness={readiness}
+          effectiveTheme={effectiveTheme}
           onSave={saveSettings}
           onCalibrateQuota={calibrateQuota}
+          onRecheckReadiness={recheckReadiness}
+          onPtyAttachSignin={ptyAttachSignin}
+          onPtyWrite={ptyWrite}
+          onPtyResize={ptyResize}
+          onPtyDetach={ptyDetach}
+          onPtySubscribeData={ptySubscribeData}
+          onPtySubscribeExit={ptySubscribeExit}
           onClose={() => setSettingsOpen(false)}
         />
       )}

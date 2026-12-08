@@ -4,6 +4,7 @@ pub mod orchestrator;
 pub mod portfolio;
 pub mod ports;
 pub mod quota;
+pub mod readiness;
 pub mod sessions;
 pub mod system_health;
 pub mod triage;

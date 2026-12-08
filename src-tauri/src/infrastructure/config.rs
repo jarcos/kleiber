@@ -83,7 +83,7 @@ fn default_runtime_settings() -> Vec<ProviderRuntimeSettings> {
         ProviderRuntimeSettings {
             provider_id: "claude-personal".to_string(),
             binary: Some("claude".to_string()),
-            config_dir: Some("~/.claude-personal".to_string()),
+            config_dir: None,
         },
         ProviderRuntimeSettings {
             provider_id: "antigravity".to_string(),

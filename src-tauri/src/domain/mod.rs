@@ -6,6 +6,7 @@ pub mod memory;
 pub mod orchestrator;
 pub mod project;
 pub mod quota;
+pub mod readiness;
 pub mod routing;
 pub mod session;
 pub mod skills;

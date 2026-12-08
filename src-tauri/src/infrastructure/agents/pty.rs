@@ -31,6 +31,32 @@ pub struct PtySessionManager {
     sessions: Arc<Mutex<HashMap<String, ActivePty>>>,
 }
 
+/// Builds the `tmux` argument list used to attach an interactive PTY client cleanly.
+pub fn build_tmux_attach_args(tmux_session: &str) -> Vec<String> {
+    vec![
+        "set-option".to_string(),
+        "-s".to_string(),
+        "escape-time".to_string(),
+        "10".to_string(),
+        ";".to_string(),
+        "set-option".to_string(),
+        "-t".to_string(),
+        tmux_session.to_string(),
+        "status".to_string(),
+        "off".to_string(),
+        ";".to_string(),
+        "set-option".to_string(),
+        "-t".to_string(),
+        tmux_session.to_string(),
+        "mouse".to_string(),
+        "on".to_string(),
+        ";".to_string(),
+        "attach-session".to_string(),
+        "-t".to_string(),
+        tmux_session.to_string(),
+    ]
+}
+
 impl PtySessionManager {
     pub fn new() -> Self {
         Self::default()
@@ -45,28 +71,7 @@ impl PtySessionManager {
         on_data: Arc<dyn Fn(String) + Send + Sync>,
         on_exit: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<(), String> {
-        let args = vec![
-            "set-option".to_string(),
-            "-s".to_string(),
-            "escape-time".to_string(),
-            "10".to_string(),
-            ";".to_string(),
-            "set-option".to_string(),
-            "-t".to_string(),
-            tmux_session.to_string(),
-            "status".to_string(),
-            "off".to_string(),
-            ";".to_string(),
-            "set-option".to_string(),
-            "-t".to_string(),
-            tmux_session.to_string(),
-            "mouse".to_string(),
-            "on".to_string(),
-            ";".to_string(),
-            "attach-session".to_string(),
-            "-t".to_string(),
-            tmux_session.to_string(),
-        ];
+        let args = build_tmux_attach_args(tmux_session);
         self.attach_command(tmux_session, "tmux", &args, cols, rows, on_data, on_exit)
     }
 
@@ -77,6 +82,31 @@ impl PtySessionManager {
         session_key: &str,
         program: &str,
         args: &[String],
+        cols: u16,
+        rows: u16,
+        on_data: Arc<dyn Fn(String) + Send + Sync>,
+        on_exit: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<(), String> {
+        self.attach_command_with_env(
+            session_key,
+            program,
+            args,
+            &[],
+            cols,
+            rows,
+            on_data,
+            on_exit,
+        )
+    }
+
+    /// Spawns any command with explicit environment overrides inside a native PTY.
+    #[allow(clippy::too_many_arguments)]
+    pub fn attach_command_with_env(
+        &self,
+        session_key: &str,
+        program: &str,
+        args: &[String],
+        env: &[(String, String)],
         cols: u16,
         rows: u16,
         on_data: Arc<dyn Fn(String) + Send + Sync>,
@@ -102,6 +132,9 @@ impl PtySessionManager {
         }
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
+        for (key, value) in env {
+            cmd.env(key, value);
+        }
 
         let child = pair
             .slave
@@ -250,13 +283,15 @@ mod tests {
         let out_clone = Arc::clone(&output);
         let exit_clone = Arc::clone(&exited);
 
-        mgr.attach_command(
+        mgr.attach_command_with_env(
             "test-pty",
             "sh",
             &[
                 "-c".into(),
-                "printf 'ready\\n'; read line; printf 'echo:%s\\n' \"$line\"".into(),
+                "printf 'ready:%s\\n' \"$KLEIBER_PTY_ENV\"; read line; printf 'echo:%s\\n' \"$line\""
+                    .into(),
             ],
+            &[("KLEIBER_PTY_ENV".into(), "ok".into())],
             80,
             24,
             Arc::new(move |chunk| out_clone.lock().unwrap().push_str(&chunk)),
@@ -275,10 +310,37 @@ mod tests {
         }
 
         let captured = output.lock().unwrap().clone();
-        assert!(captured.contains("ready"), "captured={captured:?}");
+        assert!(captured.contains("ready:ok"), "captured={captured:?}");
         assert!(captured.contains("echo:kleiber"), "captured={captured:?}");
         assert!(mgr.write("missing-pty", "x").is_err());
         assert!(mgr.resize("missing-pty", 80, 24).is_err());
         mgr.detach("test-pty");
+
+        // Exercise attach_command wrapper cleanly.
+        let quick = Arc::new(Mutex::new(String::new()));
+        let quick_out = Arc::clone(&quick);
+        mgr.attach_command(
+            "test-pty-simple",
+            "sh",
+            &["-c".into(), "printf 'simple\\n'".into()],
+            80,
+            24,
+            Arc::new(move |chunk| quick_out.lock().unwrap().push_str(&chunk)),
+            Arc::new(|| {}),
+        )
+        .unwrap();
+        for _ in 0..20 {
+            if quick.lock().unwrap().contains("simple") {
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        assert!(quick.lock().unwrap().contains("simple"));
+        mgr.detach("test-pty-simple");
+
+        let tmux_args = build_tmux_attach_args("kleiber-s1");
+        assert!(tmux_args.contains(&"escape-time".to_string()));
+        assert!(tmux_args.contains(&"attach-session".to_string()));
+        assert!(tmux_args.contains(&"kleiber-s1".to_string()));
     }
 }

@@ -5,6 +5,7 @@ import type {
 } from "../domain/conductorStage";
 import type { ProviderProfile } from "../domain/health";
 import { formatResetCountdown, type QuotaState } from "../domain/session";
+import type { ProviderReadiness } from "../domain/settings";
 
 interface SidebarProps {
   version: string | null;
@@ -17,6 +18,7 @@ interface SidebarProps {
   pendingProposalCount: number;
   providers: ProviderProfile[];
   quotas: QuotaState[];
+  readiness: ProviderReadiness[];
   onSelectScope: (scope: SidebarScope) => void;
   onOpenCommandPalette: () => void;
   onOpenRegisterProject: () => void;
@@ -43,6 +45,7 @@ export function Sidebar({
   pendingProposalCount,
   providers,
   quotas,
+  readiness,
   onSelectScope,
   onOpenCommandPalette,
   onOpenRegisterProject,
@@ -276,6 +279,11 @@ export function Sidebar({
           .filter((p) => p.enabled)
           .map((provider) => {
             const quota = quotas.find((q) => q.provider_id === provider.id);
+            const auth = readiness.find((r) => r.provider_id === provider.id);
+            const needsAttention =
+              auth &&
+              (auth.state === "sign_in_required" ||
+                auth.state === "cli_not_found");
             const nowUnix = Math.floor(Date.now() / 1000);
             const pct5h = quota?.window_5h_pct ?? provider.available_quota_pct;
             const pctWeekly = quota?.weekly_pct ?? provider.available_quota_pct;
@@ -302,8 +310,22 @@ export function Sidebar({
                 className="flex flex-col gap-1.5 px-2 py-1.5"
               >
                 <div className="flex items-center justify-between gap-2 text-[11.5px]">
-                  <span className="truncate font-medium text-[var(--ink-secondary)]">
-                    {provider.display_name.split(" (")[0]}
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="truncate font-medium text-[var(--ink-secondary)]">
+                      {provider.display_name.split(" (")[0]}
+                    </span>
+                    {needsAttention && (
+                      <button
+                        type="button"
+                        onClick={onOpenSettings}
+                        title={auth.detail}
+                        className="kleiber-mono shrink-0 rounded-[4px] border border-[var(--amber)]/40 bg-[var(--bg-btn)] px-1.5 py-0 text-[9.5px] text-[var(--amber)] hover:border-[var(--amber)]"
+                      >
+                        {auth.state === "cli_not_found"
+                          ? "No CLI"
+                          : "Sign in"}
+                      </button>
+                    )}
                   </span>
                   <button
                     type="button"

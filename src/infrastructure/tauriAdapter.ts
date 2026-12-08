@@ -35,7 +35,7 @@ import type {
   SessionRecord,
   VerificationOutcome,
 } from "../domain/session";
-import type { AppSettings } from "../domain/settings";
+import type { AppSettings, ProviderReadiness } from "../domain/settings";
 import type {
   TriageSessionRequest,
   TriageSessionResponse,
@@ -241,6 +241,22 @@ export class TauriSystemAdapter implements SystemPort {
 
   saveSettings(settings: AppSettings): Promise<AppSettings> {
     return this.call<AppSettings>("cmd_save_settings", { settings });
+  }
+
+  checkProvidersReadiness(): Promise<ProviderReadiness[]> {
+    return this.call<ProviderReadiness[]>("cmd_check_providers_readiness");
+  }
+
+  ptyAttachSignin(
+    providerId: string,
+    cols: number,
+    rows: number,
+  ): Promise<string> {
+    return this.call<string>("cmd_pty_attach_signin", {
+      providerId,
+      cols,
+      rows,
+    });
   }
 
   listQuotas(): Promise<QuotaState[]> {

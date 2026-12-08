@@ -32,7 +32,7 @@ import type {
   SessionRecord,
   VerificationOutcome,
 } from "../domain/session";
-import type { AppSettings } from "../domain/settings";
+import type { AppSettings, ProviderReadiness } from "../domain/settings";
 import type {
   TriageSessionRequest,
   TriageSessionResponse,
@@ -91,6 +91,12 @@ export interface SystemPort {
   onPtyExit(handler: (session: string) => void): Promise<() => void>;
   getSettings(): Promise<AppSettings>;
   saveSettings(settings: AppSettings): Promise<AppSettings>;
+  checkProvidersReadiness(): Promise<ProviderReadiness[]>;
+  ptyAttachSignin(
+    providerId: string,
+    cols: number,
+    rows: number,
+  ): Promise<string>;
   listQuotas(): Promise<QuotaState[]>;
   syncLiveQuotas(): Promise<QuotaState[]>;
   setProviderQuota(

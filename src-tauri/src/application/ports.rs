@@ -2,6 +2,7 @@ use crate::domain::gate::GateEvaluation;
 use crate::domain::memory::WorkspaceSnapshot;
 use crate::domain::project::{Project, ProjectKind};
 use crate::domain::quota::{QuotaReading, QuotaState};
+use crate::domain::readiness::ProviderReadiness;
 use crate::domain::routing::{ModelRecommendation, ProviderKind, ProviderProfile};
 use crate::domain::session::{ExecutionMode, SessionLogEntry, SessionRecord, SessionStatus};
 use crate::domain::task::{NewTaskInput, Task};
@@ -170,6 +171,16 @@ pub trait WorkspaceInspector: Send + Sync {
 /// Narrow port checking whether an external detached terminal session (e.g. `tmux`) is still alive.
 pub trait SessionLivenessProbe: Send + Sync {
     fn is_tmux_session_alive(&self, tmux_session: &str) -> bool;
+}
+
+/// Narrow port probing CLI installation and official authentication status for a provider.
+pub trait ProviderReadinessProbe: Send + Sync {
+    fn check_provider(
+        &self,
+        profile: &ProviderProfile,
+        binary: Option<&str>,
+        config_dir: Option<&str>,
+    ) -> ProviderReadiness;
 }
 
 /// Narrow port running a single fast, zero-MCP scoping turn against a configured provider CLI.

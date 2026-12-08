@@ -18,13 +18,16 @@ use crate::application::portfolio::{
     change_project_phase, list_projects, register_project, RegisterProjectCommand,
 };
 use crate::application::ports::{
-    GateRunner, MemoryStore, QuotaProbe, RunnerResolver, SessionLivenessProbe, SessionLogStore,
-    SessionRepository, SkillSyncStore, TaskImporter, TaskRepository, TriageRunner,
-    WorkspaceInspector,
+    GateRunner, MemoryStore, ProviderReadinessProbe, QuotaProbe, RunnerResolver,
+    SessionLivenessProbe, SessionLogStore, SessionRepository, SkillSyncStore, TaskImporter,
+    TaskRepository, TriageRunner, WorkspaceInspector,
 };
 use crate::application::quota::{
     failover_session, list_provider_quotas, profiles_with_live_quotas, record_launch_quota,
     set_provider_quota, sync_live_quotas, FailoverResult,
+};
+use crate::application::readiness::{
+    build_signin_spec, check_providers_readiness, SignInLaunchSpec,
 };
 use crate::application::sessions::{
     launch_task_session, prepare_task_launch, read_session_logs, reconcile_live_sessions,
@@ -40,6 +43,7 @@ use crate::application::verification::{verify_and_complete_session, Verification
 use crate::domain::memory::MemoryDocument;
 use crate::domain::project::{Project, ProjectPhase};
 use crate::domain::quota::QuotaState;
+use crate::domain::readiness::ProviderReadiness;
 use crate::domain::routing::{ModelRecommendation, ProviderProfile, TaskComplexity};
 use crate::domain::session::{SessionLogEntry, SessionRecord, SessionStatus};
 use crate::domain::task::{KanbanStatus, NewTaskInput, Task};
@@ -47,13 +51,14 @@ use crate::domain::telemetry::ImprovementProposal;
 use crate::infrastructure::agents::executor::SystemProcessExecutor;
 use crate::infrastructure::agents::pty::{PtyDataEvent, PtyExitEvent, PtySessionManager};
 use crate::infrastructure::agents::quota_probe::CliQuotaProbe;
+use crate::infrastructure::agents::readiness_probe::CliReadinessProbe;
 use crate::infrastructure::agents::registry::AgentRunnerRegistry;
 use crate::infrastructure::agents::tmux::{
     capture_tmux_pane, open_tmux_in_terminal, resize_tmux_window, send_tmux_keys,
     send_tmux_literal, send_tmux_special_key, TmuxLivenessProbe,
 };
 use crate::infrastructure::agents::triage_runner::CliTriageRunner;
-use crate::infrastructure::config::LocalConfig;
+use crate::infrastructure::config::{expand_user_path, LocalConfig};
 use crate::infrastructure::git::gate_runner::ShellGateRunner;
 use crate::infrastructure::importers::features_json::FeaturesJsonImporter;
 use crate::infrastructure::importers::markdown_kanban::MarkdownKanbanImporter;
@@ -80,6 +85,7 @@ pub struct AppState {
     pub runners: Arc<dyn RunnerResolver>,
     pub triage_runner: Arc<dyn TriageRunner>,
     pub quota_probe: Arc<dyn QuotaProbe>,
+    pub readiness_probe: Arc<dyn ProviderReadinessProbe>,
     pub liveness: Arc<dyn SessionLivenessProbe>,
     pub pty: Arc<PtySessionManager>,
     pub gate_runner: Arc<dyn GateRunner>,
@@ -103,6 +109,7 @@ impl AppState {
             runners,
             triage_runner: Arc::new(CliTriageRunner::system(cfg.ephemeral_mcp_dir())),
             quota_probe: Arc::new(CliQuotaProbe::system()),
+            readiness_probe: Arc::new(CliReadinessProbe::system()),
             liveness: Arc::new(TmuxLivenessProbe::system()),
             pty: Arc::new(PtySessionManager::new()),
             gate_runner: Arc::new(ShellGateRunner::system()),
@@ -126,6 +133,7 @@ impl AppState {
             )),
             triage_runner: Arc::new(CliTriageRunner::system(temp.join("mcp"))),
             quota_probe: Arc::new(CliQuotaProbe::system()),
+            readiness_probe: Arc::new(CliReadinessProbe::system()),
             liveness: Arc::new(TmuxLivenessProbe::system()),
             pty: Arc::new(PtySessionManager::new()),
             gate_runner: Arc::new(ShellGateRunner::system()),
@@ -152,6 +160,23 @@ impl AppState {
     pub fn live_providers(&self, cfg: &LocalConfig) -> Vec<ProviderProfile> {
         profiles_with_live_quotas(self.sqlite.as_ref(), &cfg.providers)
             .unwrap_or_else(|_| cfg.providers.clone())
+    }
+
+    pub fn resolve_signin_spec(&self, provider_id: &str) -> Result<SignInLaunchSpec, String> {
+        let cfg = self.current_config();
+        let expanded_cfg_dir = cfg
+            .provider_runtime
+            .iter()
+            .find(|r| r.provider_id == provider_id)
+            .and_then(|r| r.config_dir.as_deref())
+            .filter(|s| !s.trim().is_empty())
+            .map(|d| expand_user_path(d).display().to_string());
+        build_signin_spec(
+            &cfg.providers,
+            &cfg.provider_runtime,
+            provider_id,
+            expanded_cfg_dir,
+        )
     }
 
     pub fn session_context<'a>(
@@ -445,6 +470,34 @@ pub async fn cmd_tmux_resize(tmux_session: String, cols: u16, rows: u16) -> Resu
     resize_tmux_window(&SystemProcessExecutor, &tmux_session, cols, rows)
 }
 
+type PtyDataCallback = Arc<dyn Fn(String) + Send + Sync>;
+type PtyExitCallback = Arc<dyn Fn() + Send + Sync>;
+
+fn make_pty_callbacks(
+    app: tauri::AppHandle,
+    session: String,
+) -> (PtyDataCallback, PtyExitCallback) {
+    let (app_data, sess_data) = (app.clone(), session.clone());
+    let on_data: PtyDataCallback = Arc::new(move |data| {
+        let _ = app_data.emit(
+            "pty-data",
+            PtyDataEvent {
+                session: sess_data.clone(),
+                data,
+            },
+        );
+    });
+    let on_exit: PtyExitCallback = Arc::new(move || {
+        let _ = app.emit(
+            "pty-exit",
+            PtyExitEvent {
+                session: session.clone(),
+            },
+        );
+    });
+    (on_data, on_exit)
+}
+
 #[tauri::command]
 pub async fn cmd_pty_attach(
     app: tauri::AppHandle,
@@ -460,32 +513,10 @@ pub async fn cmd_pty_attach(
                 .to_string(),
         );
     }
-    let app_data = app.clone();
-    let sess_data = tmux_session.clone();
-    let app_exit = app.clone();
-    let sess_exit = tmux_session.clone();
-    state.pty.attach_tmux(
-        &tmux_session,
-        cols,
-        rows,
-        Arc::new(move |data| {
-            let _ = app_data.emit(
-                "pty-data",
-                PtyDataEvent {
-                    session: sess_data.clone(),
-                    data,
-                },
-            );
-        }),
-        Arc::new(move || {
-            let _ = app_exit.emit(
-                "pty-exit",
-                PtyExitEvent {
-                    session: sess_exit.clone(),
-                },
-            );
-        }),
-    )
+    let (on_data, on_exit) = make_pty_callbacks(app, tmux_session.clone());
+    state
+        .pty
+        .attach_tmux(&tmux_session, cols, rows, on_data, on_exit)
 }
 
 #[tauri::command]
@@ -514,6 +545,42 @@ pub async fn cmd_pty_detach(
 ) -> Result<(), String> {
     state.pty.detach(&tmux_session);
     Ok(())
+}
+
+#[tauri::command]
+pub async fn cmd_check_providers_readiness(
+    state: State<'_, AppState>,
+) -> Result<Vec<ProviderReadiness>, String> {
+    let cfg = state.current_config();
+    Ok(check_providers_readiness(
+        state.readiness_probe.as_ref(),
+        &cfg.providers,
+        &cfg.provider_runtime,
+    ))
+}
+
+#[tauri::command]
+pub async fn cmd_pty_attach_signin(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    provider_id: String,
+    cols: u16,
+    rows: u16,
+) -> Result<String, String> {
+    let spec = state.resolve_signin_spec(&provider_id)?;
+    let session_key = format!("signin-{provider_id}");
+    let (on_data, on_exit) = make_pty_callbacks(app, session_key.clone());
+    state.pty.attach_command_with_env(
+        &session_key,
+        &spec.program,
+        &spec.args,
+        &spec.env,
+        cols,
+        rows,
+        on_data,
+        on_exit,
+    )?;
+    Ok(session_key)
 }
 
 #[tauri::command]
@@ -757,6 +824,10 @@ mod tests {
         let mut invalid_cfg = initial_cfg.clone();
         invalid_cfg.providers.clear();
         assert!(state.update_settings(invalid_cfg).is_err());
+
+        let signin_spec = state.resolve_signin_spec("claude-personal").unwrap();
+        assert_eq!(signin_spec.args, vec!["auth", "login"]);
+        assert!(state.resolve_signin_spec("missing").is_err());
 
         let synced =
             sync_project_skills(state.sqlite.as_ref(), state.skills.as_ref(), "p-int").unwrap();
