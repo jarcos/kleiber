@@ -2,7 +2,6 @@ import { useEffect, useState, type FormEvent } from "react";
 import type { TaskRowPresentation } from "../domain/conductorStage";
 import type { ProviderProfile } from "../domain/health";
 import {
-  executionModeLabel,
   gateVerdictLabel,
   type ExecutionMode,
   type LaunchPlan,
@@ -140,7 +139,10 @@ export function ConductorStage({
     task.status === "done";
 
   const isLongSpec = task.description.length > 180;
-  const hasInteractivePty = Boolean(latestSession?.tmux_session);
+  const hasRunningSession = latestSession?.status === "running";
+  const hasInteractivePty = Boolean(
+    hasRunningSession && latestSession?.tmux_session,
+  );
 
   async function handleComposerSubmit(event: FormEvent) {
     event.preventDefault();
@@ -162,7 +164,7 @@ export function ConductorStage({
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
-          {latestSession ? (
+          {hasRunningSession && latestSession ? (
             <>
               <button
                 type="button"
@@ -192,6 +194,15 @@ export function ConductorStage({
             </>
           ) : (
             <>
+              {latestSession && (
+                <button
+                  type="button"
+                  onClick={() => onVerifyGate(latestSession.id)}
+                  className="inline-flex h-[30px] items-center rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-[12px] font-medium text-[var(--ink-primary)] transition hover:border-[var(--border-hover)]"
+                >
+                  Run .gate
+                </button>
+              )}
               {task.status !== "done" && (
                 <button
                   type="button"
@@ -309,16 +320,16 @@ export function ConductorStage({
         <div className="flex flex-1 min-h-0 flex-col overflow-hidden rounded-[10px] border border-[var(--border)] bg-[var(--bg-window)]">
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3.5 py-2">
             <span className="kleiber-mono text-[11px] text-[var(--ink-body)]">
-              {latestSession?.tmux_session
+              {hasInteractivePty && latestSession
                 ? `Live PTY · ${latestSession.provider_name.split(" (")[0]} (${latestSession.model})`
                 : latestSession
-                  ? `${executionModeLabel(latestSession.mode)} · ${latestSession.model}`
+                  ? `Last session (${latestSession.status}) · ${latestSession.model}`
                   : launchPlan
                     ? `Ready · ${launchPlan.recommendation.provider_name.split(" (")[0]} (${launchPlan.recommendation.model})`
                     : "Agent Session"}
             </span>
             <div className="flex items-center gap-2">
-              {!latestSession && launchPlan && (
+              {!hasInteractivePty && launchPlan && (
                 <button
                   type="button"
                   onClick={() => setShowCommandPreview((v) => !v)}

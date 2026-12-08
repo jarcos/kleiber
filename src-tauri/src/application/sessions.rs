@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::application::kanban::read_project_memory;
 use crate::application::ports::{
-    MemoryStore, ProjectRepository, RunnerResolver, SessionLogStore, SessionRepository,
-    SessionRequest, TaskRepository,
+    MemoryStore, ProjectRepository, RunnerResolver, SessionLivenessProbe, SessionLogStore,
+    SessionRepository, SessionRequest, TaskRepository,
 };
 use crate::domain::context_pack::{ContextPack, ContextPackBuilder, ContextPackInput};
 use crate::domain::mcp::{McpSelection, McpServerSpec, ZeroBloatMcpSelector};
@@ -299,6 +299,32 @@ pub fn list_sessions(
     Ok(sessions)
 }
 
+/// Lists sessions while reconciling stale `Running` tmux sessions whose tmux server/session no longer exists.
+pub fn reconcile_live_sessions(
+    repo: &dyn SessionRepository,
+    liveness: &dyn SessionLivenessProbe,
+    project_id: Option<&str>,
+) -> Result<Vec<SessionRecord>, String> {
+    let mut sessions = repo.list(project_id)?;
+    let now = now_unix();
+    for session in &mut sessions {
+        if session.status == SessionStatus::Running {
+            if let Some(tmux_name) = session.tmux_session.as_deref() {
+                if !liveness.is_tmux_session_alive(tmux_name) {
+                    session.status = SessionStatus::Completed;
+                    session.finished_at_unix = Some(now);
+                    session.output_summary =
+                        "Previous tmux session ended. Start a new fresh-context session when ready."
+                            .to_string();
+                    repo.save(session)?;
+                }
+            }
+        }
+    }
+    sessions.sort_by_key(|a| std::cmp::Reverse(a.started_at_unix));
+    Ok(sessions)
+}
+
 pub fn read_session_logs(
     store: &dyn SessionLogStore,
     session_id: &str,
@@ -581,6 +607,18 @@ mod tests {
         // Collision guard blocks launching another concurrent session in the same project
         let collision = launch_task_session(&ctx, &input);
         assert!(collision.is_err());
+
+        // Reconciling with a liveness probe marks dead tmux sessions Completed and clears collision
+        struct DeadProbe;
+        impl SessionLivenessProbe for DeadProbe {
+            fn is_tmux_session_alive(&self, _: &str) -> bool {
+                false
+            }
+        }
+        let reconciled = reconcile_live_sessions(&sessions, &DeadProbe, Some("p1")).unwrap();
+        assert_eq!(reconciled[0].status, SessionStatus::Completed);
+        assert!(reconciled[0].finished_at_unix.is_some());
+        assert!(launch_task_session(&ctx, &input).is_ok());
     }
 
     #[test]

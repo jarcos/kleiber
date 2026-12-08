@@ -1,7 +1,10 @@
 use std::path::Path;
+use std::sync::Arc;
 
-use crate::application::ports::AgentCommandSpec;
-use crate::infrastructure::agents::executor::{shell_quote, ProcessExecutor};
+use crate::application::ports::{AgentCommandSpec, SessionLivenessProbe};
+use crate::infrastructure::agents::executor::{
+    shell_quote, ProcessExecutor, SystemProcessExecutor,
+};
 use crate::infrastructure::config::{expand_user_path, PreferredTerminal};
 
 const ALLOWED_SPECIAL_KEYS: &[&str] = &[
@@ -242,6 +245,39 @@ pub fn resize_tmux_window(
     Ok(())
 }
 
+/// Returns true when the given detached `tmux` session still exists in the active tmux server.
+pub fn is_tmux_session_alive(executor: &dyn ProcessExecutor, tmux_session: &str) -> bool {
+    let spec = AgentCommandSpec {
+        program: "tmux".into(),
+        args: vec!["has-session".into(), "-t".into(), tmux_session.to_string()],
+        env: vec![],
+        working_dir: ".".into(),
+        command_preview: format!("tmux has-session -t {tmux_session}"),
+    };
+    executor.execute(&spec).is_ok_and(|out| out.exit_code == 0)
+}
+
+/// Infrastructure adapter probing `tmux` session liveness behind `SessionLivenessProbe`.
+pub struct TmuxLivenessProbe {
+    executor: Arc<dyn ProcessExecutor>,
+}
+
+impl TmuxLivenessProbe {
+    pub fn system() -> Self {
+        Self::with_executor(Arc::new(SystemProcessExecutor))
+    }
+
+    pub fn with_executor(executor: Arc<dyn ProcessExecutor>) -> Self {
+        Self { executor }
+    }
+}
+
+impl SessionLivenessProbe for TmuxLivenessProbe {
+    fn is_tmux_session_alive(&self, tmux_session: &str) -> bool {
+        is_tmux_session_alive(self.executor.as_ref(), tmux_session)
+    }
+}
+
 /// Resolves `PreferredTerminal::Auto` by detecting installed macOS terminal emulators.
 pub fn resolve_terminal_app(preferred: PreferredTerminal) -> PreferredTerminal {
     if preferred != PreferredTerminal::Auto {
@@ -412,12 +448,24 @@ mod tests {
         assert!(send_tmux_special_key(&ok_exec, "kleiber-s1", "InvalidKey").is_err());
         assert!(resize_tmux_window(&ok_exec, "kleiber-s1", 92, 30).is_ok());
         assert!(open_tmux_in_terminal(&ok_exec, "kleiber-s1", PreferredTerminal::Auto).is_ok());
+        assert!(TmuxLivenessProbe::with_executor(Arc::new(FakeExec {
+            exit_code: 0,
+            stdout: String::new(),
+            stderr: String::new(),
+        }))
+        .is_tmux_session_alive("kleiber-s1"));
 
         let err_exec = FakeExec {
             exit_code: 1,
             stdout: String::new(),
             stderr: "session not found".into(),
         };
+        assert!(!TmuxLivenessProbe::with_executor(Arc::new(FakeExec {
+            exit_code: 1,
+            stdout: String::new(),
+            stderr: "no such session".into(),
+        }))
+        .is_tmux_session_alive("kleiber-missing"));
         assert!(capture_tmux_pane(&err_exec, "kleiber-missing").is_err());
         assert!(send_tmux_keys(&err_exec, "kleiber-missing", "hi").is_err());
         assert!(send_tmux_literal(&err_exec, "kleiber-missing", "hi").is_err());

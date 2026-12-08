@@ -852,4 +852,47 @@ describe("Kleiber 3-Pane Conductor App", () => {
     await user.click(screen.getByRole("button", { name: "Dismiss error" }));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
+
+  it("does not attach PTY for completed historical sessions and allows launching a fresh session", async () => {
+    const system = createInMemorySystem();
+    system.listSessions = vi.fn().mockResolvedValue([
+      {
+        id: "sess-old",
+        project_id: "p1",
+        task_id: "t1",
+        provider_id: "claude-personal",
+        provider_name: "Claude Code (Claude Pro)",
+        provider_kind: "claude_cli",
+        model: "sonnet",
+        effort: "medium",
+        mode: "conductor",
+        status: "completed",
+        allowed_mcps: [],
+        estimated_mcp_tokens_saved: 38000,
+        rtk_enabled: false,
+        log_path: "~/.kleiber/logs/sess-old.jsonl",
+        tmux_session: "kleiber-sess-old",
+        command_preview: "claude",
+        started_at_unix: 1000,
+        finished_at_unix: 2000,
+        exit_code: 0,
+        output_summary: "Previous tmux session ended.",
+      },
+    ]);
+
+    render(<App system={system} />);
+    expect(
+      await screen.findByText(/Previous tmux session ended/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("embedded-pty-terminal"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Start Agent" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Run .gate" }),
+    ).toBeInTheDocument();
+    expect(system.ptyAttach).not.toHaveBeenCalled();
+  });
 });

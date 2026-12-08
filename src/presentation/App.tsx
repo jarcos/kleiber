@@ -490,8 +490,12 @@ export function App({ system }: AppProps) {
     [system],
   );
   const ptySubscribeExit = useCallback(
-    (handler: (session: string) => void) => system.onPtyExit(handler),
-    [system],
+    (handler: (session: string) => void) =>
+      system.onPtyExit((session) => {
+        handler(session);
+        void reloadAll();
+      }),
+    [reloadAll, system],
   );
 
   async function openTmuxTerminal(tmuxSession: string) {

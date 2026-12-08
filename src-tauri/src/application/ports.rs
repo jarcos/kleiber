@@ -167,6 +167,11 @@ pub trait WorkspaceInspector: Send + Sync {
     fn inspect(&self, project_path: &str, kind: ProjectKind) -> WorkspaceSnapshot;
 }
 
+/// Narrow port checking whether an external detached terminal session (e.g. `tmux`) is still alive.
+pub trait SessionLivenessProbe: Send + Sync {
+    fn is_tmux_session_alive(&self, tmux_session: &str) -> bool;
+}
+
 /// Narrow port running a single fast, zero-MCP scoping turn against a configured provider CLI.
 pub trait TriageRunner: Send + Sync {
     fn run_scoping_prompt(

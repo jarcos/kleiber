@@ -18,16 +18,17 @@ use crate::application::portfolio::{
     change_project_phase, list_projects, register_project, RegisterProjectCommand,
 };
 use crate::application::ports::{
-    GateRunner, MemoryStore, QuotaProbe, RunnerResolver, SessionLogStore, SessionRepository,
-    SkillSyncStore, TaskImporter, TaskRepository, TriageRunner, WorkspaceInspector,
+    GateRunner, MemoryStore, QuotaProbe, RunnerResolver, SessionLivenessProbe, SessionLogStore,
+    SessionRepository, SkillSyncStore, TaskImporter, TaskRepository, TriageRunner,
+    WorkspaceInspector,
 };
 use crate::application::quota::{
     failover_session, list_provider_quotas, profiles_with_live_quotas, record_launch_quota,
     set_provider_quota, sync_live_quotas, FailoverResult,
 };
 use crate::application::sessions::{
-    launch_task_session, list_sessions, prepare_task_launch, read_session_logs, LaunchPlan,
-    LaunchTaskInput, SessionUseCaseContext,
+    launch_task_session, prepare_task_launch, read_session_logs, reconcile_live_sessions,
+    LaunchPlan, LaunchTaskInput, SessionUseCaseContext,
 };
 use crate::application::system_health::{
     get_health_summary, recommend_model_for_task, HealthSummary,
@@ -49,7 +50,7 @@ use crate::infrastructure::agents::quota_probe::CliQuotaProbe;
 use crate::infrastructure::agents::registry::AgentRunnerRegistry;
 use crate::infrastructure::agents::tmux::{
     capture_tmux_pane, open_tmux_in_terminal, resize_tmux_window, send_tmux_keys,
-    send_tmux_literal, send_tmux_special_key,
+    send_tmux_literal, send_tmux_special_key, TmuxLivenessProbe,
 };
 use crate::infrastructure::agents::triage_runner::CliTriageRunner;
 use crate::infrastructure::config::LocalConfig;
@@ -79,6 +80,7 @@ pub struct AppState {
     pub runners: Arc<dyn RunnerResolver>,
     pub triage_runner: Arc<dyn TriageRunner>,
     pub quota_probe: Arc<dyn QuotaProbe>,
+    pub liveness: Arc<dyn SessionLivenessProbe>,
     pub pty: Arc<PtySessionManager>,
     pub gate_runner: Arc<dyn GateRunner>,
     pub skills: Arc<dyn SkillSyncStore>,
@@ -101,6 +103,7 @@ impl AppState {
             runners,
             triage_runner: Arc::new(CliTriageRunner::system(cfg.ephemeral_mcp_dir())),
             quota_probe: Arc::new(CliQuotaProbe::system()),
+            liveness: Arc::new(TmuxLivenessProbe::system()),
             pty: Arc::new(PtySessionManager::new()),
             gate_runner: Arc::new(ShellGateRunner::system()),
             skills: Arc::new(FsSkillSyncStore),
@@ -123,6 +126,7 @@ impl AppState {
             )),
             triage_runner: Arc::new(CliTriageRunner::system(temp.join("mcp"))),
             quota_probe: Arc::new(CliQuotaProbe::system()),
+            liveness: Arc::new(TmuxLivenessProbe::system()),
             pty: Arc::new(PtySessionManager::new()),
             gate_runner: Arc::new(ShellGateRunner::system()),
             skills: Arc::new(FsSkillSyncStore),
@@ -202,6 +206,7 @@ pub fn recommend_routing(
     providers: Option<Vec<ProviderProfile>>,
 ) -> Result<ModelRecommendation, String> {
     let cfg = state.current_config();
+    let _ = reconcile_live_sessions(state.sqlite.as_ref(), state.liveness.as_ref(), None);
     let live = state.live_providers(&cfg);
     let pool = providers.as_deref().unwrap_or(&live);
     recommend_model_for_task(complexity, pool).map_err(|e| e.to_string())
@@ -365,6 +370,7 @@ pub fn cmd_prepare_task_launch(
     input: LaunchTaskInput,
 ) -> Result<LaunchPlan, String> {
     let cfg = state.current_config();
+    let _ = reconcile_live_sessions(state.sqlite.as_ref(), state.liveness.as_ref(), None);
     let live = state.live_providers(&cfg);
     let ctx = state.session_context(&cfg, &live);
     prepare_task_launch(&ctx, &input)
@@ -376,6 +382,7 @@ pub async fn cmd_launch_task_session(
     input: LaunchTaskInput,
 ) -> Result<SessionRecord, String> {
     let cfg = state.current_config();
+    let _ = reconcile_live_sessions(state.sqlite.as_ref(), state.liveness.as_ref(), None);
     let live = state.live_providers(&cfg);
     let ctx = state.session_context(&cfg, &live);
     let complexity = TaskRepository::find_by_id(state.sqlite.as_ref(), &input.task_id)?
@@ -393,11 +400,15 @@ pub async fn cmd_launch_task_session(
 }
 
 #[tauri::command]
-pub fn cmd_list_sessions(
+pub async fn cmd_list_sessions(
     state: State<'_, AppState>,
     project_id: Option<String>,
 ) -> Result<Vec<SessionRecord>, String> {
-    list_sessions(state.sqlite.as_ref(), project_id.as_deref())
+    reconcile_live_sessions(
+        state.sqlite.as_ref(),
+        state.liveness.as_ref(),
+        project_id.as_deref(),
+    )
 }
 
 #[tauri::command]
@@ -442,6 +453,13 @@ pub async fn cmd_pty_attach(
     cols: u16,
     rows: u16,
 ) -> Result<(), String> {
+    if !state.liveness.is_tmux_session_alive(&tmux_session) {
+        let _ = reconcile_live_sessions(state.sqlite.as_ref(), state.liveness.as_ref(), None);
+        return Err(
+            "Previous tmux session is no longer active. Click Start Agent to open a fresh session."
+                .to_string(),
+        );
+    }
     let app_data = app.clone();
     let sess_data = tmux_session.clone();
     let app_exit = app.clone();
@@ -560,6 +578,7 @@ pub async fn cmd_failover_session(
     session_id: String,
 ) -> Result<FailoverResult, String> {
     let cfg = state.current_config();
+    let _ = reconcile_live_sessions(state.sqlite.as_ref(), state.liveness.as_ref(), None);
     let live = state.live_providers(&cfg);
     let ctx = state.session_context(&cfg, &live);
     failover_session(&ctx, state.sqlite.as_ref(), &session_id)
@@ -604,6 +623,7 @@ pub async fn cmd_run_autonomous_batch(
     request: BatchRunRequest,
 ) -> Result<BatchRunReport, String> {
     let cfg = state.current_config();
+    let _ = reconcile_live_sessions(state.sqlite.as_ref(), state.liveness.as_ref(), None);
     let live = state.live_providers(&cfg);
     let ctx = state.session_context(&cfg, &live);
     let notifier = NtfyNotifier::system(cfg.ntfy_server.clone(), cfg.ntfy_topic.clone());
