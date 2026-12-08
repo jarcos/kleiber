@@ -201,7 +201,8 @@ mod tests {
 
     #[test]
     fn inspects_git_repository_and_non_code_workspace_directories() {
-        let dir = std::env::temp_dir().join("kleiber-inspector-test");
+        let dir =
+            std::env::temp_dir().join(format!("kleiber-inspector-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join(".git")).unwrap();
         fs::create_dir_all(dir.join("notes")).unwrap();

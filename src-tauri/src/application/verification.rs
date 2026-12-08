@@ -120,8 +120,12 @@ pub fn verify_and_complete_session(
                 .map_err(|e| e.to_string())?;
             tasks.save(&task)?;
 
-            session.status = SessionStatus::Failed;
-            session.finished_at_unix = Some(now_unix());
+            let keep_live_terminal =
+                session.status == SessionStatus::Running && session.tmux_session.is_some();
+            if !keep_live_terminal {
+                session.status = SessionStatus::Failed;
+                session.finished_at_unix = Some(now_unix());
+            }
             session.exit_code = evaluation.exit_code;
             session.output_summary = "Verification gate failed; task remains open.".to_string();
             sessions.save(&session)?;
@@ -307,7 +311,7 @@ mod tests {
     }
 
     #[test]
-    fn keeps_task_open_and_leaves_memory_untouched_when_gate_fails() {
+    fn keeps_task_open_and_live_tmux_session_running_when_gate_fails() {
         let (p, t, s, m) = base_state();
         let out =
             verify_and_complete_session(&p, &t, &s, &m, &FakeGate(Some(GateVerdict::Failed)), "s1")
@@ -318,8 +322,30 @@ mod tests {
             t.find_by_id("t1").unwrap().unwrap().status(),
             KanbanStatus::Verification
         );
+        // Live interactive Conductor tmux sessions remain attached so the operator can fix the failure.
         assert_eq!(
             s.find_by_id("s1").unwrap().unwrap().status,
+            SessionStatus::Running
+        );
+
+        // Non-tmux (Orchestrator) sessions still transition to Failed on red gate.
+        let mut headless = s.find_by_id("s1").unwrap().unwrap();
+        headless.id = "s-headless".into();
+        headless.tmux_session = None;
+        headless.mode = ExecutionMode::Orchestrator;
+        s.save(&headless).unwrap();
+        let out2 = verify_and_complete_session(
+            &p,
+            &t,
+            &s,
+            &m,
+            &FakeGate(Some(GateVerdict::Failed)),
+            "s-headless",
+        )
+        .unwrap();
+        assert!(!out2.task_closed);
+        assert_eq!(
+            s.find_by_id("s-headless").unwrap().unwrap().status,
             SessionStatus::Failed
         );
     }

@@ -30,7 +30,8 @@ mod tests {
 
     #[test]
     fn writes_portable_skill_files_creating_parent_directories() {
-        let dir = std::env::temp_dir().join("kleiber-skills-fs-test");
+        let dir =
+            std::env::temp_dir().join(format!("kleiber-skills-fs-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let store = FsSkillSyncStore;
 

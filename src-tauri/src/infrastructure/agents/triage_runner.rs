@@ -137,7 +137,8 @@ mod tests {
 
     #[test]
     fn runs_scoping_prompts_for_claude_and_agy_and_handles_errors() {
-        let dir = std::env::temp_dir().join("kleiber-triage-runner-test");
+        let dir =
+            std::env::temp_dir().join(format!("kleiber-triage-runner-test-{}", std::process::id()));
         let ok_runner = CliTriageRunner::with_executor(
             Arc::new(StubExec(ProcessOutput {
                 exit_code: 0,

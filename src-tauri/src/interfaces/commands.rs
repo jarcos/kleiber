@@ -59,8 +59,9 @@ use crate::infrastructure::agents::quota_probe::CliQuotaProbe;
 use crate::infrastructure::agents::readiness_probe::CliReadinessProbe;
 use crate::infrastructure::agents::registry::AgentRunnerRegistry;
 use crate::infrastructure::agents::tmux::{
-    capture_tmux_pane, open_external_url, open_tmux_in_terminal, resize_tmux_window,
-    send_tmux_keys, send_tmux_literal, send_tmux_special_key, TmuxLivenessProbe,
+    capture_tmux_pane, kill_tmux_session, open_external_url, open_tmux_in_terminal,
+    resize_tmux_window, send_tmux_keys, send_tmux_literal, send_tmux_special_key,
+    TmuxLivenessProbe,
 };
 use crate::infrastructure::agents::triage_runner::CliTriageRunner;
 use crate::infrastructure::config::{expand_user_path, LocalConfig};
@@ -126,7 +127,7 @@ impl AppState {
 
     #[cfg(test)]
     pub fn in_memory() -> Self {
-        let temp = std::env::temp_dir().join("kleiber-state-test");
+        let temp = std::env::temp_dir().join(format!("kleiber-state-test-{}", std::process::id()));
         let cfg = LocalConfig::default();
         Self {
             sqlite: Arc::new(SqliteRepository::in_memory().unwrap()),
@@ -314,6 +315,39 @@ impl AppState {
         failover_session(&ctx, self.sqlite.as_ref(), session_id)
     }
 
+    pub fn close_task_live_sessions(&self, task_id: &str) {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        if let Ok(all) = SessionRepository::list(self.sqlite.as_ref(), None) {
+            for mut session in all {
+                if session.task_id == task_id && session.status == SessionStatus::Running {
+                    if let Some(tmux) = session.tmux_session.as_deref() {
+                        self.pty.detach(tmux);
+                        let _ = kill_tmux_session(&SystemProcessExecutor, tmux);
+                    }
+                    session.status = SessionStatus::Completed;
+                    session.finished_at_unix = Some(now);
+                    session.output_summary = "Task marked Done; live session closed.".to_string();
+                    let _ = SessionRepository::save(self.sqlite.as_ref(), &session);
+                }
+            }
+        }
+    }
+
+    pub fn move_task_with_cleanup(
+        &self,
+        task_id: &str,
+        next_status: KanbanStatus,
+    ) -> Result<Task, String> {
+        let task = move_task(self.sqlite.as_ref(), task_id, next_status)?;
+        if next_status == KanbanStatus::Done {
+            self.close_task_live_sessions(task_id);
+        }
+        Ok(task)
+    }
+
     pub fn verify_gate(&self, session_id: &str) -> Result<VerificationOutcome, String> {
         let outcome = verify_and_complete_session(
             self.sqlite.as_ref(),
@@ -324,6 +358,12 @@ impl AppState {
             session_id,
         )?;
         if let Some(session) = SessionRepository::find_by_id(self.sqlite.as_ref(), session_id)? {
+            if outcome.task_closed {
+                if let Some(tmux) = session.tmux_session.as_deref() {
+                    self.pty.detach(tmux);
+                    let _ = kill_tmux_session(&SystemProcessExecutor, tmux);
+                }
+            }
             let complexity = TaskRepository::find_by_id(self.sqlite.as_ref(), &session.task_id)?
                 .map(|t| t.complexity())
                 .unwrap_or(TaskComplexity::Standard);
@@ -425,7 +465,7 @@ pub fn cmd_move_task(
     task_id: String,
     next_status: KanbanStatus,
 ) -> Result<Task, String> {
-    move_task(state.sqlite.as_ref(), &task_id, next_status)
+    state.move_task_with_cleanup(&task_id, next_status)
 }
 
 #[tauri::command]
@@ -866,7 +906,8 @@ mod tests {
 
     #[test]
     fn app_state_integrates_sqlite_importers_and_launch_preview() {
-        let dir = std::env::temp_dir().join("kleiber-cmd-en-phase2");
+        let dir =
+            std::env::temp_dir().join(format!("kleiber-cmd-en-phase2-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 
@@ -1042,7 +1083,8 @@ mod tests {
 
     #[test]
     fn app_state_orchestrates_launches_gates_batches_and_dead_tmux_guards() {
-        let dir = std::env::temp_dir().join("kleiber-cmd-orchestration");
+        let dir =
+            std::env::temp_dir().join(format!("kleiber-cmd-orchestration-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 
@@ -1130,6 +1172,24 @@ mod tests {
             })
             .unwrap();
         assert_eq!(batch.closed, 0);
+
+        // Moving a task with an active session to Done closes its running session cleanly.
+        let mut live_sess = launched.clone();
+        live_sess.id = "sess-live-close".into();
+        live_sess.status = SessionStatus::Running;
+        live_sess.tmux_session = Some("kleiber-nonexistent-cleanup-test".into());
+        SessionRepository::save(state.sqlite.as_ref(), &live_sess).unwrap();
+        let moved = state
+            .move_task_with_cleanup("t-orch-1", KanbanStatus::Done)
+            .unwrap();
+        assert_eq!(moved.status(), KanbanStatus::Done);
+        assert_eq!(
+            SessionRepository::find_by_id(state.sqlite.as_ref(), "sess-live-close")
+                .unwrap()
+                .unwrap()
+                .status,
+            SessionStatus::Completed
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

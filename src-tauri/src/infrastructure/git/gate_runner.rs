@@ -83,7 +83,8 @@ mod tests {
 
     #[test]
     fn detects_dot_gate_and_legacy_fallback_files() {
-        let dir = std::env::temp_dir().join("kleiber-gate-detect-test");
+        let dir =
+            std::env::temp_dir().join(format!("kleiber-gate-detect-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let runner = ShellGateRunner::system();

@@ -10,6 +10,7 @@ import {
 } from "../domain/session";
 import type { PreferredTerminal } from "../domain/settings";
 import { EmbeddedTerminal } from "./EmbeddedTerminal";
+import { Spinner, type BusyActionKey } from "./Spinner";
 
 const EXTERNAL_TERMINAL_LABEL: Record<PreferredTerminal, string> = {
   auto: "Open External",
@@ -29,6 +30,8 @@ interface ConductorStageProps {
   providerOverride: string;
   capabilitiesText: string;
   launching: boolean;
+  busyKey: BusyActionKey | null;
+  busyLabel: string | null;
   sessionLogs: SessionLogEntry[];
   waitingForInputReason: string | null;
   lastVerification: VerificationOutcome | null;
@@ -73,6 +76,8 @@ export function ConductorStage({
   providerOverride,
   capabilitiesText,
   launching,
+  busyKey,
+  busyLabel,
   sessionLogs,
   waitingForInputReason,
   lastVerification,
@@ -149,9 +154,11 @@ export function ConductorStage({
   const hasInteractivePty = Boolean(
     hasRunningSession && latestSession?.tmux_session,
   );
+  const isBusy = launching || busyKey !== null;
 
   async function handleComposerSubmit(event: FormEvent) {
     event.preventDefault();
+    if (isBusy) return;
     const val = composerText.trim();
     if (!val) return;
     if (pauseMode) {
@@ -179,25 +186,41 @@ export function ConductorStage({
             <>
               <button
                 type="button"
+                disabled={isBusy}
                 onClick={() => onVerifyGate(latestSession.id)}
-                className="inline-flex h-[30px] items-center rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-[12px] font-medium text-[var(--ink-primary)] transition hover:border-[var(--border-hover)]"
+                className="inline-flex h-[30px] items-center gap-1.5 rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-[12px] font-medium text-[var(--ink-primary)] transition hover:border-[var(--border-hover)] disabled:cursor-not-allowed disabled:opacity-50"
               >
-                Run .gate
+                {busyKey === "gate" && <Spinner />}
+                {busyKey === "gate" ? "Running .gate..." : "Run .gate"}
               </button>
+              {task.status !== "done" && (
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => onMarkDone(task.id)}
+                  className="inline-flex h-[30px] items-center gap-1.5 rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-[12px] font-medium text-[var(--ink-secondary)] transition hover:border-[var(--border-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {busyKey === "done" && <Spinner />}
+                  {busyKey === "done" ? "Closing..." : "Mark Done"}
+                </button>
+              )}
               <button
                 type="button"
+                disabled={isBusy}
                 onClick={() => onFailoverSession(latestSession.id)}
-                className="inline-flex h-[30px] items-center rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-[12px] font-medium text-[var(--amber)] transition hover:border-[var(--border-hover)]"
+                className="inline-flex h-[30px] items-center gap-1.5 rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-[12px] font-medium text-[var(--amber)] transition hover:border-[var(--border-hover)] disabled:cursor-not-allowed disabled:opacity-50"
               >
-                Failover
+                {busyKey === "failover" && <Spinner />}
+                {busyKey === "failover" ? "Failing over..." : "Failover"}
               </button>
               {latestSession.tmux_session && (
                 <button
                   type="button"
+                  disabled={isBusy}
                   onClick={() =>
                     onOpenTmuxTerminal(latestSession.tmux_session!)
                   }
-                  className="inline-flex h-[30px] items-center rounded-[5px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-ink)] transition hover:bg-[var(--btn-primary-hover)]"
+                  className="inline-flex h-[30px] items-center rounded-[5px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-ink)] transition hover:bg-[var(--btn-primary-hover)] disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {EXTERNAL_TERMINAL_LABEL[preferredTerminal]}
                 </button>
@@ -208,28 +231,33 @@ export function ConductorStage({
               {latestSession && (
                 <button
                   type="button"
+                  disabled={isBusy}
                   onClick={() => onVerifyGate(latestSession.id)}
-                  className="inline-flex h-[30px] items-center rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-[12px] font-medium text-[var(--ink-primary)] transition hover:border-[var(--border-hover)]"
+                  className="inline-flex h-[30px] items-center gap-1.5 rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-[12px] font-medium text-[var(--ink-primary)] transition hover:border-[var(--border-hover)] disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Run .gate
+                  {busyKey === "gate" && <Spinner />}
+                  {busyKey === "gate" ? "Running .gate..." : "Run .gate"}
                 </button>
               )}
               {task.status !== "done" && (
                 <button
                   type="button"
+                  disabled={isBusy}
                   onClick={() => onMarkDone(task.id)}
-                  className="inline-flex h-[30px] items-center rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-[12px] font-medium text-[var(--ink-secondary)] transition hover:border-[var(--border-hover)]"
+                  className="inline-flex h-[30px] items-center gap-1.5 rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-[12px] font-medium text-[var(--ink-secondary)] transition hover:border-[var(--border-hover)] disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Mark Done
+                  {busyKey === "done" && <Spinner />}
+                  {busyKey === "done" ? "Closing..." : "Mark Done"}
                 </button>
               )}
               <button
                 type="button"
-                disabled={launching || task.status === "done"}
+                disabled={isBusy || task.status === "done"}
                 onClick={() => void onLaunchSession()}
-                className="inline-flex h-[30px] items-center rounded-[5px] bg-[var(--btn-primary-bg)] px-3.5 text-[12px] font-medium text-[var(--btn-primary-ink)] transition hover:bg-[var(--btn-primary-hover)] disabled:opacity-40"
+                className="inline-flex h-[30px] items-center gap-1.5 rounded-[5px] bg-[var(--btn-primary-bg)] px-3.5 text-[12px] font-medium text-[var(--btn-primary-ink)] transition hover:bg-[var(--btn-primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
               >
-                {launching
+                {(launching || busyKey === "launch") && <Spinner />}
+                {launching || busyKey === "launch"
                   ? "Starting..."
                   : rhythm === "conductor"
                     ? "Start Agent"
@@ -284,9 +312,11 @@ export function ConductorStage({
             <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
+                disabled={isBusy}
                 onClick={() => onUnblockTask(task.id)}
-                className="inline-flex h-[28px] items-center rounded-[5px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-ink)] transition hover:bg-[var(--btn-primary-hover)]"
+                className="inline-flex h-[28px] items-center gap-1.5 rounded-[5px] bg-[var(--btn-primary-bg)] px-3 text-[12px] font-medium text-[var(--btn-primary-ink)] transition hover:bg-[var(--btn-primary-hover)] disabled:cursor-not-allowed disabled:opacity-50"
               >
+                {busyKey === "unblock" && <Spinner />}
                 Unblock &amp; Ready
               </button>
               <span className="text-[11px] text-[var(--ink-muted)]">
@@ -364,6 +394,13 @@ export function ConductorStage({
               </span>
             </div>
           </div>
+
+          {busyLabel && (
+            <div className="kleiber-mono flex shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-emblem)] px-3.5 py-2 text-[11px] text-[var(--blue)]">
+              <Spinner />
+              <span>{busyLabel}</span>
+            </div>
+          )}
 
           {activeVerification && (
             <div className="kleiber-mono shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-emblem)] px-3.5 py-2 text-[11px]">
@@ -518,8 +555,9 @@ export function ConductorStage({
 
               <button
                 type="submit"
+                disabled={isBusy}
                 aria-label="Send to Conductor"
-                className="inline-flex h-[26px] w-[26px] items-center justify-center rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] text-[12px] text-[var(--ink-secondary)] transition hover:border-[var(--border-hover)] hover:text-[var(--ink-primary)]"
+                className="inline-flex h-[26px] w-[26px] items-center justify-center rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] text-[12px] text-[var(--ink-secondary)] transition hover:border-[var(--border-hover)] hover:text-[var(--ink-primary)] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 →
               </button>

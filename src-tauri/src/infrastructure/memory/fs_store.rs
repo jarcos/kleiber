@@ -61,7 +61,8 @@ mod tests {
 
     #[test]
     fn reads_saves_memory_and_exports_kanban_on_disk() {
-        let dir = std::env::temp_dir().join("kleiber-memory-en-fs-test");
+        let dir =
+            std::env::temp_dir().join(format!("kleiber-memory-en-fs-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let dir_str = dir.to_str().unwrap();
 

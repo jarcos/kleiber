@@ -148,7 +148,8 @@ mod tests {
 
     #[test]
     fn reads_markdown_from_disk() {
-        let path = std::env::temp_dir().join("kleiber-board-en-test.md");
+        let path =
+            std::env::temp_dir().join(format!("kleiber-board-en-test-{}.md", std::process::id()));
         fs::write(&path, "## To Do\n- [ ] Simple task\n").unwrap();
         let tasks = MarkdownKanbanImporter
             .read_from_path("demo", path.to_str().unwrap())

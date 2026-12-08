@@ -182,7 +182,8 @@ mod tests {
 
     #[test]
     fn loads_custom_config_and_expands_user_paths() {
-        let dir = std::env::temp_dir().join("kleiber-test-config-en");
+        let dir =
+            std::env::temp_dir().join(format!("kleiber-test-config-en-{}", std::process::id()));
         let _ = fs::create_dir_all(&dir);
         let file = dir.join("config.json");
         fs::write(

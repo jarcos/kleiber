@@ -968,4 +968,72 @@ describe("Kleiber 3-Pane Conductor App", () => {
     ).toBeInTheDocument();
     expect(system.ptyAttach).not.toHaveBeenCalled();
   });
+
+  it("shows blocking loading spinner, locks action buttons while Run .gate is executing, and keeps Mark Done accessible on live sessions", async () => {
+    const system = createInMemorySystem();
+    let resolveGate!: (val: {
+      session_id: string;
+      task_id: string;
+      evaluation: {
+        verdict: "passed";
+        command: string;
+        exit_code: number;
+        tail_output: string;
+      };
+      task_closed: boolean;
+      memory_updated: boolean;
+    }) => void;
+    system.verifySessionGate = vi.fn().mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveGate = resolve;
+        }),
+    );
+
+    const user = userEvent.setup();
+    render(<App system={system} />);
+    await screen.findByText("Choose weak ref or teardown");
+
+    await user.click(screen.getByRole("button", { name: "Start Agent" }));
+    expect(
+      await screen.findByTestId("embedded-pty-terminal"),
+    ).toBeInTheDocument();
+
+    // Mark Done must remain visible even while an interactive tmux session is running.
+    expect(
+      screen.getByRole("button", { name: "Mark Done" }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Run .gate" }));
+
+    // Blocking overlay and disabled locked buttons prevent duplicate clicks while gate executes.
+    const overlay = await screen.findByTestId("busy-overlay");
+    expect(overlay).toHaveTextContent(/Running \.gate/i);
+    expect(
+      screen.getByRole("button", { name: /Running \.gate/i }),
+    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Mark Done" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Failover" })).toBeDisabled();
+    expect(system.verifySessionGate).toHaveBeenCalledTimes(1);
+
+    resolveGate({
+      session_id: "sess-1",
+      task_id: "t1",
+      evaluation: {
+        verdict: "passed",
+        command: "sh .gate",
+        exit_code: 0,
+        tail_output: "ALL GREEN",
+      },
+      task_closed: true,
+      memory_updated: true,
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("busy-overlay")).not.toBeInTheDocument();
+    });
+    expect(
+      await screen.findByText(/Gate passed: task closed and MEMORY\.md updated/),
+    ).toBeInTheDocument();
+  });
 });

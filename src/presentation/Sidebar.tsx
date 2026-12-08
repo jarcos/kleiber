@@ -6,6 +6,7 @@ import type {
 import type { ProviderProfile } from "../domain/health";
 import { formatResetCountdown, type QuotaState } from "../domain/session";
 import type { ProviderReadiness, UpdateInfo } from "../domain/settings";
+import { Spinner, type BusyActionKey } from "./Spinner";
 
 interface SidebarProps {
   version: string | null;
@@ -21,6 +22,7 @@ interface SidebarProps {
   readiness: ProviderReadiness[];
   updateInfo: UpdateInfo | null;
   installingUpdate: boolean;
+  busyKey: BusyActionKey | null;
   onSelectScope: (scope: SidebarScope) => void;
   onOpenCommandPalette: () => void;
   onOpenRegisterProject: () => void;
@@ -51,6 +53,7 @@ export function Sidebar({
   readiness,
   updateInfo,
   installingUpdate,
+  busyKey,
   onSelectScope,
   onOpenCommandPalette,
   onOpenRegisterProject,
@@ -273,12 +276,20 @@ export function Sidebar({
           <span>Live Quotas</span>
           <button
             type="button"
+            disabled={busyKey !== null}
             aria-label="Sync live quotas"
             title="Fetch live quotas from connected CLIs"
             onClick={onSyncQuotas}
-            className="kleiber-mono text-[10px] normal-case text-[var(--ink-muted)] transition hover:text-[var(--ink-primary)]"
+            className="kleiber-mono inline-flex items-center gap-1 text-[10px] normal-case text-[var(--ink-muted)] transition hover:text-[var(--ink-primary)] disabled:cursor-not-allowed disabled:opacity-50"
           >
-            ↻ Sync
+            {busyKey === "sync_quotas" ? (
+              <>
+                <Spinner />
+                Syncing...
+              </>
+            ) : (
+              "↻ Sync"
+            )}
           </button>
         </div>
         {providers
@@ -400,11 +411,12 @@ export function Sidebar({
         {updateInfo?.available && updateInfo.latest_version && (
           <button
             type="button"
-            disabled={installingUpdate}
+            disabled={installingUpdate || busyKey !== null}
             onClick={onInstallUpdate}
-            className="mt-2 flex w-full items-center justify-between rounded-[6px] border border-[var(--blue)]/50 bg-[var(--bg-btn)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--blue)] transition hover:border-[var(--blue)] disabled:opacity-50"
+            className="mt-2 flex w-full items-center justify-between rounded-[6px] border border-[var(--blue)]/50 bg-[var(--bg-btn)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--blue)] transition hover:border-[var(--blue)] disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <span>
+            <span className="inline-flex items-center gap-1.5">
+              {installingUpdate && <Spinner />}
               {installingUpdate
                 ? "Updating..."
                 : `Update to v${updateInfo.latest_version}`}

@@ -204,7 +204,10 @@ mod tests {
 
     #[test]
     fn builds_strict_zero_bloat_claude_command_and_launches_both_modes() {
-        let dir = std::env::temp_dir().join("kleiber-claude-adapter-test");
+        let dir = std::env::temp_dir().join(format!(
+            "kleiber-claude-adapter-test-{}",
+            std::process::id()
+        ));
         let adapter = ClaudeCliAdapter::with_executor(
             Arc::new(StubExec {
                 exit_code: 0,

@@ -74,7 +74,7 @@ mod tests {
 
     #[test]
     fn appends_and_reads_recent_jsonl_entries() {
-        let dir = std::env::temp_dir().join("kleiber-jsonl-test");
+        let dir = std::env::temp_dir().join(format!("kleiber-jsonl-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let store = JsonlSessionLogStore::new(dir.clone());
 

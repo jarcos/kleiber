@@ -51,6 +51,7 @@ import { ConductorStage } from "./ConductorStage";
 import { OrchestratorView } from "./OrchestratorView";
 import { SettingsModal } from "./SettingsModal";
 import { Sidebar } from "./Sidebar";
+import { Spinner, type BusyActionKey } from "./Spinner";
 import { TaskListPane } from "./TaskListPane";
 import {
   NewTaskModal,
@@ -102,6 +103,11 @@ export function App({ system }: AppProps) {
 
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [busyState, setBusyState] = useState<{
+    key: BusyActionKey;
+    label: string;
+  } | null>(null);
+  const busyLockRef = useRef(false);
   const [waitingBySession, setWaitingBySession] = useState<
     Record<string, string>
   >({});
@@ -362,6 +368,22 @@ export function App({ system }: AppProps) {
     }
   }
 
+  async function runBusyAction(
+    key: BusyActionKey,
+    label: string,
+    action: () => Promise<void>,
+  ) {
+    if (busyLockRef.current) return;
+    busyLockRef.current = true;
+    setBusyState({ key, label });
+    try {
+      await runAction(action);
+    } finally {
+      busyLockRef.current = false;
+      setBusyState(null);
+    }
+  }
+
   async function openWorkspaceDrawer(projectId: string) {
     await runAction(async () => {
       setDrawerProjectId(projectId);
@@ -415,7 +437,7 @@ export function App({ system }: AppProps) {
   }
 
   async function startSpecificTask(taskId: string) {
-    await runAction(async () => {
+    await runBusyAction("launch", "Starting agent session...", async () => {
       setLaunching(true);
       try {
         const record = await system.launchTaskSession({
@@ -437,7 +459,7 @@ export function App({ system }: AppProps) {
   }
 
   async function unblockTask(taskId: string) {
-    await runAction(async () => {
+    await runBusyAction("unblock", "Unblocking task...", async () => {
       await system.unblockTask(taskId);
       setNotice("Decision applied — task is ready to launch.");
       await reloadAll();
@@ -445,7 +467,7 @@ export function App({ system }: AppProps) {
   }
 
   async function blockTask(taskId: string, reason: string) {
-    await runAction(async () => {
+    await runBusyAction("block", "Pausing task...", async () => {
       await system.blockTask(taskId, reason);
       setNotice("Decision blocker recorded on task.");
       await reloadAll();
@@ -453,7 +475,7 @@ export function App({ system }: AppProps) {
   }
 
   async function markDone(taskId: string) {
-    await runAction(async () => {
+    await runBusyAction("done", "Closing task and session...", async () => {
       await system.moveTask(taskId, "done");
       setNotice("Task marked Done.");
       await reloadAll();
@@ -462,7 +484,7 @@ export function App({ system }: AppProps) {
 
   async function launchSession(initialMessage?: string) {
     if (!selectedTaskId) return;
-    await runAction(async () => {
+    await runBusyAction("launch", "Starting agent session...", async () => {
       setLaunching(true);
       try {
         const record = await system.launchTaskSession({
@@ -484,7 +506,7 @@ export function App({ system }: AppProps) {
   }
 
   async function verifySessionGate(sessionId: string) {
-    await runAction(async () => {
+    await runBusyAction("gate", "Running .gate verification...", async () => {
       const outcome = await system.verifySessionGate(sessionId);
       setLastVerification(outcome);
       setNotice(
@@ -497,14 +519,18 @@ export function App({ system }: AppProps) {
   }
 
   async function failoverSession(sessionId: string) {
-    await runAction(async () => {
-      const res = await system.failoverSession(sessionId);
-      setNotice(
-        `Failover from ${res.previous_provider} to ${res.new_session.provider_name} (handoff: ${res.handoff_path}).`,
-      );
-      await reloadAll();
-      setSessionLogs(await system.readSessionLogs(res.new_session.id, 100));
-    });
+    await runBusyAction(
+      "failover",
+      "Failing over to backup provider...",
+      async () => {
+        const res = await system.failoverSession(sessionId);
+        setNotice(
+          `Failover from ${res.previous_provider} to ${res.new_session.provider_name} (handoff: ${res.handoff_path}).`,
+        );
+        await reloadAll();
+        setSessionLogs(await system.readSessionLogs(res.new_session.id, 100));
+      },
+    );
   }
 
   const ptyAttach = useCallback(
@@ -566,7 +592,7 @@ export function App({ system }: AppProps) {
   }
 
   async function checkForUpdate() {
-    await runAction(async () => {
+    await runBusyAction("update", "Checking for updates...", async () => {
       const info = await system.checkUpdate();
       setUpdateInfo(info);
       setNotice(
@@ -578,14 +604,18 @@ export function App({ system }: AppProps) {
   }
 
   async function installAvailableUpdate() {
-    await runAction(async () => {
-      setInstallingUpdate(true);
-      try {
-        await system.installUpdate();
-      } finally {
-        setInstallingUpdate(false);
-      }
-    });
+    await runBusyAction(
+      "update",
+      "Downloading & installing update...",
+      async () => {
+        setInstallingUpdate(true);
+        try {
+          await system.installUpdate();
+        } finally {
+          setInstallingUpdate(false);
+        }
+      },
+    );
   }
 
   async function openTmuxTerminal(tmuxSession: string) {
@@ -606,7 +636,7 @@ export function App({ system }: AppProps) {
   }
 
   async function syncQuotas() {
-    await runAction(async () => {
+    await runBusyAction("sync_quotas", "Syncing live quotas...", async () => {
       const synced = await system.syncLiveQuotas();
       setQuotas(synced);
       setHealth(await system.getHealth());
@@ -683,7 +713,7 @@ export function App({ system }: AppProps) {
   }
 
   async function runBatch(request: BatchRunRequest) {
-    await runAction(async () => {
+    await runBusyAction("batch", "Running autonomous batch...", async () => {
       setRunningBatch(true);
       try {
         const report = await system.runAutonomousBatch(request);
@@ -801,6 +831,7 @@ export function App({ system }: AppProps) {
         readiness={readiness}
         updateInfo={updateInfo}
         installingUpdate={installingUpdate}
+        busyKey={busyState?.key ?? null}
         onSelectScope={(next) => {
           setScope(next);
           setListTab("now");
@@ -856,6 +887,8 @@ export function App({ system }: AppProps) {
             providerOverride={providerOverride}
             capabilitiesText={capabilitiesText}
             launching={launching}
+            busyKey={busyState?.key ?? null}
+            busyLabel={busyState?.label ?? null}
             sessionLogs={sessionLogs}
             waitingForInputReason={
               activeRow?.latestSession?.tmux_session
@@ -981,6 +1014,30 @@ export function App({ system }: AppProps) {
           onImportTasks={importTasks}
           onClose={() => setDrawerProjectId(null)}
         />
+      )}
+
+      {busyState && (
+        <div
+          data-testid="busy-overlay"
+          role="status"
+          aria-live="polite"
+          aria-busy="true"
+          className="fixed inset-0 z-50 flex cursor-wait items-center justify-center bg-black/25 backdrop-blur-[1px]"
+        >
+          <div className="flex items-center gap-3 rounded-[10px] border border-[var(--border-hover)] bg-[var(--bg-emblem)] px-5 py-3.5 shadow-2xl">
+            <span className="text-[var(--blue)]">
+              <Spinner size="md" />
+            </span>
+            <div>
+              <p className="text-[13px] font-semibold text-[var(--ink-primary)]">
+                {busyState.label}
+              </p>
+              <p className="text-[11px] text-[var(--ink-muted)]">
+                Please wait until the operation finishes.
+              </p>
+            </div>
+          </div>
+        </div>
       )}
 
       {paletteOpen && (

@@ -145,7 +145,10 @@ mod tests {
 
     #[test]
     fn reads_features_json_from_disk() {
-        let path = std::env::temp_dir().join("kleiber-features-en-test.json");
+        let path = std::env::temp_dir().join(format!(
+            "kleiber-features-en-test-{}.json",
+            std::process::id()
+        ));
         fs::write(&path, r#"{"tasks":[{"id":"a1","title":"From disk"}]}"#).unwrap();
         let tasks = FeaturesJsonImporter
             .read_from_path("demo", path.to_str().unwrap())

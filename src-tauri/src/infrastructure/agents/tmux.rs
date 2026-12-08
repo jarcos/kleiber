@@ -246,6 +246,26 @@ pub fn resize_tmux_window(
     Ok(())
 }
 
+/// Terminates a detached `tmux` session cleanly when its task is closed.
+pub fn kill_tmux_session(executor: &dyn ProcessExecutor, tmux_session: &str) -> Result<(), String> {
+    let spec = AgentCommandSpec {
+        program: "tmux".into(),
+        args: vec!["kill-session".into(), "-t".into(), tmux_session.to_string()],
+        env: vec![],
+        working_dir: ".".into(),
+        command_preview: format!("tmux kill-session -t {tmux_session}"),
+    };
+    let out = executor.execute(&spec)?;
+    if out.exit_code != 0 {
+        return Err(format!(
+            "tmux kill-session failed ({}): {}",
+            out.exit_code,
+            out.stderr.trim()
+        ));
+    }
+    Ok(())
+}
+
 /// Returns true when the given detached `tmux` session still exists in the active tmux server.
 pub fn is_tmux_session_alive(executor: &dyn ProcessExecutor, tmux_session: &str) -> bool {
     let spec = AgentCommandSpec {
@@ -469,6 +489,7 @@ mod tests {
         assert!(send_tmux_special_key(&ok_exec, "kleiber-s1", "Down").is_ok());
         assert!(send_tmux_special_key(&ok_exec, "kleiber-s1", "InvalidKey").is_err());
         assert!(resize_tmux_window(&ok_exec, "kleiber-s1", 92, 30).is_ok());
+        assert!(kill_tmux_session(&ok_exec, "kleiber-s1").is_ok());
         assert!(open_external_url(&ok_exec, "https://github.com/jarcos/kleiber").is_ok());
         assert!(open_external_url(&ok_exec, "file:///etc/passwd").is_err());
         assert!(open_tmux_in_terminal(&ok_exec, "kleiber-s1", PreferredTerminal::Auto).is_ok());
@@ -495,6 +516,7 @@ mod tests {
         assert!(send_tmux_literal(&err_exec, "kleiber-missing", "hi").is_err());
         assert!(send_tmux_special_key(&err_exec, "kleiber-missing", "Enter").is_err());
         assert!(resize_tmux_window(&err_exec, "kleiber-missing", 92, 30).is_err());
+        assert!(kill_tmux_session(&err_exec, "kleiber-missing").is_err());
         assert!(open_external_url(&err_exec, "https://example.com").is_err());
         assert!(
             open_tmux_in_terminal(&err_exec, "kleiber-missing", PreferredTerminal::Iterm).is_err()
