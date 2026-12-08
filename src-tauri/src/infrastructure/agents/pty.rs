@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -27,6 +28,7 @@ pub struct PtyNeedsInputEvent {
 }
 
 struct ActivePty {
+    generation: u64,
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
     child: Box<dyn Child + Send + Sync>,
@@ -36,6 +38,7 @@ struct ActivePty {
 #[derive(Default)]
 pub struct PtySessionManager {
     sessions: Arc<Mutex<HashMap<String, ActivePty>>>,
+    next_generation: AtomicU64,
 }
 
 /// Builds the `tmux` argument list used to attach an interactive PTY client cleanly.
@@ -158,11 +161,13 @@ impl PtySessionManager {
             .take_writer()
             .map_err(|e| format!("failed to take PTY writer: {e}"))?;
 
+        let generation = self.next_generation.fetch_add(1, Ordering::SeqCst) + 1;
         {
             let mut guard = self.sessions.lock().unwrap();
             guard.insert(
                 session_key.to_string(),
                 ActivePty {
+                    generation,
                     master: pair.master,
                     writer,
                     child,
@@ -191,8 +196,15 @@ impl PtySessionManager {
             if !pending.is_empty() {
                 on_data(String::from_utf8_lossy(&pending).to_string());
             }
-            sessions_ref.lock().unwrap().remove(&key_owned);
-            on_exit();
+            let mut guard = sessions_ref.lock().unwrap();
+            let is_current = guard
+                .get(&key_owned)
+                .is_some_and(|active| active.generation == generation);
+            if is_current {
+                guard.remove(&key_owned);
+                drop(guard);
+                on_exit();
+            }
         });
 
         Ok(())
@@ -349,5 +361,35 @@ mod tests {
         assert!(tmux_args.contains(&"escape-time".to_string()));
         assert!(tmux_args.contains(&"attach-session".to_string()));
         assert!(tmux_args.contains(&"kleiber-s1".to_string()));
+
+        // Rapid re-attach on the same key must never let the superseded reader evict the new session.
+        let stale_exits = Arc::new(AtomicU64::new(0));
+        let stale_flag = Arc::clone(&stale_exits);
+        mgr.attach_command(
+            "reattach-key",
+            "sh",
+            &["-c".into(), "sleep 5".into()],
+            80,
+            24,
+            Arc::new(|_| {}),
+            Arc::new(move || {
+                stale_flag.fetch_add(1, Ordering::SeqCst);
+            }),
+        )
+        .unwrap();
+        mgr.attach_command(
+            "reattach-key",
+            "sh",
+            &["-c".into(), "sleep 5".into()],
+            80,
+            24,
+            Arc::new(|_| {}),
+            Arc::new(|| {}),
+        )
+        .unwrap();
+        thread::sleep(Duration::from_millis(120));
+        assert_eq!(stale_exits.load(Ordering::SeqCst), 0);
+        assert!(mgr.resize("reattach-key", 90, 30).is_ok());
+        mgr.detach("reattach-key");
     }
 }

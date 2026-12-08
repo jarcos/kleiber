@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SystemPort } from "../application/systemPort";
 import {
   buildPaletteItems,
@@ -70,7 +70,7 @@ export function App({ system }: AppProps) {
   const [telemetry, setTelemetry] = useState<TelemetryOverview | null>(null);
 
   const [scope, setScope] = useState<SidebarScope>({ kind: "ready" });
-  const [scopeInitialized, setScopeInitialized] = useState(false);
+  const scopeInitializedRef = useRef(false);
   const [rhythm, setRhythm] = useState<ExecutionMode>("conductor");
   const [listTab, setListTab] = useState<TaskListTab>("now");
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
@@ -123,15 +123,15 @@ export function App({ system }: AppProps) {
     setQuotas(nextQuotas);
     setTelemetry(nextTelemetry);
 
-    if (!scopeInitialized && nextProjects.length > 0) {
+    if (!scopeInitializedRef.current && nextProjects.length > 0) {
       const firstFocused =
         nextProjects.find((p) => p.phase === "prioritized") ?? nextProjects[0];
       if (firstFocused) {
         setScope({ kind: "project", projectId: firstFocused.id });
       }
-      setScopeInitialized(true);
+      scopeInitializedRef.current = true;
     }
-  }, [scopeInitialized, system]);
+  }, [system]);
 
   useEffect(() => {
     let active = true;

@@ -79,6 +79,24 @@ export function EmbeddedTerminal({
 }: EmbeddedTerminalProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
+  const callbacksRef = useRef({
+    onAttach,
+    onWrite,
+    onResize,
+    onDetach,
+    onOpenUrl,
+    onSubscribeData,
+    onSubscribeExit,
+  });
+  callbacksRef.current = {
+    onAttach,
+    onWrite,
+    onResize,
+    onDetach,
+    onOpenUrl,
+    onSubscribeData,
+    onSubscribeExit,
+  };
   const [status, setStatus] = useState<"connecting" | "live" | "exited">(
     "connecting",
   );
@@ -114,7 +132,7 @@ export function EmbeddedTerminal({
     term.loadAddon(fitAddon);
     term.loadAddon(
       new WebLinksAddon((_event, uri) => {
-        void onOpenUrl(uri).catch(() => {});
+        void callbacksRef.current.onOpenUrl(uri).catch(() => {});
       }),
     );
     termRef.current = term;
@@ -128,7 +146,7 @@ export function EmbeddedTerminal({
     }
 
     const dataDisposable = term.onData((chunk) => {
-      void onWrite(tmuxSession, chunk).catch(() => {});
+      void callbacksRef.current.onWrite(tmuxSession, chunk).catch(() => {});
     });
 
     term.attachCustomKeyEventHandler((event) => {
@@ -141,7 +159,9 @@ export function EmbeddedTerminal({
       );
       if (decision.handled) {
         if (decision.sequence) {
-          void onWrite(tmuxSession, decision.sequence).catch(() => {});
+          void callbacksRef.current
+            .onWrite(tmuxSession, decision.sequence)
+            .catch(() => {});
         }
         return false;
       }
@@ -155,12 +175,12 @@ export function EmbeddedTerminal({
     setAttachError(null);
 
     void Promise.all([
-      onSubscribeData((session, data) => {
+      callbacksRef.current.onSubscribeData((session, data) => {
         if (!disposed && session === tmuxSession) {
           term.write(data);
         }
       }),
-      onSubscribeExit((session) => {
+      callbacksRef.current.onSubscribeExit((session) => {
         if (!disposed && session === tmuxSession) {
           setStatus("exited");
         }
@@ -174,11 +194,21 @@ export function EmbeddedTerminal({
         }
         unlistenData = stopData;
         unlistenExit = stopExit;
-        return onAttach(tmuxSession, cols, rows);
+        return callbacksRef.current.onAttach(tmuxSession, cols, rows);
       })
       .then(() => {
         if (!disposed) {
           setStatus("live");
+          try {
+            fitAddon.fit();
+            if (term.cols > 0 && term.rows > 0) {
+              void callbacksRef.current
+                .onResize(tmuxSession, term.cols, term.rows)
+                .catch(() => {});
+            }
+          } catch {
+            // Ignore transient fit measurement errors.
+          }
         }
       })
       .catch((err: unknown) => {
@@ -200,7 +230,9 @@ export function EmbeddedTerminal({
         try {
           fitAddon.fit();
           if (term.cols > 0 && term.rows > 0) {
-            void onResize(tmuxSession, term.cols, term.rows).catch(() => {});
+            void callbacksRef.current
+              .onResize(tmuxSession, term.cols, term.rows)
+              .catch(() => {});
           }
         } catch {
           // Ignore transient layout measurements while hidden.
@@ -217,18 +249,9 @@ export function EmbeddedTerminal({
       unlistenExit?.();
       termRef.current = null;
       term.dispose();
-      void onDetach(tmuxSession).catch(() => {});
+      void callbacksRef.current.onDetach(tmuxSession).catch(() => {});
     };
-  }, [
-    tmuxSession,
-    onAttach,
-    onDetach,
-    onOpenUrl,
-    onResize,
-    onSubscribeData,
-    onSubscribeExit,
-    onWrite,
-  ]);
+  }, [tmuxSession]);
 
   return (
     <div
