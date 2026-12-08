@@ -568,4 +568,112 @@ mod tests {
         assert_eq!(synced[1].window_5h_pct, 8);
         assert_eq!(synced[1].weekly_pct, 45);
     }
+
+    #[test]
+    fn failover_of_one_session_succeeds_while_sibling_conductor_session_stays_running() {
+        let profiles = ProviderProfile::default_reference_profiles();
+        let quota_repo = FakeQuotaRepo(Mutex::new(HashMap::new()));
+        let project = Project::new(
+            "p1",
+            "Kleiber",
+            "~/Projects/kleiber",
+            ProjectKind::GitRepository,
+            ProjectPhase::Prioritized,
+        )
+        .unwrap();
+        let task1 = Task::new(NewTaskInput {
+            id: "t1".into(),
+            project_id: "p1".into(),
+            external_code: None,
+            title: "Task one".into(),
+            description: String::new(),
+            status: KanbanStatus::InProgress,
+            priority: TaskPriority::High,
+            complexity: TaskComplexity::Standard,
+            verification_command: None,
+            depends_on: vec![],
+            blocked_by: None,
+        })
+        .unwrap();
+        let task2 = Task::new(NewTaskInput {
+            id: "t2".into(),
+            project_id: "p1".into(),
+            external_code: None,
+            title: "Task two".into(),
+            description: String::new(),
+            status: KanbanStatus::InProgress,
+            priority: TaskPriority::Medium,
+            complexity: TaskComplexity::Standard,
+            verification_command: None,
+            depends_on: vec![],
+            blocked_by: None,
+        })
+        .unwrap();
+        let s1 = SessionRecord {
+            id: "s1".into(),
+            project_id: "p1".into(),
+            task_id: "t1".into(),
+            provider_id: "antigravity".into(),
+            provider_name: "Antigravity (Google AI Pro)".into(),
+            provider_kind: ProviderKind::AgyCli,
+            model: "gemini-4-carbon-medium".into(),
+            effort: ModelEffort::Medium,
+            mode: ExecutionMode::Conductor,
+            status: SessionStatus::Running,
+            allowed_mcps: vec![],
+            estimated_mcp_tokens_saved: 38_000,
+            rtk_enabled: true,
+            log_path: "s1.jsonl".into(),
+            tmux_session: Some("kleiber-s1".into()),
+            command_preview: "agy".into(),
+            started_at_unix: 100,
+            finished_at_unix: None,
+            exit_code: None,
+            output_summary: "Quota hit".into(),
+        };
+        let s2 = SessionRecord {
+            id: "s2".into(),
+            task_id: "t2".into(),
+            tmux_session: Some("kleiber-s2".into()),
+            started_at_unix: 110,
+            output_summary: "Still running".into(),
+            ..s1.clone()
+        };
+
+        let projects = FakeProjects(vec![project]);
+        let tasks = FakeTasks(Mutex::new(vec![task1, task2]));
+        let sessions = FakeSessions(Mutex::new(vec![s1, s2]));
+        let resolver = FakeResolver {
+            claude: FakeRunner(ProviderKind::ClaudeCli),
+            agy: FakeRunner(ProviderKind::AgyCli),
+        };
+        let mcps = ZeroBloatMcpSelector::default_catalog();
+        let ctx = SessionUseCaseContext {
+            projects: &projects,
+            tasks: &tasks,
+            memory: &FakeMemory,
+            sessions: &sessions,
+            logs: &FakeLogs,
+            runners: &resolver,
+            providers: &profiles,
+            runtime_settings: &[],
+            mcp_catalog: &mcps,
+            rtk_enabled: true,
+        };
+
+        let res = failover_session(&ctx, &quota_repo, "s1").unwrap();
+        assert_eq!(res.new_session.task_id, "t1");
+        assert_eq!(res.new_session.provider_id, "claude-personal");
+        assert_eq!(res.new_session.status, SessionStatus::Running);
+        assert!(res.handoff_path.contains("t1-failover-"));
+
+        // Sibling session s2 and task t2 remain running and completely untouched.
+        let s2_after = sessions.find_by_id("s2").unwrap().unwrap();
+        assert_eq!(s2_after.status, SessionStatus::Running);
+        assert_eq!(s2_after.tmux_session.as_deref(), Some("kleiber-s2"));
+        assert_eq!(
+            tasks.find_by_id("t2").unwrap().unwrap().status(),
+            KanbanStatus::InProgress
+        );
+    }
 }

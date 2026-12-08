@@ -35,7 +35,8 @@ use crate::application::readiness::{
 };
 use crate::application::sessions::{
     launch_task_session, prepare_task_launch, read_session_logs, reconcile_live_sessions,
-    LaunchPlan, LaunchTaskInput, SessionUseCaseContext,
+    DetachedSessionEvent, DetachedSessionTracker, LaunchPlan, LaunchTaskInput,
+    SessionUseCaseContext,
 };
 use crate::application::system_health::{
     get_health_summary, recommend_model_for_task, HealthSummary,
@@ -332,9 +333,34 @@ impl AppState {
     pub fn failover(&self, session_id: &str) -> Result<FailoverResult, String> {
         let cfg = self.current_config();
         let _ = reconcile_live_sessions(self.sqlite.as_ref(), self.liveness.as_ref(), None);
+        let old_tmux = SessionRepository::find_by_id(self.sqlite.as_ref(), session_id)?
+            .and_then(|s| s.tmux_session);
         let live = self.live_providers(&cfg);
         let ctx = self.session_context(&cfg, &live);
-        failover_session(&ctx, self.sqlite.as_ref(), session_id)
+        let result = failover_session(&ctx, self.sqlite.as_ref(), session_id)?;
+        if let Some(tmux) = old_tmux {
+            if result.new_session.tmux_session.as_deref() != Some(tmux.as_str()) {
+                self.pty.detach(&tmux);
+                let _ = kill_tmux_session(&SystemProcessExecutor, &tmux);
+            }
+        }
+        Ok(result)
+    }
+
+    pub fn poll_detached_events(
+        &self,
+        tracker: &mut DetachedSessionTracker,
+    ) -> Result<Vec<DetachedSessionEvent>, String> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        tracker.poll(
+            self.sqlite.as_ref(),
+            self.liveness.as_ref(),
+            |tmux| self.pty.is_attached(tmux),
+            now,
+        )
     }
 
     pub fn close_task_live_sessions(&self, task_id: &str) {
@@ -1244,6 +1270,168 @@ mod tests {
                 .unwrap()
                 .status,
             SessionStatus::Completed
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn app_state_keeps_sibling_sessions_isolated_across_cleanup_verify_failover_and_polling() {
+        let dir =
+            std::env::temp_dir().join(format!("kleiber-cmd-multi-session-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        struct LiveRunner(ProviderKind);
+        impl crate::application::ports::AgentRunner for LiveRunner {
+            fn provider_kind(&self) -> ProviderKind {
+                self.0.clone()
+            }
+            fn build_command(
+                &self,
+                req: &crate::application::ports::SessionRequest,
+            ) -> Result<crate::application::ports::AgentCommandSpec, String> {
+                Ok(crate::application::ports::AgentCommandSpec {
+                    program: "stub".into(),
+                    args: vec![],
+                    env: vec![],
+                    working_dir: req.working_dir.clone(),
+                    command_preview: "stub --live".into(),
+                })
+            }
+            fn launch_session(
+                &self,
+                req: &crate::application::ports::SessionRequest,
+            ) -> Result<crate::application::ports::SessionOutcome, String> {
+                Ok(crate::application::ports::SessionOutcome {
+                    status: SessionStatus::Running,
+                    exit_code: None,
+                    tmux_session: Some(format!("kleiber-{}", req.session_id)),
+                    output_summary: "live".into(),
+                    raw_lines: vec!["live".into()],
+                })
+            }
+        }
+        struct LiveResolver {
+            claude: LiveRunner,
+            agy: LiveRunner,
+        }
+        impl RunnerResolver for LiveResolver {
+            fn resolve(
+                &self,
+                kind: &ProviderKind,
+            ) -> Result<&dyn crate::application::ports::AgentRunner, String> {
+                match kind {
+                    ProviderKind::ClaudeCli => Ok(&self.claude),
+                    _ => Ok(&self.agy),
+                }
+            }
+        }
+        struct PollingProbe;
+        impl SessionLivenessProbe for PollingProbe {
+            fn is_tmux_session_alive(&self, _tmux_session: &str) -> bool {
+                true
+            }
+            fn capture_tmux_pane(&self, tmux_session: &str) -> Result<String, String> {
+                if tmux_session.contains("t-multi-2") {
+                    Ok("Do you want to proceed? Allow once".into())
+                } else {
+                    Ok("Working...".into())
+                }
+            }
+        }
+
+        let mut state = AppState::in_memory();
+        state.liveness = Arc::new(PollingProbe);
+        state.runners = Arc::new(LiveResolver {
+            claude: LiveRunner(ProviderKind::ClaudeCli),
+            agy: LiveRunner(ProviderKind::AgyCli),
+        });
+        state.gate_runner = Arc::new(StubGate(true));
+
+        state
+            .register_project_with_memory(RegisterProjectCommand {
+                id: "p-multi".into(),
+                name: "Multi".into(),
+                relative_path: dir.to_str().unwrap().to_string(),
+                kind: ProjectKind::GitRepository,
+                phase: ProjectPhase::Prioritized,
+            })
+            .unwrap();
+
+        for (tid, title) in [("t-multi-1", "First task"), ("t-multi-2", "Second task")] {
+            create_task(
+                state.sqlite.as_ref(),
+                state.sqlite.as_ref(),
+                NewTaskInput {
+                    id: tid.into(),
+                    project_id: "p-multi".into(),
+                    external_code: None,
+                    title: title.into(),
+                    description: String::new(),
+                    status: KanbanStatus::Todo,
+                    priority: crate::domain::task::TaskPriority::High,
+                    complexity: TaskComplexity::Standard,
+                    verification_command: Some("sh .gate".into()),
+                    depends_on: vec![],
+                    blocked_by: None,
+                },
+            )
+            .unwrap();
+        }
+
+        let s1 = state
+            .launch_session(&LaunchTaskInput {
+                task_id: "t-multi-1".into(),
+                mode: ExecutionMode::Conductor,
+                required_capabilities: vec![],
+                provider_override: Some("claude-personal".into()),
+                initial_message: None,
+            })
+            .unwrap();
+        let s2 = state
+            .launch_session(&LaunchTaskInput {
+                task_id: "t-multi-2".into(),
+                mode: ExecutionMode::Conductor,
+                required_capabilities: vec![],
+                provider_override: Some("antigravity".into()),
+                initial_message: None,
+            })
+            .unwrap();
+        assert_eq!(s1.status, SessionStatus::Running);
+        assert_eq!(s2.status, SessionStatus::Running);
+
+        // Detached polling detects needs-input on t-multi-2 only.
+        let mut tracker = DetachedSessionTracker::default();
+        let events = state.poll_detached_events(&mut tracker).unwrap();
+        assert_eq!(events.len(), 1);
+        assert!(matches!(
+            &events[0],
+            DetachedSessionEvent::NeedsInput { tmux_session, .. }
+            if tmux_session == s2.tmux_session.as_deref().unwrap()
+        ));
+
+        // Failover on s1 succeeds and leaves s2 running.
+        let fo = state.failover(&s1.id).unwrap();
+        assert_eq!(fo.new_session.task_id, "t-multi-1");
+        assert_eq!(
+            SessionRepository::find_by_id(state.sqlite.as_ref(), &s2.id)
+                .unwrap()
+                .unwrap()
+                .status,
+            SessionStatus::Running
+        );
+
+        // Closing t-multi-1 via move_task_with_cleanup leaves s2 running.
+        state
+            .move_task_with_cleanup("t-multi-1", KanbanStatus::Done)
+            .unwrap();
+        assert_eq!(
+            SessionRepository::find_by_id(state.sqlite.as_ref(), &s2.id)
+                .unwrap()
+                .unwrap()
+                .status,
+            SessionStatus::Running
         );
 
         let _ = fs::remove_dir_all(&dir);

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildProjectLiveSessionTabs,
+  buildSharedWorkspaceNotice,
   buildTaskRowPresentation,
   filterTasksForScope,
   partitionProjects,
@@ -175,5 +177,150 @@ describe("conductorStage pure domain helpers", () => {
 
     const verify = buildTaskRowPresentation(tasks[5]!, projects, sessions);
     expect(verify.statusLabel).toBe("Gate · Verification");
+  });
+
+  it("builds project live session tabs sorted stably with needs-input and exited indicators", () => {
+    const multiSessions: SessionRecord[] = [
+      {
+        ...sessions[0]!,
+        id: "s-later",
+        project_id: "kona",
+        task_id: "t1",
+        provider_id: "claude-personal",
+        provider_name: "Claude Code (Claude Pro)",
+        provider_kind: "claude_cli",
+        model: "opus",
+        tmux_session: "kleiber-s-later",
+        started_at_unix: 200,
+      },
+      {
+        ...sessions[0]!,
+        id: "s-earlier",
+        project_id: "kona",
+        task_id: "t2",
+        provider_name: "Antigravity (Google AI Pro)",
+        model: "gemini-4-carbon-medium",
+        tmux_session: "kleiber-s-earlier",
+        started_at_unix: 100,
+      },
+      {
+        ...sessions[0]!,
+        id: "s-exited",
+        project_id: "kona",
+        task_id: "t3",
+        status: "completed",
+        tmux_session: "kleiber-s-exited",
+        started_at_unix: 150,
+      },
+      {
+        ...sessions[0]!,
+        id: "s-other-project",
+        project_id: "uoc",
+        task_id: "t5",
+        tmux_session: "kleiber-s-other",
+        started_at_unix: 50,
+      },
+    ];
+
+    const tabs = buildProjectLiveSessionTabs(
+      "kona",
+      tasks,
+      multiSessions,
+      { "kleiber-s-later": "Permission approval required" },
+      { "kleiber-s-exited": true },
+    );
+
+    expect(tabs).toHaveLength(3);
+    expect(tabs.map((t) => t.sessionId)).toEqual([
+      "s-earlier",
+      "s-exited",
+      "s-later",
+    ]);
+    expect(tabs[0]).toMatchObject({
+      taskId: "t2",
+      taskTitle: "Sync HealthKit",
+      providerLabel: "Antigravity",
+      model: "gemini-4-carbon-medium",
+      state: "live",
+      waitingReason: null,
+    });
+    expect(tabs[1]).toMatchObject({
+      taskId: "t3",
+      taskTitle: "Copy tweak",
+      state: "exited",
+      waitingReason: null,
+    });
+    expect(tabs[2]).toMatchObject({
+      taskId: "t1",
+      taskTitle: "Fix memory leak",
+      providerLabel: "Claude Code",
+      model: "opus",
+      state: "needs_input",
+      waitingReason: "Permission approval required",
+    });
+
+    // Returns empty list when projectId is null.
+    expect(buildProjectLiveSessionTabs(null, tasks, multiSessions, {}, {})).toEqual([]);
+  });
+
+  it("drops stale exited tab when the same task launches a fresh running session", () => {
+    const replacedSessions: SessionRecord[] = [
+      {
+        ...sessions[0]!,
+        id: "s-old",
+        task_id: "t2",
+        status: "completed",
+        tmux_session: "kleiber-s-old",
+        started_at_unix: 100,
+      },
+      {
+        ...sessions[0]!,
+        id: "s-new",
+        task_id: "t2",
+        status: "running",
+        tmux_session: "kleiber-s-new",
+        started_at_unix: 200,
+      },
+    ];
+
+    const tabs = buildProjectLiveSessionTabs(
+      "kona",
+      tasks,
+      replacedSessions,
+      {},
+      { "kleiber-s-old": true },
+    );
+    expect(tabs).toHaveLength(1);
+    expect(tabs[0]!.sessionId).toBe("s-new");
+    expect(tabs[0]!.state).toBe("live");
+  });
+
+  it("builds a non-blocking shared working-tree notice when sibling sessions run in the project", () => {
+    // No notice when the only running session is the selected task itself.
+    expect(buildSharedWorkspaceNotice(projects[0]!, "t2", sessions)).toBeNull();
+    // No notice when project or taskId is missing.
+    expect(buildSharedWorkspaceNotice(null, "t1", sessions)).toBeNull();
+
+    // Non-blocking notice when viewing another task in a project with 1 running Conductor session.
+    const notice = buildSharedWorkspaceNotice(projects[0]!, "t3", sessions);
+    expect(notice).not.toBeNull();
+    expect(notice!.activeCount).toBe(1);
+    expect(notice!.hasOrchestratorRunning).toBe(false);
+    expect(notice!.message).toContain("Kona Coach");
+    expect(notice!.message).toContain("overwrite");
+
+    // Distinct exclusivity notice when an Orchestrator session is running in the project.
+    const orchSessions: SessionRecord[] = [
+      {
+        ...sessions[0]!,
+        id: "s-orch",
+        mode: "orchestrator",
+        tmux_session: null,
+      },
+    ];
+    const orchNotice = buildSharedWorkspaceNotice(projects[0]!, "t3", orchSessions);
+    expect(orchNotice).not.toBeNull();
+    expect(orchNotice!.hasOrchestratorRunning).toBe(true);
+    expect(orchNotice!.message).toContain("Orchestrator");
   });
 });

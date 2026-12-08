@@ -29,6 +29,27 @@ export interface TaskRowPresentation {
   latestSession: SessionRecord | null;
 }
 
+export type LiveSessionTabState = "live" | "needs_input" | "exited";
+
+export interface LiveSessionTab {
+  sessionId: string;
+  tmuxSession: string;
+  projectId: string;
+  taskId: string;
+  taskTitle: string;
+  providerLabel: string;
+  model: string;
+  state: LiveSessionTabState;
+  waitingReason: string | null;
+}
+
+export interface SharedWorkspaceNotice {
+  activeCount: number;
+  projectName: string;
+  hasOrchestratorRunning: boolean;
+  message: string;
+}
+
 export function partitionProjects(
   projects: Project[],
   tasks: Task[],
@@ -177,5 +198,114 @@ export function buildTaskRowPresentation(
     statusLabel,
     modelTag: `${providerTag} / ${formatTierBadge(task.complexity)}`,
     latestSession,
+  };
+}
+
+export function buildProjectLiveSessionTabs(
+  projectId: string | null,
+  tasks: Task[],
+  sessions: SessionRecord[],
+  waitingBySession: Record<string, string>,
+  exitedBySession: Record<string, boolean>,
+): LiveSessionTab[] {
+  if (!projectId) {
+    return [];
+  }
+
+  const candidates = sessions.filter(
+    (s): s is SessionRecord & { tmux_session: string } =>
+      s.project_id === projectId &&
+      s.tmux_session !== null &&
+      (s.status === "running" || Boolean(exitedBySession[s.tmux_session])),
+  );
+
+  // At most one tab per task: prefer a running session over an older exited one,
+  // otherwise keep the newest session for that task.
+  const chosenByTask = new Map<string, SessionRecord & { tmux_session: string }>();
+  for (const candidate of candidates) {
+    const prev = chosenByTask.get(candidate.task_id);
+    if (!prev) {
+      chosenByTask.set(candidate.task_id, candidate);
+      continue;
+    }
+    const prevRunning = prev.status === "running";
+    const nextRunning = candidate.status === "running";
+    if (
+      (nextRunning && !prevRunning) ||
+      (nextRunning === prevRunning &&
+        candidate.started_at_unix >= prev.started_at_unix)
+    ) {
+      chosenByTask.set(candidate.task_id, candidate);
+    }
+  }
+
+  return Array.from(chosenByTask.values())
+    .sort((a, b) =>
+      a.started_at_unix !== b.started_at_unix
+        ? a.started_at_unix - b.started_at_unix
+        : a.id.localeCompare(b.id),
+    )
+    .map((session) => {
+      const taskTitle =
+        tasks.find((t) => t.id === session.task_id)?.title ?? session.task_id;
+      const providerLabel =
+        session.provider_name.split(" (")[0] ?? session.provider_name;
+      const isExited =
+        Boolean(exitedBySession[session.tmux_session]) ||
+        session.status !== "running";
+      const waitingReason = isExited
+        ? null
+        : (waitingBySession[session.tmux_session] ?? null);
+      const state: LiveSessionTabState = isExited
+        ? "exited"
+        : waitingReason
+          ? "needs_input"
+          : "live";
+      return {
+        sessionId: session.id,
+        tmuxSession: session.tmux_session,
+        projectId: session.project_id,
+        taskId: session.task_id,
+        taskTitle,
+        providerLabel,
+        model: session.model,
+        state,
+        waitingReason,
+      };
+    });
+}
+
+export function buildSharedWorkspaceNotice(
+  project: Project | null,
+  taskId: string | null,
+  sessions: SessionRecord[],
+): SharedWorkspaceNotice | null {
+  if (!project || !taskId) {
+    return null;
+  }
+
+  const otherRunning = sessions.filter(
+    (s) =>
+      s.project_id === project.id &&
+      s.status === "running" &&
+      s.task_id !== taskId,
+  );
+  if (otherRunning.length === 0) {
+    return null;
+  }
+
+  const hasOrchestratorRunning = otherRunning.some(
+    (s) => s.mode === "orchestrator",
+  );
+  const count = otherRunning.length;
+  const message = hasOrchestratorRunning
+    ? `An autonomous Orchestrator session is currently running in ${project.name}. Wait for it to finish before launching another session in this project.`
+    : `Shared working tree: ${count} other ${count === 1 ? "agent session is" : "agent sessions are"} running in ${project.name}. Concurrent agents share the same working directory and may overwrite each other's changes.`;
+
+  return {
+    activeCount: count,
+    projectName: project.name,
+    hasOrchestratorRunning,
+    message,
   };
 }

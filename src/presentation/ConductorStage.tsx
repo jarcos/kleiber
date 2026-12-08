@@ -1,6 +1,10 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { FileDropEvent } from "../domain/terminalDrop";
-import type { TaskRowPresentation } from "../domain/conductorStage";
+import type {
+  LiveSessionTab,
+  SharedWorkspaceNotice,
+  TaskRowPresentation,
+} from "../domain/conductorStage";
 import type { ProviderProfile } from "../domain/health";
 import {
   gateVerdictLabel,
@@ -34,8 +38,11 @@ interface ConductorStageProps {
   busyKey: BusyActionKey | null;
   busyLabel: string | null;
   sessionLogs: SessionLogEntry[];
+  liveSessionTabs: LiveSessionTab[];
+  sharedWorkspaceNotice: SharedWorkspaceNotice | null;
   waitingForInputReason: string | null;
   lastVerification: VerificationOutcome | null;
+  onSelectLiveTab: (tab: LiveSessionTab) => void;
   onChangeProviderOverride: (providerId: string) => void;
   onChangeCapabilities: (text: string) => void;
   onLaunchSession: (initialMessage?: string) => Promise<void>;
@@ -83,8 +90,11 @@ export function ConductorStage({
   busyKey,
   busyLabel,
   sessionLogs,
+  liveSessionTabs,
+  sharedWorkspaceNotice,
   waitingForInputReason,
   lastVerification,
+  onSelectLiveTab,
   onChangeProviderOverride,
   onChangeCapabilities,
   onLaunchSession,
@@ -363,7 +373,79 @@ export function ConductorStage({
           </div>
         )}
 
+        {!hasRunningSession && sharedWorkspaceNotice && (
+          <div
+            role="note"
+            data-testid="shared-working-tree-notice"
+            className="flex shrink-0 items-start gap-2 rounded-[8px] border border-[var(--amber)]/40 bg-[var(--bg-card)] px-3.5 py-2 text-ui-11h text-[var(--amber)]"
+          >
+            <span className="mt-[5px] h-[6px] w-[6px] shrink-0 rounded-full bg-[var(--amber)]" />
+            <span className="leading-snug">{sharedWorkspaceNotice.message}</span>
+          </div>
+        )}
+
         <div className="flex flex-1 min-h-0 flex-col overflow-hidden rounded-[10px] border border-[var(--border)] bg-[var(--bg-window)]">
+          {liveSessionTabs.length > 0 && (
+            <div
+              role="tablist"
+              aria-label="Live terminal sessions"
+              className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-2.5 py-1.5"
+            >
+              {liveSessionTabs.map((tab) => {
+                const isActive =
+                  latestSession?.id === tab.sessionId ||
+                  (hasInteractivePty &&
+                    latestSession?.tmux_session === tab.tmuxSession);
+                const dotClass =
+                  tab.state === "needs_input"
+                    ? "bg-[var(--amber)] animate-pulse"
+                    : tab.state === "exited"
+                      ? "bg-[var(--ink-ghost)]"
+                      : "bg-[var(--blue)]";
+                return (
+                  <button
+                    key={tab.sessionId}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    data-tab-state={tab.state}
+                    title={
+                      tab.waitingReason
+                        ? `${tab.taskTitle} · ${tab.providerLabel} (${tab.model}) — ${tab.waitingReason}`
+                        : `${tab.taskTitle} · ${tab.providerLabel} (${tab.model})`
+                    }
+                    onClick={() => onSelectLiveTab(tab)}
+                    className={`inline-flex max-w-[280px] shrink-0 items-center gap-1.5 rounded-[5px] border px-2.5 py-1 text-left transition ${
+                      isActive
+                        ? "border-[var(--border-hover)] bg-[var(--bg-active-row)] text-[var(--ink-primary)]"
+                        : "border-transparent bg-transparent text-[var(--ink-secondary)] hover:border-[var(--border)] hover:bg-[var(--bg-hover)]"
+                    }`}
+                  >
+                    <span
+                      className={`h-[6px] w-[6px] shrink-0 rounded-full ${dotClass}`}
+                    />
+                    <span className="truncate text-ui-11 font-medium">
+                      {tab.taskTitle}
+                    </span>
+                    <span className="kleiber-mono shrink-0 text-ui-10 text-[var(--ink-muted)]">
+                      {tab.providerLabel} · {tab.model}
+                    </span>
+                    {tab.state === "needs_input" && (
+                      <span className="kleiber-mono shrink-0 rounded-[3px] border border-[var(--amber)]/40 bg-[var(--bg-btn)] px-1 text-ui-9h font-medium text-[var(--amber)]">
+                        Input
+                      </span>
+                    )}
+                    {tab.state === "exited" && (
+                      <span className="kleiber-mono shrink-0 rounded-[3px] border border-[var(--border)] bg-[var(--bg-btn)] px-1 text-ui-9h text-[var(--ink-muted)]">
+                        Exited
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3.5 py-2">
             <span className="kleiber-mono text-ui-11 text-[var(--ink-body)]">
               {hasInteractivePty && latestSession
@@ -427,6 +509,7 @@ export function ConductorStage({
 
           {hasInteractivePty ? (
             <EmbeddedTerminal
+              key={latestSession!.tmux_session!}
               tmuxSession={latestSession!.tmux_session!}
               effectiveTheme={effectiveTheme}
               onAttach={onPtyAttach}

@@ -357,4 +357,77 @@ mod tests {
         assert!(out.task_closed);
         assert_eq!(out.evaluation.verdict, GateVerdict::NotConfigured);
     }
+
+    #[test]
+    fn verifying_one_session_leaves_sibling_running_sessions_and_tasks_unchanged() {
+        let (p, t, s, m) = base_state();
+        let task2 = Task::new(NewTaskInput {
+            id: "t2".into(),
+            project_id: "p1".into(),
+            external_code: Some("k8".into()),
+            title: "Concurrent sibling task".into(),
+            description: String::new(),
+            status: KanbanStatus::InProgress,
+            priority: TaskPriority::Medium,
+            complexity: TaskComplexity::Standard,
+            verification_command: None,
+            depends_on: vec![],
+            blocked_by: None,
+        })
+        .unwrap();
+        t.save(&task2).unwrap();
+        let mut s2 = s.find_by_id("s1").unwrap().unwrap();
+        s2.id = "s2".into();
+        s2.task_id = "t2".into();
+        s2.tmux_session = Some("kleiber-s2".into());
+        s.save(&s2).unwrap();
+
+        // Failing gate on s1 leaves t2 InProgress and s2 Running.
+        let red =
+            verify_and_complete_session(&p, &t, &s, &m, &FakeGate(Some(GateVerdict::Failed)), "s1")
+                .unwrap();
+        assert!(!red.task_closed);
+        assert_eq!(
+            t.find_by_id("t2").unwrap().unwrap().status(),
+            KanbanStatus::InProgress
+        );
+        assert_eq!(
+            s.find_by_id("s2").unwrap().unwrap().status,
+            SessionStatus::Running
+        );
+
+        // Passing gate on s1 closes only t1 and s1, leaving t2/s2 running and appending only t1 to MEMORY.md.
+        let green1 =
+            verify_and_complete_session(&p, &t, &s, &m, &FakeGate(Some(GateVerdict::Passed)), "s1")
+                .unwrap();
+        assert!(green1.task_closed);
+        assert_eq!(
+            t.find_by_id("t1").unwrap().unwrap().status(),
+            KanbanStatus::Done
+        );
+        assert_eq!(
+            s.find_by_id("s1").unwrap().unwrap().status,
+            SessionStatus::Completed
+        );
+        assert_eq!(
+            t.find_by_id("t2").unwrap().unwrap().status(),
+            KanbanStatus::InProgress
+        );
+        assert_eq!(
+            s.find_by_id("s2").unwrap().unwrap().status,
+            SessionStatus::Running
+        );
+        let mem_after_s1 = m.0.lock().unwrap().clone();
+        assert!(mem_after_s1.contains("Ship Phase 3"));
+        assert!(!mem_after_s1.contains("Concurrent sibling task"));
+
+        // Later verifying s2 appends t2 without erasing t1's milestone.
+        let green2 =
+            verify_and_complete_session(&p, &t, &s, &m, &FakeGate(Some(GateVerdict::Passed)), "s2")
+                .unwrap();
+        assert!(green2.task_closed);
+        let mem_after_s2 = m.0.lock().unwrap().clone();
+        assert!(mem_after_s2.contains("Ship Phase 3"));
+        assert!(mem_after_s2.contains("Concurrent sibling task"));
+    }
 }

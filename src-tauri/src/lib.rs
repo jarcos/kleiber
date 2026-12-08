@@ -3,10 +3,16 @@ pub mod domain;
 pub mod infrastructure;
 pub mod interfaces;
 
+use std::thread;
+use std::time::Duration;
+
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
+use tauri_plugin_notification::NotificationExt;
 
+use crate::application::sessions::{DetachedSessionEvent, DetachedSessionTracker};
+use crate::infrastructure::agents::pty::{PtyExitEvent, PtyNeedsInputEvent};
 use crate::infrastructure::config::LocalConfig;
 use crate::infrastructure::shell_env;
 use crate::interfaces::commands::AppState;
@@ -70,6 +76,47 @@ pub fn run() {
                 builder = builder.icon(icon);
             }
             let _ = builder.build(app)?;
+
+            let app_handle = app.handle().clone();
+            thread::spawn(move || {
+                let mut tracker = DetachedSessionTracker::default();
+                loop {
+                    thread::sleep(Duration::from_secs(2));
+                    let state = app_handle.state::<AppState>();
+                    if let Ok(events) = state.poll_detached_events(&mut tracker) {
+                        for event in events {
+                            match event {
+                                DetachedSessionEvent::NeedsInput {
+                                    tmux_session,
+                                    reason,
+                                } => {
+                                    let _ = app_handle.emit(
+                                        "pty-needs-input",
+                                        PtyNeedsInputEvent {
+                                            session: tmux_session,
+                                            reason: reason.clone(),
+                                        },
+                                    );
+                                    let _ = app_handle
+                                        .notification()
+                                        .builder()
+                                        .title("Kleiber")
+                                        .body(&reason)
+                                        .show();
+                                }
+                                DetachedSessionEvent::Exited { tmux_session } => {
+                                    let _ = app_handle.emit(
+                                        "pty-exit",
+                                        PtyExitEvent {
+                                            session: tmux_session,
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

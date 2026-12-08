@@ -1,3 +1,5 @@
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use crate::domain::routing::{ModelEffort, ProviderKind};
@@ -54,6 +56,113 @@ pub struct SessionLogEntry {
     pub timestamp_unix: u64,
     pub stream: String,
     pub message: String,
+}
+
+/// Pure domain decision returned when a session launch satisfies concurrency invariants.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConcurrencyDecision {
+    pub concurrent_project_sessions: usize,
+    pub shares_working_tree: bool,
+}
+
+/// Pure domain errors for session concurrency invariants within a project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConcurrencyViolation {
+    /// At most one Running session is allowed per task.
+    TaskAlreadyRunning {
+        task_id: String,
+        active_session_id: String,
+    },
+    /// An autonomous Orchestrator session is exclusive per project: nothing else can start while one runs.
+    OrchestratorRunningInProject {
+        project_id: String,
+        active_session_id: String,
+    },
+    /// An autonomous Orchestrator session cannot start while any session is running in the project.
+    ProjectBusyForOrchestrator {
+        project_id: String,
+        active_session_id: String,
+        running_count: usize,
+    },
+}
+
+impl fmt::Display for ConcurrencyViolation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TaskAlreadyRunning {
+                task_id,
+                active_session_id,
+            } => write!(
+                f,
+                "task '{task_id}' already has an active running session ('{active_session_id}')"
+            ),
+            Self::OrchestratorRunningInProject {
+                project_id,
+                active_session_id,
+            } => write!(
+                f,
+                "project '{project_id}' has an exclusive autonomous Orchestrator session running ('{active_session_id}'); wait for it to finish before launching another session"
+            ),
+            Self::ProjectBusyForOrchestrator {
+                project_id,
+                active_session_id,
+                running_count,
+            } => write!(
+                f,
+                "cannot start an autonomous Orchestrator session in project '{project_id}' while {running_count} session(s) are running (e.g. '{active_session_id}')"
+            ),
+        }
+    }
+}
+
+/// Pure domain policy governing concurrent sessions inside the same project workspace.
+pub struct SessionConcurrencyPolicy;
+
+impl SessionConcurrencyPolicy {
+    /// Evaluates whether a new session for `(project_id, task_id, requested_mode)` may launch
+    /// given the project's existing sessions.
+    pub fn check_launch(
+        existing_sessions: &[SessionRecord],
+        project_id: &str,
+        task_id: &str,
+        requested_mode: ExecutionMode,
+    ) -> Result<ConcurrencyDecision, ConcurrencyViolation> {
+        let running_in_project: Vec<&SessionRecord> = existing_sessions
+            .iter()
+            .filter(|s| s.project_id == project_id && s.status == SessionStatus::Running)
+            .collect();
+
+        if let Some(orch) = running_in_project
+            .iter()
+            .find(|s| s.mode == ExecutionMode::Orchestrator)
+        {
+            return Err(ConcurrencyViolation::OrchestratorRunningInProject {
+                project_id: project_id.to_string(),
+                active_session_id: orch.id.clone(),
+            });
+        }
+
+        if let Some(same_task) = running_in_project.iter().find(|s| s.task_id == task_id) {
+            return Err(ConcurrencyViolation::TaskAlreadyRunning {
+                task_id: task_id.to_string(),
+                active_session_id: same_task.id.clone(),
+            });
+        }
+
+        if requested_mode == ExecutionMode::Orchestrator && !running_in_project.is_empty() {
+            return Err(ConcurrencyViolation::ProjectBusyForOrchestrator {
+                project_id: project_id.to_string(),
+                active_session_id: running_in_project[0].id.clone(),
+                running_count: running_in_project.len(),
+            });
+        }
+
+        let concurrent_project_sessions = running_in_project.len();
+        Ok(ConcurrencyDecision {
+            concurrent_project_sessions,
+            shares_working_tree: concurrent_project_sessions > 0,
+        })
+    }
 }
 
 /// Detects quota/rate-limit exhaustion messages across CLI providers without false positives
@@ -287,5 +396,211 @@ mod tests {
         assert!(validate_external_url("javascript:alert(1)").is_err());
         assert!(validate_external_url("file:///etc/passwd").is_err());
         assert!(validate_external_url("https://example.com/a b").is_err());
+    }
+
+    fn make_session(
+        id: &str,
+        project_id: &str,
+        task_id: &str,
+        mode: ExecutionMode,
+        status: SessionStatus,
+    ) -> SessionRecord {
+        SessionRecord {
+            id: id.into(),
+            project_id: project_id.into(),
+            task_id: task_id.into(),
+            provider_id: "claude-personal".into(),
+            provider_name: "Claude Code".into(),
+            provider_kind: ProviderKind::ClaudeCli,
+            model: "sonnet".into(),
+            effort: ModelEffort::Medium,
+            mode,
+            status,
+            allowed_mcps: vec![],
+            estimated_mcp_tokens_saved: 38_000,
+            rtk_enabled: true,
+            log_path: format!("{id}.jsonl"),
+            tmux_session: (mode == ExecutionMode::Conductor).then(|| format!("kleiber-{id}")),
+            command_preview: "claude".into(),
+            started_at_unix: 100,
+            finished_at_unix: (status != SessionStatus::Running).then_some(200),
+            exit_code: (status != SessionStatus::Running).then_some(0),
+            output_summary: String::new(),
+        }
+    }
+
+    #[test]
+    fn allows_concurrent_conductor_sessions_on_different_tasks_of_same_project() {
+        let existing = vec![make_session(
+            "s1",
+            "p1",
+            "t1",
+            ExecutionMode::Conductor,
+            SessionStatus::Running,
+        )];
+
+        // First session in an empty project does not share the working tree.
+        let first =
+            SessionConcurrencyPolicy::check_launch(&[], "p1", "t1", ExecutionMode::Conductor)
+                .unwrap();
+        assert_eq!(first.concurrent_project_sessions, 0);
+        assert!(!first.shares_working_tree);
+
+        // Second Conductor session on a different task in the same project is allowed
+        // and reports that it shares the working tree.
+        let second =
+            SessionConcurrencyPolicy::check_launch(&existing, "p1", "t2", ExecutionMode::Conductor)
+                .unwrap();
+        assert_eq!(second.concurrent_project_sessions, 1);
+        assert!(second.shares_working_tree);
+    }
+
+    #[test]
+    fn rejects_second_running_session_for_same_task() {
+        let existing = vec![make_session(
+            "s1",
+            "p1",
+            "t1",
+            ExecutionMode::Conductor,
+            SessionStatus::Running,
+        )];
+
+        let err =
+            SessionConcurrencyPolicy::check_launch(&existing, "p1", "t1", ExecutionMode::Conductor)
+                .unwrap_err();
+        assert_eq!(
+            err,
+            ConcurrencyViolation::TaskAlreadyRunning {
+                task_id: "t1".into(),
+                active_session_id: "s1".into(),
+            }
+        );
+        assert!(err.to_string().contains("t1"));
+        assert!(err.to_string().contains("s1"));
+    }
+
+    #[test]
+    fn enforces_orchestrator_exclusivity_in_both_directions() {
+        // Direction 1: Conductor running -> Orchestrator rejected on any task in project.
+        let with_conductor = vec![make_session(
+            "s-cond",
+            "p1",
+            "t1",
+            ExecutionMode::Conductor,
+            SessionStatus::Running,
+        )];
+        let err_orch = SessionConcurrencyPolicy::check_launch(
+            &with_conductor,
+            "p1",
+            "t2",
+            ExecutionMode::Orchestrator,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err_orch,
+            ConcurrencyViolation::ProjectBusyForOrchestrator {
+                project_id: "p1".into(),
+                active_session_id: "s-cond".into(),
+                running_count: 1,
+            }
+        );
+        assert!(err_orch.to_string().contains("Orchestrator"));
+        assert!(err_orch.to_string().contains("s-cond"));
+
+        // Direction 2: Orchestrator running -> neither Conductor nor Orchestrator can start.
+        let with_orchestrator = vec![make_session(
+            "s-orch",
+            "p1",
+            "t1",
+            ExecutionMode::Orchestrator,
+            SessionStatus::Running,
+        )];
+        let err_cond = SessionConcurrencyPolicy::check_launch(
+            &with_orchestrator,
+            "p1",
+            "t2",
+            ExecutionMode::Conductor,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err_cond,
+            ConcurrencyViolation::OrchestratorRunningInProject {
+                project_id: "p1".into(),
+                active_session_id: "s-orch".into(),
+            }
+        );
+        assert!(err_cond.to_string().contains("Orchestrator"));
+        assert!(err_cond.to_string().contains("s-orch"));
+
+        let err_orch2 = SessionConcurrencyPolicy::check_launch(
+            &with_orchestrator,
+            "p1",
+            "t2",
+            ExecutionMode::Orchestrator,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err_orch2,
+            ConcurrencyViolation::OrchestratorRunningInProject {
+                project_id: "p1".into(),
+                active_session_id: "s-orch".into(),
+            }
+        );
+
+        // Orchestrator on an idle project is allowed.
+        let idle =
+            SessionConcurrencyPolicy::check_launch(&[], "p1", "t1", ExecutionMode::Orchestrator)
+                .unwrap();
+        assert_eq!(idle.concurrent_project_sessions, 0);
+        assert!(!idle.shares_working_tree);
+    }
+
+    #[test]
+    fn ignores_non_running_sessions_and_other_projects() {
+        let existing = vec![
+            make_session(
+                "s-done",
+                "p1",
+                "t1",
+                ExecutionMode::Orchestrator,
+                SessionStatus::Completed,
+            ),
+            make_session(
+                "s-fail",
+                "p1",
+                "t1",
+                ExecutionMode::Conductor,
+                SessionStatus::Failed,
+            ),
+            make_session(
+                "s-rl",
+                "p1",
+                "t1",
+                ExecutionMode::Conductor,
+                SessionStatus::RateLimited,
+            ),
+            make_session(
+                "s-other-proj",
+                "p2",
+                "t9",
+                ExecutionMode::Orchestrator,
+                SessionStatus::Running,
+            ),
+        ];
+
+        assert!(SessionConcurrencyPolicy::check_launch(
+            &existing,
+            "p1",
+            "t1",
+            ExecutionMode::Conductor,
+        )
+        .is_ok());
+        assert!(SessionConcurrencyPolicy::check_launch(
+            &existing,
+            "p1",
+            "t1",
+            ExecutionMode::Orchestrator,
+        )
+        .is_ok());
     }
 }

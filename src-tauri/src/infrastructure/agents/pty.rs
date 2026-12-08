@@ -241,6 +241,10 @@ impl PtySessionManager {
             .map_err(|e| format!("failed to resize PTY: {e}"))
     }
 
+    pub fn is_attached(&self, session_key: &str) -> bool {
+        self.sessions.lock().unwrap().contains_key(session_key)
+    }
+
     pub fn detach(&self, session_key: &str) {
         if let Some(mut active) = self.sessions.lock().unwrap().remove(session_key) {
             let _ = active.child.kill();
@@ -428,5 +432,70 @@ mod tests {
         assert_eq!(stale_exits.load(Ordering::SeqCst), 0);
         assert!(mgr.resize("reattach-key", 90, 30).is_ok());
         mgr.detach("reattach-key");
+    }
+
+    #[test]
+    fn isolates_two_concurrent_pty_sessions_and_detaches_independently() {
+        let mgr = PtySessionManager::new();
+        let out_a = Arc::new(Mutex::new(String::new()));
+        let out_b = Arc::new(Mutex::new(String::new()));
+        let out_a_clone = Arc::clone(&out_a);
+        let out_b_clone = Arc::clone(&out_b);
+
+        mgr.attach_command(
+            "pty-a",
+            "sh",
+            &[
+                "-c".into(),
+                "read line; printf 'A:%s\\n' \"$line\"; sleep 2".into(),
+            ],
+            80,
+            24,
+            Arc::new(move |chunk| out_a_clone.lock().unwrap().push_str(&chunk)),
+            Arc::new(|| {}),
+        )
+        .unwrap();
+        mgr.attach_command(
+            "pty-b",
+            "sh",
+            &[
+                "-c".into(),
+                "read line; printf 'B:%s\\n' \"$line\"; sleep 2".into(),
+            ],
+            80,
+            24,
+            Arc::new(move |chunk| out_b_clone.lock().unwrap().push_str(&chunk)),
+            Arc::new(|| {}),
+        )
+        .unwrap();
+
+        assert!(mgr.is_attached("pty-a"));
+        assert!(mgr.is_attached("pty-b"));
+
+        mgr.write("pty-a", "alpha\n").unwrap();
+        mgr.write("pty-b", "beta\n").unwrap();
+
+        for _ in 0..40 {
+            if out_a.lock().unwrap().contains("A:alpha") && out_b.lock().unwrap().contains("B:beta")
+            {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+
+        let captured_a = out_a.lock().unwrap().clone();
+        let captured_b = out_b.lock().unwrap().clone();
+        assert!(captured_a.contains("A:alpha"), "a={captured_a:?}");
+        assert!(!captured_a.contains("beta"), "a leaked b: {captured_a:?}");
+        assert!(captured_b.contains("B:beta"), "b={captured_b:?}");
+        assert!(!captured_b.contains("alpha"), "b leaked a: {captured_b:?}");
+
+        // Detaching pty-a leaves pty-b attached and resizable.
+        mgr.detach("pty-a");
+        assert!(!mgr.is_attached("pty-a"));
+        assert!(mgr.is_attached("pty-b"));
+        assert!(mgr.resize("pty-b", 100, 30).is_ok());
+        mgr.detach("pty-b");
+        assert!(!mgr.is_attached("pty-b"));
     }
 }

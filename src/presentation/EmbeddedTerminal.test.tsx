@@ -150,4 +150,47 @@ describe("EmbeddedTerminal file drag-and-drop", () => {
     t.unmount();
     expect(t.stopDrop).toHaveBeenCalled();
   });
+
+  it("detaches previous session and routes file drops strictly to the newly active session when switching", async () => {
+    let emitDrop: (event: FileDropEvent) => void = () => {};
+    const onWrite = vi.fn().mockResolvedValue(undefined);
+    const onAttach = vi.fn().mockResolvedValue(undefined);
+    const onDetach = vi.fn().mockResolvedValue(undefined);
+    const onSubscribeFileDrop = vi.fn(
+      async (handler: (event: FileDropEvent) => void) => {
+        emitDrop = handler;
+        return () => {};
+      },
+    );
+
+    const commonProps = {
+      effectiveTheme: "dark" as const,
+      onAttach,
+      onWrite,
+      onResize: vi.fn().mockResolvedValue(undefined),
+      onDetach,
+      onOpenUrl: vi.fn().mockResolvedValue(undefined),
+      onSubscribeData: async () => () => {},
+      onSubscribeExit: async () => () => {},
+      onSubscribeFileDrop,
+    };
+
+    const view = render(
+      <EmbeddedTerminal key="kleiber-s1" tmuxSession="kleiber-s1" {...commonProps} />,
+    );
+    await waitFor(() => expect(onSubscribeFileDrop).toHaveBeenCalledTimes(1));
+
+    // Switch to second session (remounting via key as ConductorStage does on tab switch).
+    view.rerender(
+      <EmbeddedTerminal key="kleiber-s2" tmuxSession="kleiber-s2" {...commonProps} />,
+    );
+    await waitFor(() => expect(onDetach).toHaveBeenCalledWith("kleiber-s1"));
+    await waitFor(() => expect(onSubscribeFileDrop).toHaveBeenCalledTimes(2));
+
+    underCursor = screen.getByTestId("embedded-pty-terminal");
+    act(() => emitDrop({ type: "drop", paths: ["/tmp/spec.md"], x: 5, y: 5 }));
+
+    expect(onWrite).toHaveBeenCalledTimes(1);
+    expect(onWrite).toHaveBeenCalledWith("kleiber-s2", "/tmp/spec.md ");
+  });
 });

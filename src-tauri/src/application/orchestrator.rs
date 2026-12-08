@@ -520,5 +520,62 @@ mod tests {
         .unwrap();
         assert_eq!(empty.attempted, 0);
         assert!(!empty.notified);
+
+        // Case 4: Project has a Running Conductor session -> batch rejects Orchestrator launch.
+        let task_busy = Task::new(NewTaskInput {
+            id: "t-todo".into(),
+            project_id: "p1".into(),
+            external_code: None,
+            title: "Queued task".into(),
+            description: String::new(),
+            status: KanbanStatus::Todo,
+            priority: TaskPriority::High,
+            complexity: TaskComplexity::Standard,
+            verification_command: None,
+            depends_on: vec![],
+            blocked_by: None,
+        })
+        .unwrap();
+        let tasks_busy = FakeTasks(Mutex::new(vec![task_busy]));
+        let sessions_busy = FakeSessions(Mutex::new(vec![SessionRecord {
+            id: "s-cond-live".into(),
+            project_id: "p1".into(),
+            task_id: "t-other".into(),
+            provider_id: "claude-personal".into(),
+            provider_name: "Claude Code".into(),
+            provider_kind: ProviderKind::ClaudeCli,
+            model: "sonnet".into(),
+            effort: crate::domain::routing::ModelEffort::Medium,
+            mode: ExecutionMode::Conductor,
+            status: SessionStatus::Running,
+            allowed_mcps: vec![],
+            estimated_mcp_tokens_saved: 0,
+            rtk_enabled: true,
+            log_path: "s-cond-live.jsonl".into(),
+            tmux_session: Some("kleiber-s-cond-live".into()),
+            command_preview: "claude".into(),
+            started_at_unix: 100,
+            finished_at_unix: None,
+            exit_code: None,
+            output_summary: "Running".into(),
+        }]));
+        let ctx_busy = SessionUseCaseContext {
+            tasks: &tasks_busy,
+            sessions: &sessions_busy,
+            ..ctx
+        };
+        let busy_err = run_autonomous_batch(
+            &ctx_busy,
+            &quota,
+            &FakeGate(GateVerdict::Passed),
+            &telemetry_red,
+            &notifier,
+            &BatchRunRequest {
+                project_id: Some("p1".into()),
+                max_tasks: 1,
+            },
+        )
+        .unwrap_err();
+        assert!(busy_err.contains("Orchestrator"));
     }
 }

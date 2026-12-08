@@ -52,11 +52,16 @@ const onDetach = vi.fn().mockResolvedValue(undefined);
 const onResize = vi.fn().mockResolvedValue(undefined);
 const noop = async () => () => {};
 
-function view(prefs: TerminalAppearance, theme: "dark" | "light" = "dark") {
+function view(
+  prefs: TerminalAppearance,
+  theme: "dark" | "light" = "dark",
+  tmuxSession = "kleiber-s1",
+) {
   return (
     <TerminalAppearanceContext.Provider value={prefs}>
       <EmbeddedTerminal
-        tmuxSession="kleiber-s1"
+        key={tmuxSession}
+        tmuxSession={tmuxSession}
         effectiveTheme={theme}
         onAttach={onAttach}
         onWrite={vi.fn()}
@@ -137,5 +142,35 @@ describe("EmbeddedTerminal appearance", () => {
       "#002b36",
     );
     expect(onResize).not.toHaveBeenCalled();
+  });
+
+  it("applies appearance settings to whichever terminal tab is active after switching sessions", async () => {
+    const prefs = DEFAULT_APPEARANCE.terminal;
+    const { rerender } = render(view(prefs, "dark", "kleiber-s1"));
+    await live();
+
+    // Switch to a second concurrent session and change typography + color preset.
+    rerender(view(prefs, "dark", "kleiber-s2"));
+    await live();
+    expect(onDetach).toHaveBeenCalledWith("kleiber-s1");
+    onResize.mockClear();
+
+    rerender(
+      view(
+        { ...prefs, fontSize: 18, colorPreset: "dracula" },
+        "dark",
+        "kleiber-s2",
+      ),
+    );
+    expect(onResize).toHaveBeenCalledWith("kleiber-s2", 66, 15);
+    expect(onResize).not.toHaveBeenCalledWith(
+      "kleiber-s1",
+      expect.any(Number),
+      expect.any(Number),
+    );
+    expect(xterm.instances[1]!.options.fontSize).toBe(18);
+    expect(xterm.instances[1]!.options.theme).toMatchObject({
+      background: "#282a36",
+    });
   });
 });

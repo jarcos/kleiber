@@ -6,10 +6,13 @@ import {
   type PaletteItem,
 } from "../domain/commandPalette";
 import {
+  buildProjectLiveSessionTabs,
+  buildSharedWorkspaceNotice,
   buildTaskRowPresentation,
   filterTasksForScope,
   partitionProjects,
   splitNowAndDone,
+  type LiveSessionTab,
   type SidebarScope,
   type TaskListTab,
 } from "../domain/conductorStage";
@@ -110,6 +113,9 @@ export function App({ system }: AppProps) {
   const [waitingBySession, setWaitingBySession] = useState<
     Record<string, string>
   >({});
+  const [exitedBySession, setExitedBySession] = useState<
+    Record<string, boolean>
+  >({});
 
   const reportAppearanceError = useCallback((err: unknown) => {
     setError(extractErrorMessage(err, "Failed to access appearance settings"));
@@ -153,6 +159,36 @@ export function App({ system }: AppProps) {
       scopeInitializedRef.current = true;
     }
   }, [system]);
+
+  const reloadAllRef = useRef(reloadAll);
+  reloadAllRef.current = reloadAll;
+
+  const clearExitedIndicator = useCallback(
+    (tmuxSession: string | null | undefined) => {
+      if (!tmuxSession) return;
+      setExitedBySession((prev) => {
+        if (!(tmuxSession in prev)) return prev;
+        const next = { ...prev };
+        delete next[tmuxSession];
+        return next;
+      });
+    },
+    [],
+  );
+
+  const clearSessionIndicators = useCallback(
+    (tmuxSession: string | null | undefined) => {
+      if (!tmuxSession) return;
+      setWaitingBySession((prev) => {
+        if (!(tmuxSession in prev)) return prev;
+        const next = { ...prev };
+        delete next[tmuxSession];
+        return next;
+      });
+      clearExitedIndicator(tmuxSession);
+    },
+    [clearExitedIndicator],
+  );
 
   useEffect(() => {
     let active = true;
@@ -226,9 +262,31 @@ export function App({ system }: AppProps) {
         }
       })
       .catch(() => {});
+    let stopExit: (() => void) | null = null;
+    void system
+      .onPtyExit((session) => {
+        if (!active) return;
+        setExitedBySession((prev) => ({ ...prev, [session]: true }));
+        setWaitingBySession((prev) => {
+          if (!(session in prev)) return prev;
+          const next = { ...prev };
+          delete next[session];
+          return next;
+        });
+        void reloadAllRef.current();
+      })
+      .then((unlisten) => {
+        if (active) {
+          stopExit = unlisten;
+        } else {
+          unlisten();
+        }
+      })
+      .catch(() => {});
     return () => {
       active = false;
       stopNeedsInput?.();
+      stopExit?.();
     };
   }, [system]);
 
@@ -442,6 +500,7 @@ export function App({ system }: AppProps) {
           required_capabilities: parseCapabilities(),
           provider_override: providerOverride || null,
         });
+        clearExitedIndicator(record.tmux_session);
         setActiveTaskId(taskId);
         setNotice(
           `Session launched on ${record.provider_name} (${record.model}).`,
@@ -473,6 +532,11 @@ export function App({ system }: AppProps) {
   async function markDone(taskId: string) {
     await runBusyAction("done", "Closing task and session...", async () => {
       await system.moveTask(taskId, "done");
+      for (const s of sessions) {
+        if (s.task_id === taskId) {
+          clearSessionIndicators(s.tmux_session);
+        }
+      }
       setNotice("Task marked Done.");
       await reloadAll();
     });
@@ -490,6 +554,7 @@ export function App({ system }: AppProps) {
           provider_override: providerOverride || null,
           initial_message: initialMessage?.trim() || null,
         });
+        clearExitedIndicator(record.tmux_session);
         setNotice(
           `Session launched on ${record.provider_name} (${record.model}).`,
         );
@@ -503,8 +568,12 @@ export function App({ system }: AppProps) {
 
   async function verifySessionGate(sessionId: string) {
     await runBusyAction("gate", "Running .gate verification...", async () => {
+      const target = sessions.find((s) => s.id === sessionId);
       const outcome = await system.verifySessionGate(sessionId);
       setLastVerification(outcome);
+      if (outcome.task_closed) {
+        clearSessionIndicators(target?.tmux_session);
+      }
       setNotice(
         outcome.task_closed
           ? "Gate passed: task closed and MEMORY.md updated."
@@ -519,7 +588,10 @@ export function App({ system }: AppProps) {
       "failover",
       "Failing over to backup provider...",
       async () => {
+        const target = sessions.find((s) => s.id === sessionId);
         const res = await system.failoverSession(sessionId);
+        clearSessionIndicators(target?.tmux_session);
+        clearSessionIndicators(res.new_session.tmux_session);
         setNotice(
           `Failover from ${res.previous_provider} to ${res.new_session.provider_name} (handoff: ${res.handoff_path}).`,
         );
@@ -569,12 +641,8 @@ export function App({ system }: AppProps) {
     [system],
   );
   const ptySubscribeExit = useCallback(
-    (handler: (session: string) => void) =>
-      system.onPtyExit((session) => {
-        handler(session);
-        void reloadAll();
-      }),
-    [reloadAll, system],
+    (handler: (session: string) => void) => system.onPtyExit(handler),
+    [system],
   );
 
   const ptyAttachSignin = useCallback(
@@ -798,6 +866,40 @@ export function App({ system }: AppProps) {
       ? scope.projectId
       : (activeRow?.task.project_id ?? projects[0]?.id ?? null);
 
+  const stageProjectId =
+    activeRow?.task.project_id ??
+    (scope.kind === "project" ? scope.projectId : null);
+  const stageProject =
+    projects.find((p) => p.id === stageProjectId) ?? null;
+
+  const liveSessionTabs = useMemo(
+    () =>
+      buildProjectLiveSessionTabs(
+        stageProjectId,
+        tasks,
+        sessions,
+        waitingBySession,
+        exitedBySession,
+      ),
+    [exitedBySession, sessions, stageProjectId, tasks, waitingBySession],
+  );
+
+  const sharedWorkspaceNotice = useMemo(
+    () =>
+      buildSharedWorkspaceNotice(stageProject, selectedTaskId, sessions),
+    [selectedTaskId, sessions, stageProject],
+  );
+
+  function selectLiveTab(tab: LiveSessionTab) {
+    const targetTask = tasks.find((t) => t.id === tab.taskId);
+    const inCurrentScope = visibleRows.some((r) => r.task.id === tab.taskId);
+    if (!inCurrentScope) {
+      setScope({ kind: "project", projectId: tab.projectId });
+    }
+    setListTab(targetTask?.status === "done" ? "done" : "now");
+    setActiveTaskId(tab.taskId);
+  }
+
   const drawerProject =
     projects.find((p) => p.id === drawerProjectId) ?? null;
 
@@ -891,6 +993,8 @@ export function App({ system }: AppProps) {
               busyKey={busyState?.key ?? null}
               busyLabel={busyState?.label ?? null}
               sessionLogs={sessionLogs}
+              liveSessionTabs={liveSessionTabs}
+              sharedWorkspaceNotice={sharedWorkspaceNotice}
               waitingForInputReason={
                 activeRow?.latestSession?.tmux_session
                   ? (waitingBySession[activeRow.latestSession.tmux_session] ??
@@ -898,6 +1002,7 @@ export function App({ system }: AppProps) {
                   : null
               }
               lastVerification={lastVerification}
+              onSelectLiveTab={selectLiveTab}
               onChangeProviderOverride={setProviderOverride}
               onChangeCapabilities={setCapabilitiesText}
               onLaunchSession={launchSession}

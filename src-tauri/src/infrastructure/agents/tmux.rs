@@ -278,6 +278,26 @@ pub fn is_tmux_session_alive(executor: &dyn ProcessExecutor, tmux_session: &str)
     executor.execute(&spec).is_ok_and(|out| out.exit_code == 0)
 }
 
+/// Returns true when the pane command inside a `tmux` session has exited (`pane_dead == 1`).
+pub fn is_tmux_pane_dead(executor: &dyn ProcessExecutor, tmux_session: &str) -> bool {
+    let spec = AgentCommandSpec {
+        program: "tmux".into(),
+        args: vec![
+            "display-message".into(),
+            "-p".into(),
+            "-t".into(),
+            tmux_session.to_string(),
+            "#{pane_dead}".into(),
+        ],
+        env: vec![],
+        working_dir: ".".into(),
+        command_preview: format!("tmux display-message -p -t {tmux_session} #{{pane_dead}}"),
+    };
+    executor
+        .execute(&spec)
+        .is_ok_and(|out| out.exit_code == 0 && out.stdout.trim() == "1")
+}
+
 /// Infrastructure adapter probing `tmux` session liveness behind `SessionLivenessProbe`.
 pub struct TmuxLivenessProbe {
     executor: Arc<dyn ProcessExecutor>,
@@ -296,6 +316,14 @@ impl TmuxLivenessProbe {
 impl SessionLivenessProbe for TmuxLivenessProbe {
     fn is_tmux_session_alive(&self, tmux_session: &str) -> bool {
         is_tmux_session_alive(self.executor.as_ref(), tmux_session)
+    }
+
+    fn is_tmux_pane_dead(&self, tmux_session: &str) -> bool {
+        is_tmux_pane_dead(self.executor.as_ref(), tmux_session)
+    }
+
+    fn capture_tmux_pane(&self, tmux_session: &str) -> Result<String, String> {
+        capture_tmux_pane(self.executor.as_ref(), tmux_session)
     }
 }
 
@@ -499,6 +527,28 @@ mod tests {
             stderr: String::new(),
         }))
         .is_tmux_session_alive("kleiber-s1"));
+        assert!(TmuxLivenessProbe::with_executor(Arc::new(FakeExec {
+            exit_code: 0,
+            stdout: "1\n".into(),
+            stderr: String::new(),
+        }))
+        .is_tmux_pane_dead("kleiber-s1"));
+        assert!(!TmuxLivenessProbe::with_executor(Arc::new(FakeExec {
+            exit_code: 0,
+            stdout: "0\n".into(),
+            stderr: String::new(),
+        }))
+        .is_tmux_pane_dead("kleiber-s1"));
+        assert_eq!(
+            TmuxLivenessProbe::with_executor(Arc::new(FakeExec {
+                exit_code: 0,
+                stdout: "pane line\n".into(),
+                stderr: String::new(),
+            }))
+            .capture_tmux_pane("kleiber-s1")
+            .unwrap(),
+            "pane line\n"
+        );
 
         let err_exec = FakeExec {
             exit_code: 1,

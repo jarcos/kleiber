@@ -177,6 +177,16 @@ pub trait WorkspaceInspector: Send + Sync {
 /// Narrow port checking whether an external detached terminal session (e.g. `tmux`) is still alive.
 pub trait SessionLivenessProbe: Send + Sync {
     fn is_tmux_session_alive(&self, tmux_session: &str) -> bool;
+
+    /// Returns true when the command inside the tmux pane has exited (e.g. under `remain-on-exit`).
+    fn is_tmux_pane_dead(&self, _tmux_session: &str) -> bool {
+        false
+    }
+
+    /// Captures recent visible pane output for a detached tmux session.
+    fn capture_tmux_pane(&self, _tmux_session: &str) -> Result<String, String> {
+        Ok(String::new())
+    }
 }
 
 /// Narrow port probing CLI installation and official authentication status for a provider.

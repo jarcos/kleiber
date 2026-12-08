@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,8 @@ use crate::domain::context_pack::{ContextPack, ContextPackBuilder, ContextPackIn
 use crate::domain::mcp::{McpSelection, McpServerSpec, ZeroBloatMcpSelector};
 use crate::domain::routing::{ModelRecommendation, ProviderProfile, RoutingPolicy};
 use crate::domain::session::{
-    detect_rate_limit, ExecutionMode, SessionLogEntry, SessionRecord, SessionStatus,
+    detect_rate_limit, ExecutionMode, InputPromptWatcher, SessionConcurrencyPolicy,
+    SessionLogEntry, SessionRecord, SessionStatus,
 };
 use crate::domain::task::KanbanStatus;
 
@@ -173,7 +174,22 @@ pub fn prepare_task_launch(
     })
 }
 
-/// Launches a fresh-context session for a task, guarding against concurrent repo collisions,
+fn next_unique_session_id(existing: &[SessionRecord], task_id: &str, started_at: u64) -> String {
+    let base = format!("sess-{task_id}-{started_at}");
+    if !existing.iter().any(|s| s.id == base) {
+        return base;
+    }
+    let mut seq = 2usize;
+    loop {
+        let candidate = format!("{base}-{seq}");
+        if !existing.iter().any(|s| s.id == candidate) {
+            return candidate;
+        }
+        seq += 1;
+    }
+}
+
+/// Launches a fresh-context session for a task, enforcing the pure domain concurrency policy,
 /// moving the task to `InProgress`, persisting metadata to SQLite, and streaming logs to `.jsonl`.
 pub fn launch_task_session(
     ctx: &SessionUseCaseContext<'_>,
@@ -181,14 +197,11 @@ pub fn launch_task_session(
 ) -> Result<SessionRecord, String> {
     let plan = prepare_task_launch(ctx, input)?;
 
-    // Collision guard: never start two concurrent sessions in the same project directory.
+    // Enforce pure domain concurrency invariants (concurrent Conductor tasks allowed;
+    // at most 1 Running session per task; Orchestrator exclusive per project).
     let existing = ctx.sessions.list(Some(&plan.project_id))?;
-    if let Some(active) = existing.iter().find(|s| s.status == SessionStatus::Running) {
-        return Err(format!(
-            "project '{}' already has an active running session ('{}')",
-            plan.project_name, active.id
-        ));
-    }
+    SessionConcurrencyPolicy::check_launch(&existing, &plan.project_id, &plan.task_id, plan.mode)
+        .map_err(|e| e.to_string())?;
 
     // Move task to InProgress validating dependency invariants before spawning.
     let mut task = ctx
@@ -215,7 +228,7 @@ pub fn launch_task_session(
     ctx.tasks.save(&task)?;
 
     let started_at = now_unix();
-    let session_id = format!("sess-{}-{}", plan.task_id, started_at);
+    let session_id = next_unique_session_id(&existing, &plan.task_id, started_at);
     let log_path = ctx.logs.log_path_for(&session_id);
 
     ctx.logs.append(
@@ -250,7 +263,42 @@ pub fn launch_task_session(
         provider_config_dir,
     };
 
-    let outcome = runner.launch_session(&request)?;
+    let mut record = SessionRecord {
+        id: session_id.clone(),
+        project_id: plan.project_id,
+        task_id: plan.task_id,
+        provider_id: plan.recommendation.provider_id,
+        provider_name: plan.recommendation.provider_name,
+        provider_kind: plan.recommendation.provider_kind,
+        model: plan.recommendation.model,
+        effort: plan.recommendation.effort,
+        mode: plan.mode,
+        status: SessionStatus::Running,
+        allowed_mcps: plan.mcp_selection.selected_servers,
+        estimated_mcp_tokens_saved: plan.mcp_selection.estimated_tokens_saved,
+        rtk_enabled: plan.rtk_enabled,
+        log_path,
+        tmux_session: None,
+        command_preview: plan.command_preview,
+        started_at_unix: started_at,
+        finished_at_unix: None,
+        exit_code: None,
+        output_summary: "Starting session...".to_string(),
+    };
+    // Persist the Running record before spawning so in-flight Orchestrator runs
+    // immediately enforce project exclusivity against concurrent launches.
+    ctx.sessions.save(&record)?;
+
+    let outcome = match runner.launch_session(&request) {
+        Ok(outcome) => outcome,
+        Err(err) => {
+            record.status = SessionStatus::Failed;
+            record.finished_at_unix = Some(now_unix());
+            record.output_summary = err.clone();
+            let _ = ctx.sessions.save(&record);
+            return Err(err);
+        }
+    };
     let finished_at = if outcome.status == SessionStatus::Running {
         None
     } else {
@@ -278,28 +326,11 @@ pub fn launch_task_session(
             outcome.status
         };
 
-    let record = SessionRecord {
-        id: session_id,
-        project_id: plan.project_id,
-        task_id: plan.task_id,
-        provider_id: plan.recommendation.provider_id,
-        provider_name: plan.recommendation.provider_name,
-        provider_kind: plan.recommendation.provider_kind,
-        model: plan.recommendation.model,
-        effort: plan.recommendation.effort,
-        mode: plan.mode,
-        status: final_status,
-        allowed_mcps: plan.mcp_selection.selected_servers,
-        estimated_mcp_tokens_saved: plan.mcp_selection.estimated_tokens_saved,
-        rtk_enabled: plan.rtk_enabled,
-        log_path,
-        tmux_session: outcome.tmux_session,
-        command_preview: plan.command_preview,
-        started_at_unix: started_at,
-        finished_at_unix: finished_at,
-        exit_code: outcome.exit_code,
-        output_summary: outcome.output_summary,
-    };
+    record.status = final_status;
+    record.tmux_session = outcome.tmux_session;
+    record.finished_at_unix = finished_at;
+    record.exit_code = outcome.exit_code;
+    record.output_summary = outcome.output_summary;
 
     ctx.sessions.save(&record)?;
     Ok(record)
@@ -346,6 +377,108 @@ pub fn read_session_logs(
     max_entries: usize,
 ) -> Result<Vec<SessionLogEntry>, String> {
     store.read_recent(session_id, max_entries)
+}
+
+/// Event detected for a running Conductor tmux session whose PTY view is currently detached.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DetachedSessionEvent {
+    NeedsInput {
+        tmux_session: String,
+        reason: String,
+    },
+    Exited {
+        tmux_session: String,
+    },
+}
+
+struct DetachedWatchState {
+    last_snapshot: String,
+    watcher: InputPromptWatcher,
+    exited_emitted: bool,
+}
+
+/// Monitors detached running tmux sessions so background tabs still receive needs-input and exit events.
+#[derive(Default)]
+pub struct DetachedSessionTracker {
+    states: HashMap<String, DetachedWatchState>,
+}
+
+impl DetachedSessionTracker {
+    pub fn poll<F>(
+        &mut self,
+        repo: &dyn SessionRepository,
+        liveness: &dyn SessionLivenessProbe,
+        is_attached: F,
+        now_unix: u64,
+    ) -> Result<Vec<DetachedSessionEvent>, String>
+    where
+        F: Fn(&str) -> bool,
+    {
+        let sessions = repo.list(None)?;
+        let mut active_tmux: HashSet<String> = HashSet::new();
+        let mut events = Vec::new();
+
+        for session in sessions {
+            if session.status != SessionStatus::Running {
+                continue;
+            }
+            let Some(tmux_name) = session.tmux_session else {
+                continue;
+            };
+            active_tmux.insert(tmux_name.clone());
+
+            if is_attached(&tmux_name) {
+                continue;
+            }
+
+            let state =
+                self.states
+                    .entry(tmux_name.clone())
+                    .or_insert_with(|| DetachedWatchState {
+                        last_snapshot: String::new(),
+                        watcher: InputPromptWatcher::new(20),
+                        exited_emitted: false,
+                    });
+
+            if !liveness.is_tmux_session_alive(&tmux_name) || liveness.is_tmux_pane_dead(&tmux_name)
+            {
+                if !state.exited_emitted {
+                    state.exited_emitted = true;
+                    events.push(DetachedSessionEvent::Exited {
+                        tmux_session: tmux_name,
+                    });
+                }
+                continue;
+            }
+
+            if let Ok(captured) = liveness.capture_tmux_pane(&tmux_name) {
+                let tail: String = captured
+                    .lines()
+                    .map(str::trim_end)
+                    .filter(|line| !line.trim().is_empty())
+                    .rev()
+                    .take(12)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect::<Vec<_>>()
+                    .join("\n");
+
+                if !tail.is_empty() && tail != state.last_snapshot {
+                    state.last_snapshot = tail.clone();
+                    if let Some(reason) = state.watcher.observe(&tail, now_unix) {
+                        events.push(DetachedSessionEvent::NeedsInput {
+                            tmux_session: tmux_name,
+                            reason: reason.to_string(),
+                        });
+                    }
+                }
+            }
+        }
+
+        self.states.retain(|k, _| active_tmux.contains(k));
+        Ok(events)
+    }
 }
 
 #[cfg(test)]
@@ -688,5 +821,259 @@ mod tests {
         assert_eq!(record.status, SessionStatus::RateLimited);
         assert_eq!(record.allowed_mcps, vec!["design-canvas"]);
         assert!(record.finished_at_unix.is_some());
+    }
+
+    #[test]
+    fn allows_two_concurrent_conductor_sessions_in_same_project_and_enforces_rules() {
+        let (projects, tasks, memory, sessions, logs, resolver, providers, mcps) =
+            setup_fixture(SessionOutcome {
+                status: SessionStatus::Running,
+                exit_code: None,
+                tmux_session: Some("kleiber-live".into()),
+                output_summary: "Active in tmux".into(),
+                raw_lines: vec!["started".into()],
+            });
+        tasks
+            .save(
+                &Task::new(NewTaskInput {
+                    id: "t2".into(),
+                    project_id: "p1".into(),
+                    external_code: Some("f3".into()),
+                    title: "Second concurrent task".into(),
+                    description: "Work in parallel".into(),
+                    status: KanbanStatus::Todo,
+                    priority: TaskPriority::Medium,
+                    complexity: TaskComplexity::Standard,
+                    verification_command: Some("sh .gate".into()),
+                    depends_on: vec![],
+                    blocked_by: None,
+                })
+                .unwrap(),
+            )
+            .unwrap();
+        tasks
+            .save(
+                &Task::new(NewTaskInput {
+                    id: "t3".into(),
+                    project_id: "p1".into(),
+                    external_code: Some("f4".into()),
+                    title: "Third task".into(),
+                    description: "Autonomous attempt".into(),
+                    status: KanbanStatus::Todo,
+                    priority: TaskPriority::Low,
+                    complexity: TaskComplexity::Light,
+                    verification_command: None,
+                    depends_on: vec![],
+                    blocked_by: None,
+                })
+                .unwrap(),
+            )
+            .unwrap();
+
+        let ctx = SessionUseCaseContext {
+            projects: &projects,
+            tasks: &tasks,
+            memory: &memory,
+            sessions: &sessions,
+            logs: &logs,
+            runners: &resolver,
+            providers: &providers,
+            runtime_settings: &[],
+            mcp_catalog: &mcps,
+            rtk_enabled: true,
+        };
+
+        // Launch two Conductor sessions on different tasks of the same project.
+        let s1 = launch_task_session(
+            &ctx,
+            &LaunchTaskInput {
+                task_id: "t1".into(),
+                mode: ExecutionMode::Conductor,
+                required_capabilities: vec![],
+                provider_override: Some("claude-personal".into()),
+                initial_message: None,
+            },
+        )
+        .unwrap();
+        let s2 = launch_task_session(
+            &ctx,
+            &LaunchTaskInput {
+                task_id: "t2".into(),
+                mode: ExecutionMode::Conductor,
+                required_capabilities: vec![],
+                provider_override: Some("antigravity".into()),
+                initial_message: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(s1.status, SessionStatus::Running);
+        assert_eq!(s2.status, SessionStatus::Running);
+        assert_ne!(s1.id, s2.id);
+
+        // Second launch for a task that already has a Running session is rejected.
+        let dup_task = launch_task_session(
+            &ctx,
+            &LaunchTaskInput {
+                task_id: "t1".into(),
+                mode: ExecutionMode::Conductor,
+                required_capabilities: vec![],
+                provider_override: None,
+                initial_message: None,
+            },
+        );
+        assert!(dup_task.unwrap_err().contains("t1"));
+
+        // Orchestrator cannot start while Conductor sessions are running in the project.
+        let orch_blocked = launch_task_session(
+            &ctx,
+            &LaunchTaskInput {
+                task_id: "t3".into(),
+                mode: ExecutionMode::Orchestrator,
+                required_capabilities: vec![],
+                provider_override: None,
+                initial_message: None,
+            },
+        );
+        assert!(orch_blocked.unwrap_err().contains("Orchestrator"));
+
+        // Selective reconciliation: when only s1's tmux dies, s2 stays Running.
+        let mut s1_rec = sessions.find_by_id(&s1.id).unwrap().unwrap();
+        s1_rec.tmux_session = Some("kleiber-s1-dead".into());
+        sessions.save(&s1_rec).unwrap();
+        let mut s2_rec = sessions.find_by_id(&s2.id).unwrap().unwrap();
+        s2_rec.tmux_session = Some("kleiber-s2-alive".into());
+        sessions.save(&s2_rec).unwrap();
+
+        struct SelectiveProbe;
+        impl SessionLivenessProbe for SelectiveProbe {
+            fn is_tmux_session_alive(&self, tmux_session: &str) -> bool {
+                tmux_session == "kleiber-s2-alive"
+            }
+        }
+        let reconciled = reconcile_live_sessions(&sessions, &SelectiveProbe, Some("p1")).unwrap();
+        let r1 = reconciled.iter().find(|s| s.id == s1.id).unwrap();
+        let r2 = reconciled.iter().find(|s| s.id == s2.id).unwrap();
+        assert_eq!(r1.status, SessionStatus::Completed);
+        assert_eq!(r2.status, SessionStatus::Running);
+
+        // Direction 2: when an Orchestrator session is Running, nothing else can start.
+        let mut r2_done = r2.clone();
+        r2_done.status = SessionStatus::Completed;
+        sessions.save(&r2_done).unwrap();
+
+        let mut running_orch = r1.clone();
+        running_orch.id = "s-orch-live".into();
+        running_orch.task_id = "t3".into();
+        running_orch.mode = ExecutionMode::Orchestrator;
+        running_orch.status = SessionStatus::Running;
+        running_orch.tmux_session = None;
+        sessions.save(&running_orch).unwrap();
+
+        let blocked_cond = launch_task_session(
+            &ctx,
+            &LaunchTaskInput {
+                task_id: "t1".into(),
+                mode: ExecutionMode::Conductor,
+                required_capabilities: vec![],
+                provider_override: None,
+                initial_message: None,
+            },
+        );
+        assert!(blocked_cond.unwrap_err().contains("Orchestrator"));
+    }
+
+    #[test]
+    fn detached_session_tracker_emits_needs_input_and_exit_only_for_detached_sessions() {
+        let (_projects, _tasks, _memory, sessions, _logs, _resolver, _providers, _mcps) =
+            setup_fixture(SessionOutcome {
+                status: SessionStatus::Running,
+                exit_code: None,
+                tmux_session: None,
+                output_summary: String::new(),
+                raw_lines: vec![],
+            });
+
+        let make_rec = |id: &str, task_id: &str, tmux: &str| SessionRecord {
+            id: id.into(),
+            project_id: "p1".into(),
+            task_id: task_id.into(),
+            provider_id: "claude-personal".into(),
+            provider_name: "Claude Code".into(),
+            provider_kind: ProviderKind::ClaudeCli,
+            model: "opus".into(),
+            effort: crate::domain::routing::ModelEffort::High,
+            mode: ExecutionMode::Conductor,
+            status: SessionStatus::Running,
+            allowed_mcps: vec![],
+            estimated_mcp_tokens_saved: 0,
+            rtk_enabled: true,
+            log_path: format!("{id}.jsonl"),
+            tmux_session: Some(tmux.into()),
+            command_preview: "claude".into(),
+            started_at_unix: 100,
+            finished_at_unix: None,
+            exit_code: None,
+            output_summary: String::new(),
+        };
+
+        sessions
+            .save(&make_rec("s1", "t1", "kleiber-attached"))
+            .unwrap();
+        sessions
+            .save(&make_rec("s2", "t2", "kleiber-detached-prompt"))
+            .unwrap();
+        sessions
+            .save(&make_rec("s3", "t3", "kleiber-detached-dead"))
+            .unwrap();
+
+        struct FakeProbe {
+            dead: HashSet<String>,
+            panes: HashMap<String, String>,
+        }
+        impl SessionLivenessProbe for FakeProbe {
+            fn is_tmux_session_alive(&self, tmux_session: &str) -> bool {
+                !self.dead.contains(tmux_session)
+            }
+            fn capture_tmux_pane(&self, tmux_session: &str) -> Result<String, String> {
+                Ok(self.panes.get(tmux_session).cloned().unwrap_or_default())
+            }
+        }
+
+        let probe = FakeProbe {
+            dead: HashSet::from(["kleiber-detached-dead".to_string()]),
+            panes: HashMap::from([
+                (
+                    "kleiber-attached".to_string(),
+                    "Do you want to proceed? Allow once".to_string(),
+                ),
+                (
+                    "kleiber-detached-prompt".to_string(),
+                    "Editing file...\nDo you want to proceed? (Allow once)".to_string(),
+                ),
+            ]),
+        };
+
+        let mut tracker = DetachedSessionTracker::default();
+        let events = tracker
+            .poll(&sessions, &probe, |k| k == "kleiber-attached", 1000)
+            .unwrap();
+        assert_eq!(
+            events,
+            vec![
+                DetachedSessionEvent::NeedsInput {
+                    tmux_session: "kleiber-detached-prompt".into(),
+                    reason: "Permission approval required".into(),
+                },
+                DetachedSessionEvent::Exited {
+                    tmux_session: "kleiber-detached-dead".into(),
+                },
+            ]
+        );
+
+        // Polling again with unchanged output emits nothing (no duplicate spam).
+        let repeat = tracker
+            .poll(&sessions, &probe, |k| k == "kleiber-attached", 1005)
+            .unwrap();
+        assert!(repeat.is_empty());
     }
 }

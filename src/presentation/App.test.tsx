@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { SystemPort } from "../application/systemPort";
@@ -1056,5 +1056,234 @@ describe("Kleiber 3-Pane Conductor App", () => {
     expect(
       await screen.findByText(/Gate passed: task closed and MEMORY\.md updated/),
     ).toBeInTheDocument();
+  });
+
+  it("supports multiple concurrent Conductor sessions in one project with tabs, shared-tree notice, isolated switching, and background events", async () => {
+    const system = createInMemorySystem();
+    const tasks: Task[] = [
+      {
+        id: "t1",
+        project_id: "p1",
+        external_code: "k1",
+        title: "Fix audio leak",
+        description: "Fix leak in player",
+        status: "todo",
+        priority: "high",
+        complexity: "deep",
+        verification_command: "sh .gate",
+        depends_on: [],
+        blocked_by: null,
+      },
+      {
+        id: "t2",
+        project_id: "p1",
+        external_code: "k2",
+        title: "Wire CoreML model",
+        description: "Add inference pipeline",
+        status: "todo",
+        priority: "medium",
+        complexity: "standard",
+        verification_command: "sh .gate",
+        depends_on: [],
+        blocked_by: null,
+      },
+      {
+        id: "t3",
+        project_id: "p2",
+        external_code: "u1",
+        title: "Draft UOC outline",
+        description: "",
+        status: "todo",
+        priority: "low",
+        complexity: "light",
+        verification_command: null,
+        depends_on: [],
+        blocked_by: null,
+      },
+    ];
+    const sessions: SessionRecord[] = [];
+    const needsInputHandlers: Array<(session: string, reason: string) => void> = [];
+    const exitHandlers: Array<(session: string) => void> = [];
+
+    system.listTasks = vi.fn().mockImplementation(async () => [...tasks]);
+    system.listSessions = vi.fn().mockImplementation(async () => [...sessions]);
+    system.onPtyNeedsInput = vi.fn().mockImplementation(async (cb) => {
+      needsInputHandlers.push(cb);
+      return () => {};
+    });
+    system.onPtyExit = vi.fn().mockImplementation(async (cb) => {
+      exitHandlers.push(cb);
+      return () => {};
+    });
+    system.onPtyData = vi.fn().mockImplementation(async () => () => {});
+
+    let seq = 0;
+    system.launchTaskSession = vi.fn().mockImplementation(async (input) => {
+      seq += 1;
+      const isSecond = input.task_id === "t2";
+      const record: SessionRecord = {
+        id: `sess-${seq}`,
+        project_id: "p1",
+        task_id: input.task_id,
+        provider_id: isSecond ? "antigravity" : "claude-personal",
+        provider_name: isSecond
+          ? "Antigravity (Google AI Pro)"
+          : "Claude Code (Claude Pro)",
+        provider_kind: isSecond ? "agy_cli" : "claude_cli",
+        model: isSecond ? "gemini-4-carbon-medium" : "opus",
+        effort: isSecond ? "medium" : "high",
+        mode: input.mode,
+        status: "running",
+        allowed_mcps: [],
+        estimated_mcp_tokens_saved: 48000,
+        rtk_enabled: true,
+        log_path: `~/.kleiber/logs/sess-${seq}.jsonl`,
+        tmux_session: `kleiber-sess-${seq}`,
+        command_preview: isSecond ? "agy" : "claude",
+        started_at_unix: 1000 + seq * 10,
+        finished_at_unix: null,
+        exit_code: null,
+        output_summary: "Active in tmux",
+      };
+      const task = tasks.find((t) => t.id === input.task_id);
+      if (task) task.status = "in_progress";
+      sessions.push(record);
+      return record;
+    });
+
+    system.verifySessionGate = vi.fn().mockImplementation(async (sessionId) => {
+      const s = sessions.find((item) => item.id === sessionId)!;
+      s.status = "completed";
+      const t = tasks.find((item) => item.id === s.task_id)!;
+      t.status = "done";
+      return {
+        session_id: sessionId,
+        task_id: s.task_id,
+        evaluation: {
+          verdict: "passed",
+          command: "sh .gate",
+          exit_code: 0,
+          tail_output: "GREEN",
+        },
+        task_closed: true,
+        memory_updated: true,
+      };
+    });
+
+    const user = userEvent.setup();
+    render(<App system={system} />);
+
+    // Launch first Conductor session on t1.
+    expect(await screen.findByText("Fix leak in player")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("shared-working-tree-notice"),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Start Agent" }));
+    await waitFor(() => {
+      expect(system.ptyAttach).toHaveBeenCalledWith(
+        "kleiber-sess-1",
+        expect.any(Number),
+        expect.any(Number),
+      );
+    });
+
+    // Switch to t2 in the same project: non-blocking shared working-tree notice appears before launch,
+    // and t1's PTY view detaches without killing tmux.
+    await user.click(screen.getByRole("button", { name: /Wire CoreML model/ }));
+    expect(
+      await screen.findByTestId("shared-working-tree-notice"),
+    ).toHaveTextContent(/share the same working directory/i);
+    expect(system.ptyDetach).toHaveBeenCalledWith("kleiber-sess-1");
+
+    const startBtn = screen.getByRole("button", { name: "Start Agent" });
+    expect(startBtn).toBeEnabled();
+    await user.click(startBtn);
+
+    await waitFor(() => {
+      expect(system.ptyAttach).toHaveBeenCalledWith(
+        "kleiber-sess-2",
+        expect.any(Number),
+        expect.any(Number),
+      );
+    });
+
+    // Terminal switcher lists both live sessions labelled with task, provider, and model.
+    const tablist = await screen.findByRole("tablist", {
+      name: "Live terminal sessions",
+    });
+    const tabs = within(tablist).getAllByRole("tab");
+    expect(tabs).toHaveLength(2);
+    expect(tabs[0]).toHaveTextContent("Fix audio leak");
+    expect(tabs[0]).toHaveTextContent("Claude Code");
+    expect(tabs[0]).toHaveTextContent("opus");
+    expect(tabs[0]).toHaveAttribute("aria-selected", "false");
+    expect(tabs[1]).toHaveTextContent("Wire CoreML model");
+    expect(tabs[1]).toHaveTextContent("Antigravity");
+    expect(tabs[1]).toHaveTextContent("gemini-4-carbon-medium");
+    expect(tabs[1]).toHaveAttribute("aria-selected", "true");
+
+    // Needs-input event arrives for hidden tab 1 (kleiber-sess-1) while tab 2 is visible.
+    act(() => {
+      for (const h of needsInputHandlers) {
+        h("kleiber-sess-1", "Permission approval required");
+      }
+    });
+    expect(tabs[0]).toHaveAttribute("data-tab-state", "needs_input");
+    expect(tabs[1]).toHaveAttribute("data-tab-state", "live");
+    expect(
+      screen.queryByText(/Input needed · Permission approval required/),
+    ).not.toBeInTheDocument();
+
+    // Selecting tab 1 detaches tab 2 and reattaches tab 1, showing its input-needed banner.
+    await user.click(tabs[0]!);
+    await waitFor(() => {
+      expect(system.ptyDetach).toHaveBeenCalledWith("kleiber-sess-2");
+      expect(system.ptyAttach).toHaveBeenLastCalledWith(
+        "kleiber-sess-1",
+        expect.any(Number),
+        expect.any(Number),
+      );
+    });
+    expect(
+      await screen.findByText(/Input needed · Permission approval required/),
+    ).toBeInTheDocument();
+
+    // Exit event arrives for hidden tab 2 (kleiber-sess-2) while tab 1 is visible.
+    act(() => {
+      for (const h of exitHandlers) {
+        h("kleiber-sess-2");
+      }
+    });
+    await waitFor(() => {
+      const updatedTabs = within(
+        screen.getByRole("tablist", { name: "Live terminal sessions" }),
+      ).getAllByRole("tab");
+      expect(updatedTabs[1]).toHaveAttribute("data-tab-state", "exited");
+      expect(updatedTabs[0]).toHaveAttribute("data-tab-state", "needs_input");
+    });
+
+    // Switching projects detaches tab 1; switching back reattaches tab 1.
+    await user.click(screen.getByRole("button", { name: /parked workspaces/ }));
+    await user.click(screen.getByRole("button", { name: /UOC Studies/ }));
+    await waitFor(() => {
+      expect(system.ptyDetach).toHaveBeenCalledWith("kleiber-sess-1");
+    });
+    await user.click(screen.getByRole("button", { name: /Kona Coach/ }));
+    await waitFor(() => {
+      expect(system.ptyAttach).toHaveBeenLastCalledWith(
+        "kleiber-sess-1",
+        expect.any(Number),
+        expect.any(Number),
+      );
+    });
+
+    // Verifying tab 1 closes only sess-1 and leaves sess-2 intact in sessions list.
+    await user.click(screen.getByRole("button", { name: "Run .gate" }));
+    expect(system.verifySessionGate).toHaveBeenCalledWith("sess-1");
+    await waitFor(() => {
+      expect(sessions.find((s) => s.id === "sess-1")!.status).toBe("completed");
+      expect(sessions.find((s) => s.id === "sess-2")!.status).toBe("running");
+    });
   });
 });
