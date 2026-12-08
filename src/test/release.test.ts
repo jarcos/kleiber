@@ -1,6 +1,14 @@
 // @vitest-environment node
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -55,9 +63,11 @@ describe("release workflow", () => {
     }
   });
 
-  it("notarizes the DMG and publishes the release directly for tags only", () => {
+  it("notarizes the DMG and publishes the release idempotently for tags only", () => {
     expect(workflow()).toContain("sh scripts/notarize-dmg.sh");
     expect(workflow()).toContain("gh release create");
+    expect(workflow()).toContain("gh release upload");
+    expect(workflow()).toContain("--clobber");
     expect(workflow()).not.toContain("--draft");
     expect(workflow()).toContain("if: github.ref_type == 'tag'");
   });
@@ -67,6 +77,20 @@ describe("release workflow", () => {
     expect(uses.length).toBeGreaterThan(0);
     for (const action of uses) {
       expect(action).toMatch(/@[0-9a-f]{40}$/);
+    }
+  });
+
+  it("configures a Vitest timeout generous enough for macOS CI coverage runs", () => {
+    const vitestConfig = read("vitest.config.ts");
+    const match = vitestConfig.match(/testTimeout:\s*(\d+)/);
+    expect(match).not.toBeNull();
+    expect(Number(match?.[1])).toBeGreaterThanOrEqual(15_000);
+  });
+
+  it("marks release helper scripts as executable", () => {
+    for (const script of ["scripts/check-release-version.sh", "scripts/notarize-dmg.sh"]) {
+      const mode = statSync(join(root, script)).mode;
+      expect(mode & 0o111).not.toBe(0);
     }
   });
 });

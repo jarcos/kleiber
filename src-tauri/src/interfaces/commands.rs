@@ -216,6 +216,143 @@ impl AppState {
             file_path,
         )
     }
+
+    pub fn recommend(
+        &self,
+        complexity: TaskComplexity,
+        providers: Option<Vec<ProviderProfile>>,
+    ) -> Result<ModelRecommendation, String> {
+        let cfg = self.current_config();
+        let _ = reconcile_live_sessions(self.sqlite.as_ref(), self.liveness.as_ref(), None);
+        let live = self.live_providers(&cfg);
+        let pool = providers.as_deref().unwrap_or(&live);
+        recommend_model_for_task(complexity, pool).map_err(|e| e.to_string())
+    }
+
+    pub fn register_project_with_memory(
+        &self,
+        command: RegisterProjectCommand,
+    ) -> Result<Project, String> {
+        let max = self.current_config().max_prioritized_projects;
+        let project = register_project(self.sqlite.as_ref(), command, max)?;
+        let _ = bootstrap_project_memory(
+            self.sqlite.as_ref(),
+            self.sqlite.as_ref(),
+            self.memory.as_ref(),
+            self.inspector.as_ref(),
+            project.id(),
+            false,
+        );
+        Ok(project)
+    }
+
+    pub fn triage_turn(
+        &self,
+        request: &TriageSessionRequest,
+    ) -> Result<TriageSessionResponse, String> {
+        let cfg = self.current_config();
+        let ctx = TriageUseCaseContext {
+            projects: self.sqlite.as_ref(),
+            tasks: self.sqlite.as_ref(),
+            memory: self.memory.as_ref(),
+            quotas: self.sqlite.as_ref(),
+            triage_runner: self.triage_runner.as_ref(),
+            providers: &cfg.providers,
+            runtime_settings: &cfg.provider_runtime,
+        };
+        run_triage_turn(&ctx, request)
+    }
+
+    pub fn prepare_launch(&self, input: &LaunchTaskInput) -> Result<LaunchPlan, String> {
+        let cfg = self.current_config();
+        let _ = reconcile_live_sessions(self.sqlite.as_ref(), self.liveness.as_ref(), None);
+        let live = self.live_providers(&cfg);
+        let ctx = self.session_context(&cfg, &live);
+        prepare_task_launch(&ctx, input)
+    }
+
+    pub fn launch_session(&self, input: &LaunchTaskInput) -> Result<SessionRecord, String> {
+        let cfg = self.current_config();
+        let _ = reconcile_live_sessions(self.sqlite.as_ref(), self.liveness.as_ref(), None);
+        let live = self.live_providers(&cfg);
+        let ctx = self.session_context(&cfg, &live);
+        let complexity = TaskRepository::find_by_id(self.sqlite.as_ref(), &input.task_id)?
+            .map(|t| t.complexity())
+            .unwrap_or(TaskComplexity::Standard);
+        let record = launch_task_session(&ctx, input)?;
+        record_launch_quota(
+            self.sqlite.as_ref(),
+            &cfg.providers,
+            &record.provider_id,
+            complexity,
+            record.status == SessionStatus::RateLimited,
+        )?;
+        Ok(record)
+    }
+
+    pub fn ensure_tmux_alive(&self, tmux_session: &str) -> Result<(), String> {
+        if !self.liveness.is_tmux_session_alive(tmux_session) {
+            let _ = reconcile_live_sessions(self.sqlite.as_ref(), self.liveness.as_ref(), None);
+            return Err(
+                "Previous tmux session is no longer active. Click Start Agent to open a fresh session."
+                    .to_string(),
+            );
+        }
+        Ok(())
+    }
+
+    pub fn failover(&self, session_id: &str) -> Result<FailoverResult, String> {
+        let cfg = self.current_config();
+        let _ = reconcile_live_sessions(self.sqlite.as_ref(), self.liveness.as_ref(), None);
+        let live = self.live_providers(&cfg);
+        let ctx = self.session_context(&cfg, &live);
+        failover_session(&ctx, self.sqlite.as_ref(), session_id)
+    }
+
+    pub fn verify_gate(&self, session_id: &str) -> Result<VerificationOutcome, String> {
+        let outcome = verify_and_complete_session(
+            self.sqlite.as_ref(),
+            self.sqlite.as_ref(),
+            self.sqlite.as_ref(),
+            self.memory.as_ref(),
+            self.gate_runner.as_ref(),
+            session_id,
+        )?;
+        if let Some(session) = SessionRepository::find_by_id(self.sqlite.as_ref(), session_id)? {
+            let complexity = TaskRepository::find_by_id(self.sqlite.as_ref(), &session.task_id)?
+                .map(|t| t.complexity())
+                .unwrap_or(TaskComplexity::Standard);
+            let failure_reason = if outcome.task_closed {
+                None
+            } else {
+                Some(outcome.evaluation.tail_output.clone())
+            };
+            let _ = record_session_telemetry(
+                self.sqlite.as_ref(),
+                &session,
+                complexity,
+                outcome.evaluation.verdict,
+                failure_reason,
+            );
+        }
+        Ok(outcome)
+    }
+
+    pub fn run_batch(&self, request: &BatchRunRequest) -> Result<BatchRunReport, String> {
+        let cfg = self.current_config();
+        let _ = reconcile_live_sessions(self.sqlite.as_ref(), self.liveness.as_ref(), None);
+        let live = self.live_providers(&cfg);
+        let ctx = self.session_context(&cfg, &live);
+        let notifier = NtfyNotifier::system(cfg.ntfy_server.clone(), cfg.ntfy_topic.clone());
+        run_autonomous_batch(
+            &ctx,
+            self.sqlite.as_ref(),
+            self.gate_runner.as_ref(),
+            self.sqlite.as_ref(),
+            &notifier,
+            request,
+        )
+    }
 }
 
 #[tauri::command]
@@ -230,11 +367,7 @@ pub fn recommend_routing(
     complexity: TaskComplexity,
     providers: Option<Vec<ProviderProfile>>,
 ) -> Result<ModelRecommendation, String> {
-    let cfg = state.current_config();
-    let _ = reconcile_live_sessions(state.sqlite.as_ref(), state.liveness.as_ref(), None);
-    let live = state.live_providers(&cfg);
-    let pool = providers.as_deref().unwrap_or(&live);
-    recommend_model_for_task(complexity, pool).map_err(|e| e.to_string())
+    state.recommend(complexity, providers)
 }
 
 #[tauri::command]
@@ -247,17 +380,7 @@ pub fn cmd_register_project(
     state: State<'_, AppState>,
     command: RegisterProjectCommand,
 ) -> Result<Project, String> {
-    let max = state.current_config().max_prioritized_projects;
-    let project = register_project(state.sqlite.as_ref(), command, max)?;
-    let _ = bootstrap_project_memory(
-        state.sqlite.as_ref(),
-        state.sqlite.as_ref(),
-        state.memory.as_ref(),
-        state.inspector.as_ref(),
-        project.id(),
-        false,
-    );
-    Ok(project)
+    state.register_project_with_memory(command)
 }
 
 #[tauri::command]
@@ -288,17 +411,7 @@ pub async fn cmd_triage_task_turn(
     state: State<'_, AppState>,
     request: TriageSessionRequest,
 ) -> Result<TriageSessionResponse, String> {
-    let cfg = state.current_config();
-    let ctx = TriageUseCaseContext {
-        projects: state.sqlite.as_ref(),
-        tasks: state.sqlite.as_ref(),
-        memory: state.memory.as_ref(),
-        quotas: state.sqlite.as_ref(),
-        triage_runner: state.triage_runner.as_ref(),
-        providers: &cfg.providers,
-        runtime_settings: &cfg.provider_runtime,
-    };
-    run_triage_turn(&ctx, &request)
+    state.triage_turn(&request)
 }
 
 #[tauri::command]
@@ -394,11 +507,7 @@ pub fn cmd_prepare_task_launch(
     state: State<'_, AppState>,
     input: LaunchTaskInput,
 ) -> Result<LaunchPlan, String> {
-    let cfg = state.current_config();
-    let _ = reconcile_live_sessions(state.sqlite.as_ref(), state.liveness.as_ref(), None);
-    let live = state.live_providers(&cfg);
-    let ctx = state.session_context(&cfg, &live);
-    prepare_task_launch(&ctx, &input)
+    state.prepare_launch(&input)
 }
 
 #[tauri::command]
@@ -406,22 +515,7 @@ pub async fn cmd_launch_task_session(
     state: State<'_, AppState>,
     input: LaunchTaskInput,
 ) -> Result<SessionRecord, String> {
-    let cfg = state.current_config();
-    let _ = reconcile_live_sessions(state.sqlite.as_ref(), state.liveness.as_ref(), None);
-    let live = state.live_providers(&cfg);
-    let ctx = state.session_context(&cfg, &live);
-    let complexity = TaskRepository::find_by_id(state.sqlite.as_ref(), &input.task_id)?
-        .map(|t| t.complexity())
-        .unwrap_or(TaskComplexity::Standard);
-    let record = launch_task_session(&ctx, &input)?;
-    record_launch_quota(
-        state.sqlite.as_ref(),
-        &cfg.providers,
-        &record.provider_id,
-        complexity,
-        record.status == SessionStatus::RateLimited,
-    )?;
-    Ok(record)
+    state.launch_session(&input)
 }
 
 #[tauri::command]
@@ -506,13 +600,7 @@ pub async fn cmd_pty_attach(
     cols: u16,
     rows: u16,
 ) -> Result<(), String> {
-    if !state.liveness.is_tmux_session_alive(&tmux_session) {
-        let _ = reconcile_live_sessions(state.sqlite.as_ref(), state.liveness.as_ref(), None);
-        return Err(
-            "Previous tmux session is no longer active. Click Start Agent to open a fresh session."
-                .to_string(),
-        );
-    }
+    state.ensure_tmux_alive(&tmux_session)?;
     let (on_data, on_exit) = make_pty_callbacks(app, tmux_session.clone());
     state
         .pty
@@ -644,11 +732,7 @@ pub async fn cmd_failover_session(
     state: State<'_, AppState>,
     session_id: String,
 ) -> Result<FailoverResult, String> {
-    let cfg = state.current_config();
-    let _ = reconcile_live_sessions(state.sqlite.as_ref(), state.liveness.as_ref(), None);
-    let live = state.live_providers(&cfg);
-    let ctx = state.session_context(&cfg, &live);
-    failover_session(&ctx, state.sqlite.as_ref(), &session_id)
+    state.failover(&session_id)
 }
 
 #[tauri::command]
@@ -656,32 +740,7 @@ pub async fn cmd_verify_session_gate(
     state: State<'_, AppState>,
     session_id: String,
 ) -> Result<VerificationOutcome, String> {
-    let outcome = verify_and_complete_session(
-        state.sqlite.as_ref(),
-        state.sqlite.as_ref(),
-        state.sqlite.as_ref(),
-        state.memory.as_ref(),
-        state.gate_runner.as_ref(),
-        &session_id,
-    )?;
-    if let Some(session) = SessionRepository::find_by_id(state.sqlite.as_ref(), &session_id)? {
-        let complexity = TaskRepository::find_by_id(state.sqlite.as_ref(), &session.task_id)?
-            .map(|t| t.complexity())
-            .unwrap_or(TaskComplexity::Standard);
-        let failure_reason = if outcome.task_closed {
-            None
-        } else {
-            Some(outcome.evaluation.tail_output.clone())
-        };
-        let _ = record_session_telemetry(
-            state.sqlite.as_ref(),
-            &session,
-            complexity,
-            outcome.evaluation.verdict,
-            failure_reason,
-        );
-    }
-    Ok(outcome)
+    state.verify_gate(&session_id)
 }
 
 #[tauri::command]
@@ -689,19 +748,7 @@ pub async fn cmd_run_autonomous_batch(
     state: State<'_, AppState>,
     request: BatchRunRequest,
 ) -> Result<BatchRunReport, String> {
-    let cfg = state.current_config();
-    let _ = reconcile_live_sessions(state.sqlite.as_ref(), state.liveness.as_ref(), None);
-    let live = state.live_providers(&cfg);
-    let ctx = state.session_context(&cfg, &live);
-    let notifier = NtfyNotifier::system(cfg.ntfy_server.clone(), cfg.ntfy_topic.clone());
-    run_autonomous_batch(
-        &ctx,
-        state.sqlite.as_ref(),
-        state.gate_runner.as_ref(),
-        state.sqlite.as_ref(),
-        &notifier,
-        &request,
-    )
+    state.run_batch(&request)
 }
 
 #[tauri::command]
@@ -745,6 +792,7 @@ mod tests {
 
     use super::*;
     use crate::domain::project::ProjectKind;
+    use crate::domain::routing::ProviderKind;
     use crate::domain::session::ExecutionMode;
 
     #[test]
@@ -846,6 +894,170 @@ mod tests {
         };
         let file_state = AppState::from_config(&cfg).unwrap();
         assert_eq!(file_state.current_config().max_prioritized_projects, 2);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    struct StubLiveness(bool);
+    impl SessionLivenessProbe for StubLiveness {
+        fn is_tmux_session_alive(&self, _tmux_session: &str) -> bool {
+            self.0
+        }
+    }
+
+    struct StubRunner(ProviderKind);
+    impl crate::application::ports::AgentRunner for StubRunner {
+        fn provider_kind(&self) -> ProviderKind {
+            self.0.clone()
+        }
+        fn build_command(
+            &self,
+            req: &crate::application::ports::SessionRequest,
+        ) -> Result<crate::application::ports::AgentCommandSpec, String> {
+            Ok(crate::application::ports::AgentCommandSpec {
+                program: "stub".into(),
+                args: vec![],
+                env: vec![],
+                working_dir: req.working_dir.clone(),
+                command_preview: "stub --run".into(),
+            })
+        }
+        fn launch_session(
+            &self,
+            _req: &crate::application::ports::SessionRequest,
+        ) -> Result<crate::application::ports::SessionOutcome, String> {
+            Ok(crate::application::ports::SessionOutcome {
+                status: SessionStatus::Completed,
+                exit_code: Some(0),
+                tmux_session: Some("kleiber-s-test".into()),
+                output_summary: "completed cleanly".into(),
+                raw_lines: vec!["ok".into()],
+            })
+        }
+    }
+
+    struct StubResolver {
+        claude: StubRunner,
+        agy: StubRunner,
+    }
+    impl RunnerResolver for StubResolver {
+        fn resolve(
+            &self,
+            kind: &ProviderKind,
+        ) -> Result<&dyn crate::application::ports::AgentRunner, String> {
+            match kind {
+                ProviderKind::ClaudeCli => Ok(&self.claude),
+                _ => Ok(&self.agy),
+            }
+        }
+    }
+
+    struct StubGate(bool);
+    impl GateRunner for StubGate {
+        fn detect_gate_command(&self, _project_path: &str) -> Option<String> {
+            Some("sh .gate".into())
+        }
+        fn run_gate(
+            &self,
+            _project_path: &str,
+            command: &str,
+        ) -> Result<crate::domain::gate::GateEvaluation, String> {
+            Ok(crate::domain::gate::GatePolicy::evaluate(
+                Some(command.into()),
+                Some(if self.0 { 0 } else { 1 }),
+                if self.0 { "GREEN" } else { "RED" },
+            ))
+        }
+    }
+
+    #[test]
+    fn app_state_orchestrates_launches_gates_batches_and_dead_tmux_guards() {
+        let dir = std::env::temp_dir().join("kleiber-cmd-orchestration");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mut state = AppState::in_memory();
+        state.liveness = Arc::new(StubLiveness(false));
+        state.runners = Arc::new(StubResolver {
+            claude: StubRunner(ProviderKind::ClaudeCli),
+            agy: StubRunner(ProviderKind::AgyCli),
+        });
+        state.gate_runner = Arc::new(StubGate(true));
+
+        let err = state.ensure_tmux_alive("kleiber-dead").unwrap_err();
+        assert!(err.contains("no longer active"));
+
+        state.liveness = Arc::new(StubLiveness(true));
+        assert!(state.ensure_tmux_alive("kleiber-live").is_ok());
+
+        let rec = state.recommend(TaskComplexity::Standard, None).unwrap();
+        assert!(!rec.provider_id.is_empty());
+
+        state
+            .register_project_with_memory(RegisterProjectCommand {
+                id: "p-orch".into(),
+                name: "Orchestration".into(),
+                relative_path: dir.to_str().unwrap().to_string(),
+                kind: ProjectKind::GitRepository,
+                phase: ProjectPhase::Prioritized,
+            })
+            .unwrap();
+
+        create_task(
+            state.sqlite.as_ref(),
+            state.sqlite.as_ref(),
+            NewTaskInput {
+                id: "t-orch-1".into(),
+                project_id: "p-orch".into(),
+                external_code: None,
+                title: "Verify release workflow".into(),
+                description: "Run gate".into(),
+                status: KanbanStatus::Todo,
+                priority: crate::domain::task::TaskPriority::High,
+                complexity: TaskComplexity::Standard,
+                verification_command: Some("sh .gate".into()),
+                depends_on: vec![],
+                blocked_by: None,
+            },
+        )
+        .unwrap();
+
+        let plan = state
+            .prepare_launch(&LaunchTaskInput {
+                task_id: "t-orch-1".into(),
+                mode: ExecutionMode::Orchestrator,
+                required_capabilities: vec![],
+                provider_override: Some("claude-personal".into()),
+            })
+            .unwrap();
+        assert_eq!(plan.recommendation.provider_id, "claude-personal");
+
+        let launched = state
+            .launch_session(&LaunchTaskInput {
+                task_id: "t-orch-1".into(),
+                mode: ExecutionMode::Orchestrator,
+                required_capabilities: vec![],
+                provider_override: Some("claude-personal".into()),
+            })
+            .unwrap();
+        assert_eq!(launched.status, SessionStatus::Completed);
+
+        let verified = state.verify_gate(&launched.id).unwrap();
+        assert!(verified.task_closed);
+        assert_eq!(
+            get_telemetry_overview(state.sqlite.as_ref())
+                .unwrap()
+                .total_runs,
+            1
+        );
+
+        let batch = state
+            .run_batch(&BatchRunRequest {
+                project_id: Some("p-orch".into()),
+                max_tasks: 2,
+            })
+            .unwrap();
+        assert_eq!(batch.closed, 0);
 
         let _ = fs::remove_dir_all(&dir);
     }

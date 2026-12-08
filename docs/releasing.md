@@ -63,4 +63,5 @@ xcrun stapler validate Kleiber_*.dmg
 
 - **Notarization rejected**: the job prints Apple's notary log with the offending file.
 - **Signing fails**: check that the `.p12` includes the private key and has not expired.
+- **Partial publish or re-run**: re-running the failed job is safe; `release.yml` clobbers release assets if the GitHub Release for the tag already exists.
 - **Tag and version differ**: fix the manifests, then move the tag to the new commit. Only reuse a tag if no release was published for it.
