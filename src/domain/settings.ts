@@ -23,6 +23,13 @@ export interface ProviderReadiness {
   can_sign_in: boolean;
 }
 
+export interface UpdateInfo {
+  available: boolean;
+  current_version: string;
+  latest_version: string | null;
+  notes: string | null;
+}
+
 export function readinessLabel(state: ProviderReadinessState): string {
   switch (state) {
     case "ready":

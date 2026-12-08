@@ -68,10 +68,12 @@ jobs:
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         run: |
           export APPLE_API_KEY_PATH="$RUNNER_TEMP/notary.p8"
           pnpm tauri build --target aarch64-apple-darwin --bundles app,dmg
-      - name: Notarize, staple, and verify the DMG
+      - name: Notarize, staple, and package release artifacts
         env:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
@@ -79,9 +81,24 @@ jobs:
           export APPLE_API_KEY_PATH="$RUNNER_TEMP/notary.p8"
           dmg=$(ls src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/Kleiber_*.dmg)
           sh scripts/notarize-dmg.sh "$dmg"
+          tarball="src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Kleiber.app.tar.gz"
+          sig="${tarball}.sig"
+          test -f "$tarball" && test -f "$sig"
           mkdir -p dist-release
           cp "$dmg" dist-release/
-          (cd dist-release && shasum -a 256 Kleiber_*.dmg > SHA256SUMS)
+          cp "$tarball" dist-release/Kleiber_aarch64.app.tar.gz
+          cp "$sig" dist-release/Kleiber_aarch64.app.tar.gz.sig
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            release_tag="$GITHUB_REF_NAME"
+          else
+            release_tag="v$(sed -n 's/^  "version": "\([^"]*\)".*/\1/p' src-tauri/tauri.conf.json | head -n 1)"
+          fi
+          sh scripts/generate-latest-json.sh \
+            "$release_tag" \
+            dist-release/Kleiber_aarch64.app.tar.gz.sig \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/download/${release_tag}/Kleiber_aarch64.app.tar.gz" \
+            dist-release/latest.json
+          (cd dist-release && shasum -a 256 Kleiber_*.dmg Kleiber_aarch64.app.tar.gz > SHA256SUMS)
       - name: Remove the API key
         if: always()
         run: rm -f "$RUNNER_TEMP/notary.p8"

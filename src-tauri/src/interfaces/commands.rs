@@ -5,6 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, State};
 use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_updater::UpdaterExt;
 
 use crate::application::improvement::{
     decide_proposal, evaluate_improvement_proposals, get_telemetry_overview,
@@ -45,7 +46,7 @@ use crate::application::verification::{verify_and_complete_session, Verification
 use crate::domain::memory::MemoryDocument;
 use crate::domain::project::{Project, ProjectPhase};
 use crate::domain::quota::QuotaState;
-use crate::domain::readiness::ProviderReadiness;
+use crate::domain::readiness::{ProviderReadiness, UpdateInfo};
 use crate::domain::routing::{ModelRecommendation, ProviderProfile, TaskComplexity};
 use crate::domain::session::{InputPromptWatcher, SessionLogEntry, SessionRecord, SessionStatus};
 use crate::domain::task::{KanbanStatus, NewTaskInput, Task};
@@ -699,6 +700,44 @@ pub async fn cmd_pty_attach_signin(
 #[tauri::command]
 pub async fn cmd_open_external_url(url: String) -> Result<(), String> {
     open_external_url(&SystemProcessExecutor, &url)
+}
+
+#[tauri::command]
+pub async fn cmd_check_update(app: tauri::AppHandle) -> Result<UpdateInfo, String> {
+    let updater = app
+        .updater()
+        .map_err(|e| format!("updater unavailable: {e}"))?;
+    match updater
+        .check()
+        .await
+        .map_err(|e| format!("update check failed: {e}"))?
+    {
+        Some(update) => Ok(UpdateInfo::available(
+            env!("CARGO_PKG_VERSION"),
+            update.version,
+            update.body,
+        )),
+        None => Ok(UpdateInfo::up_to_date(env!("CARGO_PKG_VERSION"))),
+    }
+}
+
+#[tauri::command]
+pub async fn cmd_install_update(app: tauri::AppHandle) -> Result<bool, String> {
+    let updater = app
+        .updater()
+        .map_err(|e| format!("updater unavailable: {e}"))?;
+    let Some(update) = updater
+        .check()
+        .await
+        .map_err(|e| format!("update check failed: {e}"))?
+    else {
+        return Ok(false);
+    };
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|e| format!("failed to install update: {e}"))?;
+    app.restart();
 }
 
 #[tauri::command]

@@ -1,6 +1,8 @@
 # Releasing Kleiber for macOS
 
-Pushing a `vX.Y.Z` tag runs [`.github/workflows/release.yml`](../.github/workflows/release.yml): it runs `sh .gate`, builds an **Apple Silicon (arm64)** `Kleiber.app`, signs it with a Developer ID certificate under hardened runtime, notarizes and staples the app and the `.dmg`, checks both with Gatekeeper (`spctl --assess`), and **publishes** the GitHub Release with the `.dmg` and its `SHA256SUMS`. There is no draft step.
+Pushing a `vX.Y.Z` tag runs [`.github/workflows/release.yml`](../.github/workflows/release.yml): it runs `sh .gate`, builds an **Apple Silicon (arm64)** `Kleiber.app`, signs it with a Developer ID certificate under hardened runtime, generates signed Tauri updater artifacts (`Kleiber_aarch64.app.tar.gz`, `.sig`, and `latest.json`), notarizes and staples the app and the `.dmg`, checks both with Gatekeeper (`spctl --assess`), and **publishes** the GitHub Release. There is no draft step.
+
+From `v0.1.1` onward, installed copies of `Kleiber.app` automatically check `latest.json` on startup and can download, verify, install, and relaunch into newer releases in one click.
 
 Intel Macs are not supported by the published build.
 
@@ -13,6 +15,7 @@ Intel Macs are not supported by the published build.
 | `APPLE_API_KEY_P8` | Full text of the App Store Connect API key file (`.p8`) |
 | `APPLE_API_KEY` | Key ID of that API key |
 | `APPLE_API_ISSUER` | Issuer ID shown on the App Store Connect API page |
+| `TAURI_SIGNING_PRIVATE_KEY` | Tauri updater minisign private key matching `plugins.updater.pubkey` in `src-tauri/tauri.conf.json` |
 
 Never commit any of these files or values.
 

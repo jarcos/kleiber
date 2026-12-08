@@ -32,7 +32,11 @@ import type {
   SessionRecord,
   VerificationOutcome,
 } from "../domain/session";
-import type { AppSettings, ProviderReadiness } from "../domain/settings";
+import type {
+  AppSettings,
+  ProviderReadiness,
+  UpdateInfo,
+} from "../domain/settings";
 import type {
   TriageSessionRequest,
   TriageSessionResponse,
@@ -84,6 +88,8 @@ export interface SystemPort {
   tmuxSendSpecialKey(tmuxSession: string, key: string): Promise<void>;
   tmuxOpenInTerminal(tmuxSession: string): Promise<void>;
   openExternalUrl(url: string): Promise<void>;
+  checkUpdate(): Promise<UpdateInfo>;
+  installUpdate(): Promise<boolean>;
   ptyAttach(tmuxSession: string, cols: number, rows: number): Promise<void>;
   ptyWrite(tmuxSession: string, data: string): Promise<void>;
   ptyResize(tmuxSession: string, cols: number, rows: number): Promise<void>;

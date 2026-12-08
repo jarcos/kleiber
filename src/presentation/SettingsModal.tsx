@@ -9,6 +9,7 @@ import {
   type PreferredTerminal,
   type ProviderReadiness,
   type ThemeMode,
+  type UpdateInfo,
 } from "../domain/settings";
 import { EmbeddedTerminal } from "./EmbeddedTerminal";
 
@@ -16,6 +17,8 @@ interface SettingsModalProps {
   settings: AppSettings;
   quotas: QuotaState[];
   readiness: ProviderReadiness[];
+  updateInfo: UpdateInfo | null;
+  installingUpdate: boolean;
   effectiveTheme: "dark" | "light";
   onSave: (next: AppSettings) => Promise<void>;
   onCalibrateQuota: (
@@ -24,6 +27,8 @@ interface SettingsModalProps {
     weeklyPct: number,
   ) => Promise<void>;
   onRecheckReadiness: () => Promise<void>;
+  onCheckUpdate: () => Promise<void>;
+  onInstallUpdate: () => Promise<void>;
   onPtyAttachSignin: (
     providerId: string,
     cols: number,
@@ -56,10 +61,14 @@ export function SettingsModal({
   settings,
   quotas,
   readiness,
+  updateInfo,
+  installingUpdate,
   effectiveTheme,
   onSave,
   onCalibrateQuota,
   onRecheckReadiness,
+  onCheckUpdate,
+  onInstallUpdate,
   onPtyAttachSignin,
   onPtyWrite,
   onPtyResize,
@@ -613,6 +622,38 @@ export function SettingsModal({
               className="kleiber-mono rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1.5 text-[11.5px] text-[var(--ink-primary)]"
             />
           </label>
+        </section>
+
+        <section className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--bg-window)] px-3.5 py-2.5">
+          <div>
+            <p className="text-[12px] font-medium text-[var(--ink-primary)]">
+              App Updates
+            </p>
+            <p className="text-[11px] text-[var(--ink-muted)]">
+              {updateInfo?.available && updateInfo.latest_version
+                ? `Kleiber v${updateInfo.latest_version} is ready to install.`
+                : `Running Kleiber v${updateInfo?.current_version ?? "0.1.1"} (signed auto-updater enabled).`}
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void onCheckUpdate()}
+              className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2.5 py-1 text-[11px] text-[var(--ink-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--ink-primary)]"
+            >
+              Check for Updates
+            </button>
+            {updateInfo?.available && (
+              <button
+                type="button"
+                disabled={installingUpdate}
+                onClick={() => void onInstallUpdate()}
+                className="rounded-[5px] bg-[var(--btn-primary-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--btn-primary-ink)] hover:bg-[var(--btn-primary-hover)] disabled:opacity-50"
+              >
+                {installingUpdate ? "Installing..." : "Download & Restart"}
+              </button>
+            )}
+          </div>
         </section>
 
         <div className="flex justify-end gap-2 border-t border-[var(--border-subtle)] pt-3">

@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Minimal initial capabilities for Kleiber's main window",
   "windows": ["main"],
-  "permissions": ["core:default", "notification:default"]
+  "permissions": ["core:default", "notification:default", "updater:default"]
 }

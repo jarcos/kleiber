@@ -322,6 +322,13 @@ function createInMemorySystem(): SystemPort {
     tmuxSendSpecialKey: vi.fn().mockResolvedValue(undefined),
     tmuxOpenInTerminal: vi.fn().mockResolvedValue(undefined),
     openExternalUrl: vi.fn().mockResolvedValue(undefined),
+    checkUpdate: vi.fn().mockResolvedValue({
+      available: true,
+      current_version: "0.1.1",
+      latest_version: "0.1.2",
+      notes: "Bug fixes",
+    }),
+    installUpdate: vi.fn().mockResolvedValue(true),
     ptyAttach: vi.fn().mockResolvedValue(undefined),
     ptyWrite: vi.fn().mockResolvedValue(undefined),
     ptyResize: vi.fn().mockResolvedValue(undefined),
@@ -838,6 +845,15 @@ describe("Kleiber 3-Pane Conductor App", () => {
       );
     });
     await user.click(screen.getByRole("button", { name: /Done & Re-check/ }));
+    await user.click(screen.getByRole("button", { name: "Check for Updates" }));
+    expect(
+      await screen.findByText(/Kleiber v0\.1\.2 is available/),
+    ).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: "Download & Restart" }),
+    );
+    expect(system.installUpdate).toHaveBeenCalled();
+
     await user.selectOptions(
       screen.getByLabelText("Preferred external terminal"),
       "iterm",

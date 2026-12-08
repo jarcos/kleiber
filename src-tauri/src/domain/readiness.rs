@@ -22,6 +22,35 @@ pub struct ProviderReadiness {
     pub can_sign_in: bool,
 }
 
+/// Application auto-update status returned by the signed updater check.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateInfo {
+    pub available: bool,
+    pub current_version: String,
+    pub latest_version: Option<String>,
+    pub notes: Option<String>,
+}
+
+impl UpdateInfo {
+    pub fn up_to_date(current_version: &str) -> Self {
+        Self {
+            available: false,
+            current_version: current_version.to_string(),
+            latest_version: None,
+            notes: None,
+        }
+    }
+
+    pub fn available(current_version: &str, latest_version: String, notes: Option<String>) -> Self {
+        Self {
+            available: true,
+            current_version: current_version.to_string(),
+            latest_version: Some(latest_version),
+            notes,
+        }
+    }
+}
+
 /// Returns whether Kleiber can launch an official interactive CLI sign-in flow for this kind.
 pub fn supports_interactive_signin(kind: &ProviderKind) -> bool {
     matches!(
@@ -190,5 +219,13 @@ mod tests {
         assert!(!supports_interactive_signin(
             &ProviderKind::OpenAiCompatibleApi
         ));
+
+        let current = UpdateInfo::up_to_date("0.1.1");
+        assert!(!current.available);
+        assert!(current.latest_version.is_none());
+
+        let newer = UpdateInfo::available("0.1.1", "0.1.2".into(), Some("Fixes".into()));
+        assert!(newer.available);
+        assert_eq!(newer.latest_version.as_deref(), Some("0.1.2"));
     }
 }

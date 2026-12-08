@@ -35,7 +35,11 @@ import type {
   SessionRecord,
   VerificationOutcome,
 } from "../domain/session";
-import type { AppSettings, ProviderReadiness } from "../domain/settings";
+import type {
+  AppSettings,
+  ProviderReadiness,
+  UpdateInfo,
+} from "../domain/settings";
 import type {
   TriageSessionRequest,
   TriageSessionResponse,
@@ -206,6 +210,14 @@ export class TauriSystemAdapter implements SystemPort {
 
   openExternalUrl(url: string): Promise<void> {
     return this.call<void>("cmd_open_external_url", { url });
+  }
+
+  checkUpdate(): Promise<UpdateInfo> {
+    return this.call<UpdateInfo>("cmd_check_update");
+  }
+
+  installUpdate(): Promise<boolean> {
+    return this.call<boolean>("cmd_install_update");
   }
 
   ptyAttach(tmuxSession: string, cols: number, rows: number): Promise<void> {

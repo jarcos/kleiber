@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Kleiber",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "identifier": "dev.kleiber.desktop",
   "build": {
     "beforeDevCommand": "pnpm run dev",
@@ -26,6 +26,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": ["app", "dmg"],
     "category": "DeveloperTool",
     "macOS": {
@@ -40,5 +41,13 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhEMTgxMjE3NzJDQUU4MTUKUldRVjZNcHlGeElZalRMSWJ2UnArL1hQWlptS0JlVWthbmcxRlVRQnczdGk2aEVlVGNQbzJtN0gK",
+      "endpoints": [
+        "https://github.com/jarcos/kleiber/releases/latest/download/latest.json"
+      ]
+    }
   }
 }

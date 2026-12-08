@@ -40,6 +40,7 @@ import {
   resolveEffectiveTheme,
   type AppSettings,
   type ProviderReadiness,
+  type UpdateInfo,
 } from "../domain/settings";
 import type {
   TriageSessionRequest,
@@ -89,6 +90,8 @@ export function App({ system }: AppProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [readiness, setReadiness] = useState<ProviderReadiness[]>([]);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
   const [effectiveTheme, setEffectiveTheme] = useState<"dark" | "light">(
     "dark",
   );
@@ -197,6 +200,14 @@ export function App({ system }: AppProps) {
       })
       .catch(() => {
         // Non-blocking startup auth check.
+      });
+    system
+      .checkUpdate()
+      .then((info) => {
+        if (active) setUpdateInfo(info);
+      })
+      .catch(() => {
+        // Offline or dev builds skip silent update errors.
       });
     let stopNeedsInput: (() => void) | null = null;
     void system
@@ -554,6 +565,29 @@ export function App({ system }: AppProps) {
     });
   }
 
+  async function checkForUpdate() {
+    await runAction(async () => {
+      const info = await system.checkUpdate();
+      setUpdateInfo(info);
+      setNotice(
+        info.available && info.latest_version
+          ? `Kleiber v${info.latest_version} is available.`
+          : `Kleiber v${info.current_version} is up to date.`,
+      );
+    });
+  }
+
+  async function installAvailableUpdate() {
+    await runAction(async () => {
+      setInstallingUpdate(true);
+      try {
+        await system.installUpdate();
+      } finally {
+        setInstallingUpdate(false);
+      }
+    });
+  }
+
   async function openTmuxTerminal(tmuxSession: string) {
     await runAction(async () => {
       await system.tmuxOpenInTerminal(tmuxSession);
@@ -765,6 +799,8 @@ export function App({ system }: AppProps) {
         providers={health?.configured_providers ?? []}
         quotas={quotas}
         readiness={readiness}
+        updateInfo={updateInfo}
+        installingUpdate={installingUpdate}
         onSelectScope={(next) => {
           setScope(next);
           setListTab("now");
@@ -772,6 +808,7 @@ export function App({ system }: AppProps) {
         onOpenCommandPalette={() => setPaletteOpen(true)}
         onOpenRegisterProject={() => setRegisterModalOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
+        onInstallUpdate={() => void installAvailableUpdate()}
         onSyncQuotas={() => void syncQuotas()}
         onResetQuota={resetQuota}
       />
@@ -894,10 +931,14 @@ export function App({ system }: AppProps) {
           settings={settings}
           quotas={quotas}
           readiness={readiness}
+          updateInfo={updateInfo}
+          installingUpdate={installingUpdate}
           effectiveTheme={effectiveTheme}
           onSave={saveSettings}
           onCalibrateQuota={calibrateQuota}
           onRecheckReadiness={recheckReadiness}
+          onCheckUpdate={checkForUpdate}
+          onInstallUpdate={installAvailableUpdate}
           onPtyAttachSignin={ptyAttachSignin}
           onPtyWrite={ptyWrite}
           onPtyResize={ptyResize}

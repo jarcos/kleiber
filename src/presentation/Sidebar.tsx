@@ -5,7 +5,7 @@ import type {
 } from "../domain/conductorStage";
 import type { ProviderProfile } from "../domain/health";
 import { formatResetCountdown, type QuotaState } from "../domain/session";
-import type { ProviderReadiness } from "../domain/settings";
+import type { ProviderReadiness, UpdateInfo } from "../domain/settings";
 
 interface SidebarProps {
   version: string | null;
@@ -19,10 +19,13 @@ interface SidebarProps {
   providers: ProviderProfile[];
   quotas: QuotaState[];
   readiness: ProviderReadiness[];
+  updateInfo: UpdateInfo | null;
+  installingUpdate: boolean;
   onSelectScope: (scope: SidebarScope) => void;
   onOpenCommandPalette: () => void;
   onOpenRegisterProject: () => void;
   onOpenSettings: () => void;
+  onInstallUpdate: () => void;
   onSyncQuotas: () => void;
   onResetQuota: (providerId: string) => void;
 }
@@ -46,10 +49,13 @@ export function Sidebar({
   providers,
   quotas,
   readiness,
+  updateInfo,
+  installingUpdate,
   onSelectScope,
   onOpenCommandPalette,
   onOpenRegisterProject,
   onOpenSettings,
+  onInstallUpdate,
   onSyncQuotas,
   onResetQuota,
 }: SidebarProps) {
@@ -390,6 +396,22 @@ export function Sidebar({
               </div>
             );
           })}
+
+        {updateInfo?.available && updateInfo.latest_version && (
+          <button
+            type="button"
+            disabled={installingUpdate}
+            onClick={onInstallUpdate}
+            className="mt-2 flex w-full items-center justify-between rounded-[6px] border border-[var(--blue)]/50 bg-[var(--bg-btn)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--blue)] transition hover:border-[var(--blue)] disabled:opacity-50"
+          >
+            <span>
+              {installingUpdate
+                ? "Updating..."
+                : `Update to v${updateInfo.latest_version}`}
+            </span>
+            <span className="kleiber-mono text-[10px]">↻</span>
+          </button>
+        )}
 
         <button
           type="button"

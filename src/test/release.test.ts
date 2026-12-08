@@ -39,6 +39,15 @@ describe("macOS bundle configuration", () => {
   it("keeps the signing identity out of the repository", () => {
     expect(tauri.bundle.macOS.signingIdentity).toBeUndefined();
   });
+
+  it("enables signed Tauri v2 updater artifacts pointing at GitHub Releases latest.json", () => {
+    expect(tauri.bundle.createUpdaterArtifacts).toBe(true);
+    expect(typeof tauri.plugins?.updater?.pubkey).toBe("string");
+    expect(tauri.plugins.updater.pubkey.length).toBeGreaterThan(20);
+    expect(tauri.plugins.updater.endpoints).toContain(
+      "https://github.com/jarcos/kleiber/releases/latest/download/latest.json",
+    );
+  });
 });
 
 describe("release workflow", () => {
@@ -58,13 +67,16 @@ describe("release workflow", () => {
       "APPLE_API_ISSUER",
       "APPLE_API_KEY",
       "APPLE_API_KEY_P8",
+      "TAURI_SIGNING_PRIVATE_KEY",
     ]) {
       expect(workflow()).toContain(`secrets.${name} }}`);
     }
   });
 
-  it("notarizes the DMG and publishes the release idempotently for tags only", () => {
+  it("notarizes the DMG, generates latest.json, and publishes the release idempotently for tags only", () => {
     expect(workflow()).toContain("sh scripts/notarize-dmg.sh");
+    expect(workflow()).toContain("sh scripts/generate-latest-json.sh");
+    expect(workflow()).toContain("dist-release/latest.json");
     expect(workflow()).toContain("gh release create");
     expect(workflow()).toContain("gh release upload");
     expect(workflow()).toContain("--clobber");
@@ -88,7 +100,11 @@ describe("release workflow", () => {
   });
 
   it("marks release helper scripts as executable", () => {
-    for (const script of ["scripts/check-release-version.sh", "scripts/notarize-dmg.sh"]) {
+    for (const script of [
+      "scripts/check-release-version.sh",
+      "scripts/notarize-dmg.sh",
+      "scripts/generate-latest-json.sh",
+    ]) {
       const mode = statSync(join(root, script)).mode;
       expect(mode & 0o111).not.toBe(0);
     }
@@ -171,5 +187,81 @@ esac`,
 
   it("refuses to run without notarization credentials", () => {
     expect(run("Accepted", { APPLE_API_KEY: "" }).status).not.toBe(0);
+  });
+});
+
+describe("scripts/generate-latest-json.sh", () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "kleiber-updater-"));
+    writeFileSync(join(dir, "Kleiber.app.tar.gz.sig"), "dW50cnVzdGVkLXNpZ25hdHVyZQ==\n");
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("produces a valid Tauri v2 latest.json manifest for darwin-aarch64", () => {
+    const outPath = join(dir, "latest.json");
+    const result = spawnSync(
+      "sh",
+      [
+        join(root, "scripts/generate-latest-json.sh"),
+        "v0.1.1",
+        join(dir, "Kleiber.app.tar.gz.sig"),
+        "https://github.com/jarcos/kleiber/releases/download/v0.1.1/Kleiber_aarch64.app.tar.gz",
+        outPath,
+      ],
+      { encoding: "utf8" },
+    );
+
+    expect(result.status).toBe(0);
+    const parsed = JSON.parse(readFileSync(outPath, "utf8"));
+    expect(parsed.version).toBe("0.1.1");
+    expect(parsed.pub_date).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+    expect(parsed.platforms["darwin-aarch64"]).toEqual({
+      signature: "dW50cnVzdGVkLXNpZ25hdHVyZQ==",
+      url: "https://github.com/jarcos/kleiber/releases/download/v0.1.1/Kleiber_aarch64.app.tar.gz",
+    });
+  });
+
+  it("rejects non-HTTPS URLs, invalid versions, or missing signature files", () => {
+    const outPath = join(dir, "latest.json");
+    const badUrl = spawnSync(
+      "sh",
+      [
+        join(root, "scripts/generate-latest-json.sh"),
+        "v0.1.1",
+        join(dir, "Kleiber.app.tar.gz.sig"),
+        "http://example.com/Kleiber.tar.gz",
+        outPath,
+      ],
+      { encoding: "utf8" },
+    );
+    expect(badUrl.status).not.toBe(0);
+
+    const badVersion = spawnSync(
+      "sh",
+      [
+        join(root, "scripts/generate-latest-json.sh"),
+        "main",
+        join(dir, "Kleiber.app.tar.gz.sig"),
+        "https://example.com/Kleiber.tar.gz",
+        outPath,
+      ],
+      { encoding: "utf8" },
+    );
+    expect(badVersion.status).not.toBe(0);
+
+    const missingSig = spawnSync(
+      "sh",
+      [
+        join(root, "scripts/generate-latest-json.sh"),
+        "0.1.1",
+        join(dir, "missing.sig"),
+        "https://example.com/Kleiber.tar.gz",
+        outPath,
+      ],
+      { encoding: "utf8" },
+    );
+    expect(missingSig.status).not.toBe(0);
   });
 });
