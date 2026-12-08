@@ -235,6 +235,15 @@ export class TauriSystemAdapter implements SystemPort {
     );
   }
 
+  onPtyNeedsInput(
+    handler: (session: string, reason: string) => void,
+  ): Promise<() => void> {
+    return this.subscribe<{ session: string; reason: string }>(
+      "pty-needs-input",
+      (payload) => handler(payload.session, payload.reason),
+    );
+  }
+
   getSettings(): Promise<AppSettings> {
     return this.call<AppSettings>("cmd_get_settings");
   }

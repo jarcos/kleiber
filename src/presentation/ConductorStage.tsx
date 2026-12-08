@@ -30,6 +30,7 @@ interface ConductorStageProps {
   capabilitiesText: string;
   launching: boolean;
   sessionLogs: SessionLogEntry[];
+  waitingForInputReason: string | null;
   lastVerification: VerificationOutcome | null;
   onChangeProviderOverride: (providerId: string) => void;
   onChangeCapabilities: (text: string) => void;
@@ -72,6 +73,7 @@ export function ConductorStage({
   capabilitiesText,
   launching,
   sessionLogs,
+  waitingForInputReason,
   lastVerification,
   onChangeProviderOverride,
   onChangeCapabilities,
@@ -329,6 +331,12 @@ export function ConductorStage({
                     : "Agent Session"}
             </span>
             <div className="flex items-center gap-2">
+              {waitingForInputReason && (
+                <span className="kleiber-mono inline-flex items-center gap-1.5 rounded-[4px] border border-[var(--amber)]/40 bg-[var(--bg-btn)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--amber)]">
+                  <span className="h-[6px] w-[6px] animate-pulse rounded-full bg-[var(--amber)]" />
+                  Input needed · {waitingForInputReason}
+                </span>
+              )}
               {!hasInteractivePty && launchPlan && (
                 <button
                   type="button"

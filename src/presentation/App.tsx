@@ -99,6 +99,9 @@ export function App({ system }: AppProps) {
 
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [waitingBySession, setWaitingBySession] = useState<
+    Record<string, string>
+  >({});
 
   const reloadAll = useCallback(async () => {
     const [nextProjects, nextTasks, nextSessions, nextQuotas, nextTelemetry] =
@@ -195,8 +198,24 @@ export function App({ system }: AppProps) {
       .catch(() => {
         // Non-blocking startup auth check.
       });
+    let stopNeedsInput: (() => void) | null = null;
+    void system
+      .onPtyNeedsInput((session, reason) => {
+        if (!active) return;
+        setWaitingBySession((prev) => ({ ...prev, [session]: reason }));
+        setNotice(`Agent waiting for input: ${reason}`);
+      })
+      .then((unlisten) => {
+        if (active) {
+          stopNeedsInput = unlisten;
+        } else {
+          unlisten();
+        }
+      })
+      .catch(() => {});
     return () => {
       active = false;
+      stopNeedsInput?.();
     };
   }, [system]);
 
@@ -482,7 +501,15 @@ export function App({ system }: AppProps) {
     [system],
   );
   const ptyWrite = useCallback(
-    (tmuxSession: string, data: string) => system.ptyWrite(tmuxSession, data),
+    (tmuxSession: string, data: string) => {
+      setWaitingBySession((prev) => {
+        if (!(tmuxSession in prev)) return prev;
+        const next = { ...prev };
+        delete next[tmuxSession];
+        return next;
+      });
+      return system.ptyWrite(tmuxSession, data);
+    },
     [system],
   );
   const ptyResize = useCallback(
@@ -788,6 +815,12 @@ export function App({ system }: AppProps) {
             capabilitiesText={capabilitiesText}
             launching={launching}
             sessionLogs={sessionLogs}
+            waitingForInputReason={
+              activeRow?.latestSession?.tmux_session
+                ? (waitingBySession[activeRow.latestSession.tmux_session] ??
+                  null)
+                : null
+            }
             lastVerification={lastVerification}
             onChangeProviderOverride={setProviderOverride}
             onChangeCapabilities={setCapabilitiesText}

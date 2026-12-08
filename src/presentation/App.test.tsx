@@ -330,6 +330,10 @@ function createInMemorySystem(): SystemPort {
       return () => {};
     }),
     onPtyExit: vi.fn().mockImplementation(async () => () => {}),
+    onPtyNeedsInput: vi.fn().mockImplementation(async (cb) => {
+      cb("kleiber-sess-1", "Permission approval required");
+      return () => {};
+    }),
     getSettings: vi.fn().mockImplementation(async () => currentSettings),
     saveSettings: vi.fn().mockImplementation(async (next: AppSettings) => {
       currentSettings = next;
@@ -570,6 +574,9 @@ describe("Kleiber 3-Pane Conductor App", () => {
     ).toBeInTheDocument();
     expect(
       await screen.findByTestId("embedded-pty-terminal"),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Input needed · Permission approval required/),
     ).toBeInTheDocument();
     await waitFor(() => {
       expect(system.ptyAttach).toHaveBeenCalled();

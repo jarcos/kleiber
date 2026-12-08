@@ -32,7 +32,7 @@ describe("TauriSystemAdapter", () => {
     const call = vi.fn().mockResolvedValue({});
     const unlisten = vi.fn();
     const subscribe = vi.fn().mockImplementation(async (_event, cb) => {
-      cb({ session: "kleiber-s1", data: "hi" });
+      cb({ session: "kleiber-s1", data: "hi", reason: "Approval required" });
       return unlisten;
     });
     const adapter = new TauriSystemAdapter(call, subscribe);
@@ -105,10 +105,16 @@ describe("TauriSystemAdapter", () => {
     await adapter.ptyDetach("kleiber-s1");
     const onData = vi.fn();
     const onExit = vi.fn();
+    const onNeedsInput = vi.fn();
     await adapter.onPtyData(onData);
     await adapter.onPtyExit(onExit);
+    await adapter.onPtyNeedsInput(onNeedsInput);
     expect(onData).toHaveBeenCalledWith("kleiber-s1", "hi");
     expect(onExit).toHaveBeenCalledWith("kleiber-s1");
+    expect(onNeedsInput).toHaveBeenCalledWith(
+      "kleiber-s1",
+      "Approval required",
+    );
     await adapter.getSettings();
     await adapter.saveSettings({
       dataDir: "~/.kleiber",

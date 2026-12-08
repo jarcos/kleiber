@@ -19,6 +19,13 @@ pub struct PtyExitEvent {
     pub session: String,
 }
 
+/// Event payload emitted when an attached CLI agent is waiting for user input or approval.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PtyNeedsInputEvent {
+    pub session: String,
+    pub reason: String,
+}
+
 struct ActivePty {
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,

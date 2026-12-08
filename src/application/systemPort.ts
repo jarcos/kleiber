@@ -89,6 +89,9 @@ export interface SystemPort {
   ptyDetach(tmuxSession: string): Promise<void>;
   onPtyData(handler: (session: string, data: string) => void): Promise<() => void>;
   onPtyExit(handler: (session: string) => void): Promise<() => void>;
+  onPtyNeedsInput(
+    handler: (session: string, reason: string) => void,
+  ): Promise<() => void>;
   getSettings(): Promise<AppSettings>;
   saveSettings(settings: AppSettings): Promise<AppSettings>;
   checkProvidersReadiness(): Promise<ProviderReadiness[]>;

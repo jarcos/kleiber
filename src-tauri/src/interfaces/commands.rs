@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, State};
@@ -45,11 +46,13 @@ use crate::domain::project::{Project, ProjectPhase};
 use crate::domain::quota::QuotaState;
 use crate::domain::readiness::ProviderReadiness;
 use crate::domain::routing::{ModelRecommendation, ProviderProfile, TaskComplexity};
-use crate::domain::session::{SessionLogEntry, SessionRecord, SessionStatus};
+use crate::domain::session::{InputPromptWatcher, SessionLogEntry, SessionRecord, SessionStatus};
 use crate::domain::task::{KanbanStatus, NewTaskInput, Task};
 use crate::domain::telemetry::ImprovementProposal;
 use crate::infrastructure::agents::executor::SystemProcessExecutor;
-use crate::infrastructure::agents::pty::{PtyDataEvent, PtyExitEvent, PtySessionManager};
+use crate::infrastructure::agents::pty::{
+    PtyDataEvent, PtyExitEvent, PtyNeedsInputEvent, PtySessionManager,
+};
 use crate::infrastructure::agents::quota_probe::CliQuotaProbe;
 use crate::infrastructure::agents::readiness_probe::CliReadinessProbe;
 use crate::infrastructure::agents::registry::AgentRunnerRegistry;
@@ -65,6 +68,7 @@ use crate::infrastructure::importers::markdown_kanban::MarkdownKanbanImporter;
 use crate::infrastructure::logs::jsonl_store::JsonlSessionLogStore;
 use crate::infrastructure::memory::fs_store::FsMemoryStore;
 use crate::infrastructure::memory::inspector::FsWorkspaceInspector;
+use crate::infrastructure::notifications::desktop::send_desktop_notification;
 use crate::infrastructure::notifications::ntfy::NtfyNotifier;
 use crate::infrastructure::persistence::sqlite::SqliteRepository;
 use crate::infrastructure::skills::fs_sync::FsSkillSyncStore;
@@ -572,14 +576,37 @@ fn make_pty_callbacks(
     session: String,
 ) -> (PtyDataCallback, PtyExitCallback) {
     let (app_data, sess_data) = (app.clone(), session.clone());
+    let watcher = Arc::new(Mutex::new(InputPromptWatcher::new(20)));
     let on_data: PtyDataCallback = Arc::new(move |data| {
         let _ = app_data.emit(
             "pty-data",
             PtyDataEvent {
                 session: sess_data.clone(),
-                data,
+                data: data.clone(),
             },
         );
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        if let Some(reason) = watcher.lock().unwrap().observe(&data, now) {
+            let reason_str = reason.to_string();
+            let _ = app_data.emit(
+                "pty-needs-input",
+                PtyNeedsInputEvent {
+                    session: sess_data.clone(),
+                    reason: reason_str.clone(),
+                },
+            );
+            std::thread::spawn(move || {
+                let _ = send_desktop_notification(
+                    &SystemProcessExecutor,
+                    "Kleiber",
+                    "Agent waiting for input",
+                    &reason_str,
+                );
+            });
+        }
     });
     let on_exit: PtyExitCallback = Arc::new(move || {
         let _ = app.emit(
