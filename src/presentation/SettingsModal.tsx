@@ -36,6 +36,7 @@ interface SettingsModalProps {
     rows: number,
   ) => Promise<void>;
   onPtyDetach: (sessionKey: string) => Promise<void>;
+  onOpenUrl: (url: string) => Promise<void>;
   onPtySubscribeData: (
     handler: (session: string, data: string) => void,
   ) => Promise<() => void>;
@@ -63,6 +64,7 @@ export function SettingsModal({
   onPtyWrite,
   onPtyResize,
   onPtyDetach,
+  onOpenUrl,
   onPtySubscribeData,
   onPtySubscribeExit,
   onClose,
@@ -318,6 +320,7 @@ export function SettingsModal({
                 onWrite={onPtyWrite}
                 onResize={onPtyResize}
                 onDetach={onPtyDetach}
+                onOpenUrl={onOpenUrl}
                 onSubscribeData={onPtySubscribeData}
                 onSubscribeExit={onPtySubscribeExit}
               />

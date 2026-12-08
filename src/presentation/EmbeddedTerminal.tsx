@@ -11,6 +11,7 @@ export interface EmbeddedTerminalProps {
   onWrite: (tmuxSession: string, data: string) => Promise<void>;
   onResize: (tmuxSession: string, cols: number, rows: number) => Promise<void>;
   onDetach: (tmuxSession: string) => Promise<void>;
+  onOpenUrl: (url: string) => Promise<void>;
   onSubscribeData: (
     handler: (session: string, data: string) => void,
   ) => Promise<() => void>;
@@ -72,6 +73,7 @@ export function EmbeddedTerminal({
   onWrite,
   onResize,
   onDetach,
+  onOpenUrl,
   onSubscribeData,
   onSubscribeExit,
 }: EmbeddedTerminalProps) {
@@ -110,7 +112,11 @@ export function EmbeddedTerminal({
     });
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
-    term.loadAddon(new WebLinksAddon());
+    term.loadAddon(
+      new WebLinksAddon((_event, uri) => {
+        void onOpenUrl(uri).catch(() => {});
+      }),
+    );
     termRef.current = term;
 
     try {
@@ -217,6 +223,7 @@ export function EmbeddedTerminal({
     tmuxSession,
     onAttach,
     onDetach,
+    onOpenUrl,
     onResize,
     onSubscribeData,
     onSubscribeExit,

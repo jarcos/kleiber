@@ -95,6 +95,7 @@ pub fn run_autonomous_batch(
                     mode: ExecutionMode::Orchestrator,
                     required_capabilities: vec![],
                     provider_override: None,
+                    initial_message: None,
                 },
             )?;
             record_launch_quota(

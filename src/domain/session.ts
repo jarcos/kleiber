@@ -30,6 +30,7 @@ export interface LaunchTaskInput {
   mode: ExecutionMode;
   required_capabilities: string[];
   provider_override: string | null;
+  initial_message?: string | null;
 }
 
 export interface LaunchPlan {

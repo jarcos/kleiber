@@ -2,6 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::application::ports::{AgentCommandSpec, SessionLivenessProbe};
+use crate::domain::session::validate_external_url;
 use crate::infrastructure::agents::executor::{
     shell_quote, ProcessExecutor, SystemProcessExecutor,
 };
@@ -278,6 +279,27 @@ impl SessionLivenessProbe for TmuxLivenessProbe {
     }
 }
 
+/// Opens a validated `http://` or `https://` URL in the user's default OS browser.
+pub fn open_external_url(executor: &dyn ProcessExecutor, raw_url: &str) -> Result<(), String> {
+    let safe_url = validate_external_url(raw_url)?;
+    let spec = AgentCommandSpec {
+        program: "open".into(),
+        args: vec![safe_url.clone()],
+        env: vec![],
+        working_dir: ".".into(),
+        command_preview: format!("open {safe_url}"),
+    };
+    let out = executor.execute(&spec)?;
+    if out.exit_code != 0 {
+        return Err(format!(
+            "failed to open URL ({}): {}",
+            out.exit_code,
+            out.stderr.trim()
+        ));
+    }
+    Ok(())
+}
+
 /// Resolves `PreferredTerminal::Auto` by detecting installed macOS terminal emulators.
 pub fn resolve_terminal_app(preferred: PreferredTerminal) -> PreferredTerminal {
     if preferred != PreferredTerminal::Auto {
@@ -447,6 +469,8 @@ mod tests {
         assert!(send_tmux_special_key(&ok_exec, "kleiber-s1", "Down").is_ok());
         assert!(send_tmux_special_key(&ok_exec, "kleiber-s1", "InvalidKey").is_err());
         assert!(resize_tmux_window(&ok_exec, "kleiber-s1", 92, 30).is_ok());
+        assert!(open_external_url(&ok_exec, "https://github.com/jarcos/kleiber").is_ok());
+        assert!(open_external_url(&ok_exec, "file:///etc/passwd").is_err());
         assert!(open_tmux_in_terminal(&ok_exec, "kleiber-s1", PreferredTerminal::Auto).is_ok());
         assert!(TmuxLivenessProbe::with_executor(Arc::new(FakeExec {
             exit_code: 0,
@@ -471,6 +495,7 @@ mod tests {
         assert!(send_tmux_literal(&err_exec, "kleiber-missing", "hi").is_err());
         assert!(send_tmux_special_key(&err_exec, "kleiber-missing", "Enter").is_err());
         assert!(resize_tmux_window(&err_exec, "kleiber-missing", 92, 30).is_err());
+        assert!(open_external_url(&err_exec, "https://example.com").is_err());
         assert!(
             open_tmux_in_terminal(&err_exec, "kleiber-missing", PreferredTerminal::Iterm).is_err()
         );

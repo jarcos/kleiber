@@ -99,6 +99,7 @@ describe("TauriSystemAdapter", () => {
     await adapter.tmuxSendLiteral("kleiber-s1", "code#123");
     await adapter.tmuxSendSpecialKey("kleiber-s1", "Down");
     await adapter.tmuxOpenInTerminal("kleiber-s1");
+    await adapter.openExternalUrl("https://github.com/jarcos/kleiber");
     await adapter.ptyAttach("kleiber-s1", 100, 30);
     await adapter.ptyWrite("kleiber-s1", "ls\n");
     await adapter.ptyResize("kleiber-s1", 120, 36);
@@ -165,6 +166,7 @@ describe("TauriSystemAdapter", () => {
       "cmd_tmux_send_literal",
       "cmd_tmux_send_special_key",
       "cmd_tmux_open_in_terminal",
+      "cmd_open_external_url",
       "cmd_pty_attach",
       "cmd_pty_write",
       "cmd_pty_resize",

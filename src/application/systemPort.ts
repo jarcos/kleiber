@@ -83,6 +83,7 @@ export interface SystemPort {
   tmuxSendLiteral(tmuxSession: string, text: string): Promise<void>;
   tmuxSendSpecialKey(tmuxSession: string, key: string): Promise<void>;
   tmuxOpenInTerminal(tmuxSession: string): Promise<void>;
+  openExternalUrl(url: string): Promise<void>;
   ptyAttach(tmuxSession: string, cols: number, rows: number): Promise<void>;
   ptyWrite(tmuxSession: string, data: string): Promise<void>;
   ptyResize(tmuxSession: string, cols: number, rows: number): Promise<void>;

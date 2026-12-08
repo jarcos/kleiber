@@ -321,6 +321,7 @@ function createInMemorySystem(): SystemPort {
     tmuxSendLiteral: vi.fn().mockResolvedValue(undefined),
     tmuxSendSpecialKey: vi.fn().mockResolvedValue(undefined),
     tmuxOpenInTerminal: vi.fn().mockResolvedValue(undefined),
+    openExternalUrl: vi.fn().mockResolvedValue(undefined),
     ptyAttach: vi.fn().mockResolvedValue(undefined),
     ptyWrite: vi.fn().mockResolvedValue(undefined),
     ptyResize: vi.fn().mockResolvedValue(undefined),
@@ -673,6 +674,7 @@ describe("Kleiber 3-Pane Conductor App", () => {
 
     await user.click(screen.getByRole("button", { name: /Kona Coach/ }));
     await user.click(screen.getByRole("button", { name: /Wire CoreML model/ }));
+    await user.click(screen.getByRole("button", { name: "Pause / Block" }));
     await user.type(
       screen.getByLabelText("Guide Conductor"),
       "Wait for hardware",
@@ -680,6 +682,20 @@ describe("Kleiber 3-Pane Conductor App", () => {
     await user.click(screen.getByRole("button", { name: "Send to Conductor" }));
     expect(system.blockTask).toHaveBeenCalled();
 
+    await user.type(
+      screen.getByLabelText("Guide Conductor"),
+      "Start with baseline metrics",
+    );
+    await user.click(screen.getByRole("button", { name: "Send to Conductor" }));
+    expect(system.launchTaskSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        initial_message: "Start with baseline metrics",
+      }),
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: /Fix audio session memory leak/ }),
+    );
     await user.click(screen.getByRole("button", { name: "Mark Done" }));
     expect(system.moveTask).toHaveBeenCalled();
 

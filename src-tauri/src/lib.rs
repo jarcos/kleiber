@@ -39,6 +39,7 @@ pub fn run() {
         AppState::from_config(&config).expect("failed to initialize Kleiber local SQLite database");
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .manage(state)
         .setup(|app| {
             let show_item = MenuItem::with_id(app, "show", "Show Kleiber", true, None::<&str>)?;
@@ -102,6 +103,7 @@ pub fn run() {
             interfaces::commands::cmd_pty_detach,
             interfaces::commands::cmd_check_providers_readiness,
             interfaces::commands::cmd_pty_attach_signin,
+            interfaces::commands::cmd_open_external_url,
             interfaces::commands::cmd_tmux_open_in_terminal,
             interfaces::commands::cmd_get_settings,
             interfaces::commands::cmd_save_settings,

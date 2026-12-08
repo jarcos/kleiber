@@ -204,6 +204,10 @@ export class TauriSystemAdapter implements SystemPort {
     return this.call<void>("cmd_tmux_open_in_terminal", { tmuxSession });
   }
 
+  openExternalUrl(url: string): Promise<void> {
+    return this.call<void>("cmd_open_external_url", { url });
+  }
+
   ptyAttach(tmuxSession: string, cols: number, rows: number): Promise<void> {
     return this.call<void>("cmd_pty_attach", { tmuxSession, cols, rows });
   }

@@ -214,6 +214,7 @@ pub fn failover_session(
             mode: old_session.mode,
             required_capabilities: vec![],
             provider_override: Some(alternate.provider_id.clone()),
+            initial_message: None,
         },
     )?;
 

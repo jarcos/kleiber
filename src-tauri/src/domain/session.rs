@@ -213,6 +213,16 @@ impl InputPromptWatcher {
     }
 }
 
+/// Validates an external HTTP/HTTPS URL before opening it in the OS browser.
+pub fn validate_external_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    let allowed = trimmed.starts_with("https://") || trimmed.starts_with("http://");
+    if !allowed || trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("only valid http:// or https:// URLs can be opened".to_string());
+    }
+    Ok(trimmed.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -269,5 +279,13 @@ mod tests {
             watcher.observe(&format!("{}Allow once?", "x".repeat(700)), 125),
             Some("Permission approval required")
         );
+
+        assert_eq!(
+            validate_external_url(" https://github.com/jarcos/kleiber ").unwrap(),
+            "https://github.com/jarcos/kleiber"
+        );
+        assert!(validate_external_url("javascript:alert(1)").is_err());
+        assert!(validate_external_url("file:///etc/passwd").is_err());
+        assert!(validate_external_url("https://example.com/a b").is_err());
     }
 }

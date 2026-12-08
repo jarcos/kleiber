@@ -34,7 +34,7 @@ interface ConductorStageProps {
   lastVerification: VerificationOutcome | null;
   onChangeProviderOverride: (providerId: string) => void;
   onChangeCapabilities: (text: string) => void;
-  onLaunchSession: () => Promise<void>;
+  onLaunchSession: (initialMessage?: string) => Promise<void>;
   onUnblockTask: (taskId: string) => Promise<void>;
   onBlockTask: (taskId: string, reason: string) => Promise<void>;
   onMarkDone: (taskId: string) => Promise<void>;
@@ -53,6 +53,7 @@ interface ConductorStageProps {
     rows: number,
   ) => Promise<void>;
   onPtyDetach: (tmuxSession: string) => Promise<void>;
+  onOpenUrl: (url: string) => Promise<void>;
   onPtySubscribeData: (
     handler: (session: string, data: string) => void,
   ) => Promise<() => void>;
@@ -88,12 +89,14 @@ export function ConductorStage({
   onPtyWrite,
   onPtyResize,
   onPtyDetach,
+  onOpenUrl,
   onPtySubscribeData,
   onPtySubscribeExit,
   onOpenWorkspaceMemory,
 }: ConductorStageProps) {
   const [composerText, setComposerText] = useState("");
   const [showMcpInput, setShowMcpInput] = useState(false);
+  const [pauseMode, setPauseMode] = useState(false);
   const [specExpanded, setSpecExpanded] = useState(false);
   const [showCommandPreview, setShowCommandPreview] = useState(false);
 
@@ -101,6 +104,7 @@ export function ConductorStage({
   useEffect(() => {
     setSpecExpanded(false);
     setShowCommandPreview(false);
+    setPauseMode(false);
   }, [currentTaskId]);
 
   if (!row) {
@@ -150,7 +154,12 @@ export function ConductorStage({
     event.preventDefault();
     const val = composerText.trim();
     if (!val) return;
-    await onBlockTask(task.id, val);
+    if (pauseMode) {
+      await onBlockTask(task.id, val);
+      setPauseMode(false);
+    } else {
+      await onLaunchSession(val);
+    }
     setComposerText("");
   }
 
@@ -217,7 +226,7 @@ export function ConductorStage({
               <button
                 type="button"
                 disabled={launching || task.status === "done"}
-                onClick={onLaunchSession}
+                onClick={() => void onLaunchSession()}
                 className="inline-flex h-[30px] items-center rounded-[5px] bg-[var(--btn-primary-bg)] px-3.5 text-[12px] font-medium text-[var(--btn-primary-ink)] transition hover:bg-[var(--btn-primary-hover)] disabled:opacity-40"
               >
                 {launching
@@ -382,6 +391,7 @@ export function ConductorStage({
               onWrite={onPtyWrite}
               onResize={onPtyResize}
               onDetach={onPtyDetach}
+              onOpenUrl={onOpenUrl}
               onSubscribeData={onPtySubscribeData}
               onSubscribeExit={onPtySubscribeExit}
             />
@@ -439,7 +449,11 @@ export function ConductorStage({
             <input
               type="text"
               aria-label="Guide Conductor"
-              placeholder="Write a blocker note to pause this task (or click Start Agent above)..."
+              placeholder={
+                pauseMode
+                  ? "Write why this task is paused for a human decision..."
+                  : "Send an instruction to start the agent immediately..."
+              }
               value={composerText}
               onChange={(e) => setComposerText(e.target.value)}
               className="w-full bg-transparent text-[13px] text-[var(--ink-primary)] placeholder-[var(--ink-ghost)] focus:outline-none"
@@ -487,6 +501,18 @@ export function ConductorStage({
                   {capabilitiesText.trim()
                     ? `MCP: ${capabilitiesText}`
                     : "0 MCP"}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPauseMode((v) => !v)}
+                  className={`kleiber-mono rounded-[4px] border px-2 py-0.5 text-[10.5px] transition ${
+                    pauseMode
+                      ? "border-[var(--amber)]/50 bg-[var(--bg-btn)] text-[var(--amber)]"
+                      : "border-[var(--border)] bg-[var(--bg-btn)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                  }`}
+                >
+                  {pauseMode ? "Mode: Pause" : "Pause / Block"}
                 </button>
               </div>
 

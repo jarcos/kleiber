@@ -449,7 +449,7 @@ export function App({ system }: AppProps) {
     });
   }
 
-  async function launchSession() {
+  async function launchSession(initialMessage?: string) {
     if (!selectedTaskId) return;
     await runAction(async () => {
       setLaunching(true);
@@ -459,6 +459,7 @@ export function App({ system }: AppProps) {
           mode: rhythm,
           required_capabilities: parseCapabilities(),
           provider_override: providerOverride || null,
+          initial_message: initialMessage?.trim() || null,
         });
         setNotice(
           `Session launched on ${record.provider_name} (${record.model}).`,
@@ -519,6 +520,10 @@ export function App({ system }: AppProps) {
   );
   const ptyDetach = useCallback(
     (tmuxSession: string) => system.ptyDetach(tmuxSession),
+    [system],
+  );
+  const openExternalUrl = useCallback(
+    (url: string) => system.openExternalUrl(url),
     [system],
   );
   const ptySubscribeData = useCallback(
@@ -835,6 +840,7 @@ export function App({ system }: AppProps) {
             onPtyWrite={ptyWrite}
             onPtyResize={ptyResize}
             onPtyDetach={ptyDetach}
+            onOpenUrl={openExternalUrl}
             onPtySubscribeData={ptySubscribeData}
             onPtySubscribeExit={ptySubscribeExit}
             onOpenWorkspaceMemory={() => {
@@ -896,6 +902,7 @@ export function App({ system }: AppProps) {
           onPtyWrite={ptyWrite}
           onPtyResize={ptyResize}
           onPtyDetach={ptyDetach}
+          onOpenUrl={openExternalUrl}
           onPtySubscribeData={ptySubscribeData}
           onPtySubscribeExit={ptySubscribeExit}
           onClose={() => setSettingsOpen(false)}

@@ -32,6 +32,8 @@ pub struct LaunchTaskInput {
     #[serde(default)]
     pub required_capabilities: Vec<String>,
     pub provider_override: Option<String>,
+    #[serde(default)]
+    pub initial_message: Option<String>,
 }
 
 /// Transparent pre-flight plan shown in the Smart Launcher before execution.
@@ -120,7 +122,7 @@ pub fn prepare_task_launch(
     let memory_doc = read_project_memory(ctx.projects, ctx.memory, project.id())?;
     let has_agents_md = ctx.memory.has_agents_md(project.relative_path());
 
-    let context_pack = ContextPackBuilder::build(ContextPackInput {
+    let mut context_pack = ContextPackBuilder::build(ContextPackInput {
         project: &project,
         task: &task,
         memory: &memory_doc,
@@ -128,6 +130,16 @@ pub fn prepare_task_launch(
         allowed_mcps: &mcp_selection.selected_servers,
         rtk_enabled: ctx.rtk_enabled,
     });
+    if let Some(note) = input
+        .initial_message
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        context_pack
+            .prompt_markdown
+            .push_str(&format!("\n## Operator Note\n{note}\n"));
+    }
 
     let runner = ctx.runners.resolve(&recommendation.provider_kind)?;
     let (provider_binary, provider_config_dir) =
@@ -195,6 +207,9 @@ pub fn launch_task_session(
             keys
         })
         .collect();
+    if task.blocked_by().is_some() {
+        task.unblock();
+    }
     task.move_to(KanbanStatus::InProgress, &done_ids)
         .map_err(|e| e.to_string())?;
     ctx.tasks.save(&task)?;
@@ -586,21 +601,30 @@ mod tests {
             mode: ExecutionMode::Conductor,
             required_capabilities: vec![],
             provider_override: Some("claude-personal".into()),
+            initial_message: Some("Secrets are uploaded, continue.".into()),
         };
+
+        // Launching a blocked task automatically clears its resolved decision blocker.
+        let mut blocked = tasks.find_by_id("t1").unwrap().unwrap();
+        blocked.block("Waiting for secrets").unwrap();
+        tasks.save(&blocked).unwrap();
 
         let plan = prepare_task_launch(&ctx, &input).unwrap();
         assert_eq!(plan.recommendation.provider_id, "claude-personal");
         assert_eq!(plan.recommendation.model, "opus");
         assert_eq!(plan.mcp_selection.estimated_tokens_saved, 38_000);
         assert!(plan.command_preview.contains("opus"));
+        assert!(plan
+            .context_pack
+            .prompt_markdown
+            .contains("Secrets are uploaded, continue."));
 
         let record = launch_task_session(&ctx, &input).unwrap();
         assert_eq!(record.status, SessionStatus::Running);
         assert_eq!(record.tmux_session.as_deref(), Some("kleiber-t1"));
-        assert_eq!(
-            tasks.find_by_id("t1").unwrap().unwrap().status(),
-            KanbanStatus::InProgress
-        );
+        let updated_task = tasks.find_by_id("t1").unwrap().unwrap();
+        assert_eq!(updated_task.status(), KanbanStatus::InProgress);
+        assert!(updated_task.blocked_by().is_none());
         assert_eq!(list_sessions(&sessions, Some("p1")).unwrap().len(), 1);
         assert_eq!(read_session_logs(&logs, &record.id, 10).unwrap().len(), 2);
 
@@ -649,6 +673,7 @@ mod tests {
             mode: ExecutionMode::Orchestrator,
             required_capabilities: vec![],
             provider_override: Some("unknown-provider".into()),
+            initial_message: None,
         };
         assert!(prepare_task_launch(&ctx, &bad_override).is_err());
 
@@ -657,6 +682,7 @@ mod tests {
             mode: ExecutionMode::Orchestrator,
             required_capabilities: vec!["design".into()],
             provider_override: None,
+            initial_message: None,
         };
         let record = launch_task_session(&ctx, &valid).unwrap();
         assert_eq!(record.status, SessionStatus::RateLimited);

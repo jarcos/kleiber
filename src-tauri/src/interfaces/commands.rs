@@ -4,6 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, State};
+use tauri_plugin_notification::NotificationExt;
 
 use crate::application::improvement::{
     decide_proposal, evaluate_improvement_proposals, get_telemetry_overview,
@@ -57,8 +58,8 @@ use crate::infrastructure::agents::quota_probe::CliQuotaProbe;
 use crate::infrastructure::agents::readiness_probe::CliReadinessProbe;
 use crate::infrastructure::agents::registry::AgentRunnerRegistry;
 use crate::infrastructure::agents::tmux::{
-    capture_tmux_pane, open_tmux_in_terminal, resize_tmux_window, send_tmux_keys,
-    send_tmux_literal, send_tmux_special_key, TmuxLivenessProbe,
+    capture_tmux_pane, open_external_url, open_tmux_in_terminal, resize_tmux_window,
+    send_tmux_keys, send_tmux_literal, send_tmux_special_key, TmuxLivenessProbe,
 };
 use crate::infrastructure::agents::triage_runner::CliTriageRunner;
 use crate::infrastructure::config::{expand_user_path, LocalConfig};
@@ -68,7 +69,6 @@ use crate::infrastructure::importers::markdown_kanban::MarkdownKanbanImporter;
 use crate::infrastructure::logs::jsonl_store::JsonlSessionLogStore;
 use crate::infrastructure::memory::fs_store::FsMemoryStore;
 use crate::infrastructure::memory::inspector::FsWorkspaceInspector;
-use crate::infrastructure::notifications::desktop::send_desktop_notification;
 use crate::infrastructure::notifications::ntfy::NtfyNotifier;
 use crate::infrastructure::persistence::sqlite::SqliteRepository;
 use crate::infrastructure::skills::fs_sync::FsSkillSyncStore;
@@ -598,14 +598,12 @@ fn make_pty_callbacks(
                     reason: reason_str.clone(),
                 },
             );
-            std::thread::spawn(move || {
-                let _ = send_desktop_notification(
-                    &SystemProcessExecutor,
-                    "Kleiber",
-                    "Agent waiting for input",
-                    &reason_str,
-                );
-            });
+            let _ = app_data
+                .notification()
+                .builder()
+                .title("Kleiber")
+                .body(&reason_str)
+                .show();
         }
     });
     let on_exit: PtyExitCallback = Arc::new(move || {
@@ -696,6 +694,11 @@ pub async fn cmd_pty_attach_signin(
         on_exit,
     )?;
     Ok(session_key)
+}
+
+#[tauri::command]
+pub async fn cmd_open_external_url(url: String) -> Result<(), String> {
+    open_external_url(&SystemProcessExecutor, &url)
 }
 
 #[tauri::command]
@@ -874,6 +877,7 @@ mod tests {
                 mode: ExecutionMode::Conductor,
                 required_capabilities: vec![],
                 provider_override: Some("claude-personal".into()),
+                initial_message: None,
             },
         )
         .unwrap();
@@ -1055,6 +1059,7 @@ mod tests {
                 mode: ExecutionMode::Orchestrator,
                 required_capabilities: vec![],
                 provider_override: Some("claude-personal".into()),
+                initial_message: None,
             })
             .unwrap();
         assert_eq!(plan.recommendation.provider_id, "claude-personal");
@@ -1065,6 +1070,7 @@ mod tests {
                 mode: ExecutionMode::Orchestrator,
                 required_capabilities: vec![],
                 provider_override: Some("claude-personal".into()),
+                initial_message: None,
             })
             .unwrap();
         assert_eq!(launched.status, SessionStatus::Completed);
