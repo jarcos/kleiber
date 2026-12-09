@@ -124,6 +124,8 @@ pub fn run() {
             interfaces::commands::recommend_routing,
             interfaces::commands::cmd_list_projects,
             interfaces::commands::cmd_register_project,
+            interfaces::commands::cmd_onboard_workspace,
+            interfaces::commands::cmd_pick_workspace_directory,
             interfaces::commands::cmd_change_project_phase,
             interfaces::commands::cmd_list_tasks,
             interfaces::commands::cmd_create_task,

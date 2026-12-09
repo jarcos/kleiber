@@ -9,9 +9,7 @@ import {
   type MemoryDocument,
   type NewTaskInput,
   type Project,
-  type ProjectKind,
   type ProjectPhase,
-  type RegisterProjectCommand,
   type TaskPriority,
 } from "../domain/portfolio";
 import type {
@@ -19,119 +17,6 @@ import type {
   TriageSessionResponse,
   TriageTurn,
 } from "../domain/triage";
-
-interface RegisterProjectModalProps {
-  onRegister: (command: RegisterProjectCommand) => Promise<void>;
-  onClose: () => void;
-}
-
-export function RegisterProjectModal({
-  onRegister,
-  onClose,
-}: RegisterProjectModalProps) {
-  const [name, setName] = useState("");
-  const [path, setPath] = useState("");
-  const [kind, setKind] = useState<ProjectKind>("git_repository");
-  const [phase, setPhase] = useState<ProjectPhase>("queue");
-
-  async function handleSubmit(event: FormEvent) {
-    event.preventDefault();
-    if (!name.trim() || !path.trim()) return;
-    const slug = name
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-");
-    await onRegister({
-      id: `${slug}-${Date.now()}`,
-      name: name.trim(),
-      relative_path: path.trim(),
-      kind,
-      phase,
-    });
-    onClose();
-  }
-
-  return (
-    <div
-      role="dialog"
-      aria-label="Register Workspace"
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/55 px-4 pt-28"
-    >
-      <form
-        onSubmit={handleSubmit}
-        className="w-full max-w-md space-y-3 rounded-[10px] border border-[var(--border-hover)] bg-[var(--bg-emblem)] p-5 shadow-2xl"
-      >
-        <div className="flex items-center justify-between">
-          <h2 className="text-ui-13h font-semibold text-[var(--ink-primary)]">
-            Register Workspace
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2 py-0.5 text-ui-11 text-[var(--ink-body)] hover:text-[var(--ink-primary)]"
-          >
-            Esc
-          </button>
-        </div>
-
-        <input
-          type="text"
-          placeholder="Workspace name"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-3 py-2 text-ui-13 text-[var(--ink-primary)] placeholder-[var(--ink-ghost)] focus:border-[var(--border-hover)] focus:outline-none"
-        />
-        <input
-          type="text"
-          placeholder="~/Projects/my-app"
-          value={path}
-          onChange={(e) => setPath(e.target.value)}
-          className="kleiber-mono w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-3 py-2 text-ui-12 text-[var(--ink-primary)] placeholder-[var(--ink-ghost)] focus:border-[var(--border-hover)] focus:outline-none"
-        />
-
-        <div className="grid grid-cols-2 gap-2">
-          <select
-            aria-label="Workspace kind"
-            value={kind}
-            onChange={(e) => setKind(e.target.value as ProjectKind)}
-            className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-2 text-ui-12 text-[var(--ink-secondary)]"
-          >
-            <option value="git_repository">Git Repository</option>
-            <option value="non_code_workspace">Non-Code Workspace</option>
-          </select>
-          <select
-            aria-label="Initial phase"
-            value={phase}
-            onChange={(e) => setPhase(e.target.value as ProjectPhase)}
-            className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-2 text-ui-12 text-[var(--ink-secondary)]"
-          >
-            {PROJECT_PHASES.map((p) => (
-              <option key={p} value={p}>
-                {phaseLabel(p)}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="flex justify-end gap-2 pt-1">
-          <button
-            type="button"
-            onClick={onClose}
-            className="h-[30px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-ui-12 text-[var(--ink-secondary)]"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            className="h-[30px] rounded-[5px] bg-[var(--btn-primary-bg)] px-3 text-ui-12 font-medium text-[var(--btn-primary-ink)] hover:bg-[var(--btn-primary-hover)]"
-          >
-            Add workspace
-          </button>
-        </div>
-      </form>
-    </div>
-  );
-}
 
 interface NewTaskModalProps {
   projects: Project[];

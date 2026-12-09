@@ -15,6 +15,12 @@ pub struct WorkspaceSnapshot {
     pub gate_command: Option<String>,
     pub recent_commits: Vec<String>,
     pub pointers: Vec<String>,
+    #[serde(default)]
+    pub detected_stack: Vec<String>,
+    #[serde(default)]
+    pub manifests: Vec<String>,
+    #[serde(default)]
+    pub has_readme: bool,
 }
 
 /// Pure representation of a project's shared MEMORY.md file.
@@ -98,6 +104,12 @@ impl MemoryDocument {
                 .map(|r| format!(" · **Remote**: `{r}`"))
                 .unwrap_or_default();
             lines.push(format!("- **Git branch**: `{branch}`{remote_part}"));
+        }
+        if !snapshot.detected_stack.is_empty() {
+            lines.push(format!(
+                "- **Stack**: {}",
+                snapshot.detected_stack.join(" · ")
+            ));
         }
         if let Some(gate) = snapshot
             .gate_command
@@ -368,11 +380,15 @@ mod tests {
             gate_command: Some("sh .gate".into()),
             recent_commits: vec!["abc1234 2026-12-07 feat: init".into()],
             pointers: vec!["AGENTS.md".into(), "README.md".into()],
+            detected_stack: vec!["Rust".into(), "TypeScript".into()],
+            manifests: vec!["Cargo.toml".into(), "package.json".into()],
+            has_readme: true,
         };
 
         let doc = MemoryDocument::bootstrap_template(&project, &[blocked, todo], &snap);
         assert!(!doc.exceeds_l0_limit);
         assert!(doc.content.contains("Local-first AI orchestrator."));
+        assert!(doc.content.contains("Rust · TypeScript"));
         assert!(doc.content.contains("`main`"));
         assert!(doc.content.contains("`sh .gate`"));
         assert!(doc.content.contains("[Blocked]"));

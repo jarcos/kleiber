@@ -11,6 +11,11 @@ import type {
 } from "../domain/health";
 import type { FileDropEvent } from "../domain/terminalDrop";
 import type {
+  OnboardingProgressEvent,
+  OnboardingReport,
+  OnboardingRequest,
+} from "../domain/onboarding";
+import type {
   BatchRunReport,
   BatchRunRequest,
   ImprovementProposal,
@@ -115,6 +120,23 @@ export class TauriSystemAdapter implements SystemPort {
 
   registerProject(command: RegisterProjectCommand): Promise<Project> {
     return this.call<Project>("cmd_register_project", { command });
+  }
+
+  onboardWorkspace(request: OnboardingRequest): Promise<OnboardingReport> {
+    return this.call<OnboardingReport>("cmd_onboard_workspace", { request });
+  }
+
+  pickWorkspaceDirectory(): Promise<string | null> {
+    return this.call<string | null>("cmd_pick_workspace_directory");
+  }
+
+  onOnboardingProgress(
+    handler: (event: OnboardingProgressEvent) => void,
+  ): Promise<() => void> {
+    return this.subscribe<OnboardingProgressEvent>(
+      "onboarding-progress",
+      handler,
+    );
   }
 
   changeProjectPhase(

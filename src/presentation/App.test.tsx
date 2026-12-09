@@ -155,6 +155,61 @@ function createInMemorySystem(): SystemPort {
       projects.push(cmd);
       return cmd;
     }),
+    onboardWorkspace: vi.fn().mockImplementation(async (req) => {
+      const id = req.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      const project: Project = {
+        id,
+        name: req.name.trim(),
+        relative_path: req.target_path.trim(),
+        kind:
+          req.mode === "git_clone"
+            ? "git_repository"
+            : (req.kind ?? "git_repository"),
+        phase: req.phase,
+      };
+      projects.push(project);
+      return {
+        project,
+        analysis: {
+          detected_kind: project.kind,
+          is_git_repo: project.kind === "git_repository",
+          summary:
+            req.mode === "git_clone"
+              ? "Cloned repository analyzed by Kleiber."
+              : null,
+          stack:
+            req.mode === "git_clone" ? ["TypeScript", "React"] : [],
+          manifests: req.mode === "git_clone" ? ["package.json"] : [],
+          git_branch: project.kind === "git_repository" ? "main" : null,
+          git_remote: req.repository_url ?? null,
+          gate_command: null,
+          pointers: ["README.md"],
+          has_readme: req.mode === "git_clone",
+          has_memory_md: req.bootstrap_memory,
+          has_agents_md: false,
+        },
+        memory_bootstrapped: req.bootstrap_memory,
+        steps: [
+          {
+            stage: "validating",
+            label: "Validate workspace settings",
+            status: "completed",
+            detail: `Validated '${project.name}'`,
+          },
+          {
+            stage: "provisioning",
+            label:
+              req.mode === "git_clone"
+                ? "Clone Git repository"
+                : "Set up local directory",
+            status: "completed",
+            detail: `Ready at ${project.relative_path}`,
+          },
+        ],
+      };
+    }),
+    pickWorkspaceDirectory: vi.fn().mockResolvedValue("~/Projects/picked"),
+    onOnboardingProgress: vi.fn().mockResolvedValue(vi.fn()),
     changeProjectPhase: vi.fn().mockImplementation(async (id, phase) => {
       const p = projects.find((item) => item.id === id)!;
       p.phase = phase;
@@ -632,21 +687,22 @@ describe("Kleiber 3-Pane Conductor App", () => {
     await user.click(screen.getByRole("button", { name: "Orchestrator" }));
     await user.click(screen.getByRole("button", { name: "Conductor" }));
 
-    await user.click(screen.getByRole("button", { name: "Register project" }));
-    await user.selectOptions(
-      screen.getByLabelText("Workspace kind"),
-      "non_code_workspace",
+    await user.click(
+      screen.getByRole("button", { name: "New project / workspace" }),
+    );
+    await user.type(
+      screen.getByLabelText("Git repository URL"),
+      "https://github.com/org/PaceLoad",
     );
     await user.selectOptions(screen.getByLabelText("Initial phase"), "active");
-    await user.type(screen.getByPlaceholderText("Workspace name"), "PaceLoad");
-    await user.type(
-      screen.getByPlaceholderText("~/Projects/my-app"),
-      "~/Projects/paceload",
+    await user.click(
+      screen.getByRole("button", { name: "Clone & Analyze Workspace" }),
     );
-    await user.click(screen.getByRole("button", { name: "Add workspace" }));
     expect(
-      await screen.findByText(/Workspace "PaceLoad" registered/),
+      await screen.findByText(/Workspace "PaceLoad" added/),
     ).toBeInTheDocument();
+    expect(await screen.findByText("Workspace Ready")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Open Workspace" }));
 
     await user.click(screen.getByRole("button", { name: "New Task" }));
     await user.type(

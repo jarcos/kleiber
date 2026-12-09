@@ -4,6 +4,7 @@ pub mod gate;
 pub mod handoff;
 pub mod mcp;
 pub mod memory;
+pub mod onboarding;
 pub mod orchestrator;
 pub mod project;
 pub mod quota;

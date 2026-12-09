@@ -210,3 +210,26 @@ pub trait TriageRunner: Send + Sync {
         prompt: &str,
     ) -> Result<String, String>;
 }
+
+/// Filesystem state of a candidate local target directory before onboarding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DirectoryState {
+    Missing,
+    EmptyDir,
+    NonEmptyDir,
+    NotADirectory,
+}
+
+/// Narrow port for local workspace filesystem and Git provisioning (clone, mkdir, git init).
+pub trait WorkspaceProvisioner: Send + Sync {
+    fn inspect_directory(&self, path: &str) -> Result<DirectoryState, String>;
+    fn is_git_repository(&self, path: &str) -> bool;
+    fn create_directory(&self, path: &str) -> Result<(), String>;
+    fn clone_repository(&self, url: &str, target_path: &str) -> Result<(), String>;
+    fn init_git_repository(&self, path: &str) -> Result<(), String>;
+}
+
+/// Narrow port for interactively picking a local directory from the OS file dialog.
+pub trait DirectoryPicker: Send + Sync {
+    fn pick_directory(&self) -> Result<Option<String>, String>;
+}

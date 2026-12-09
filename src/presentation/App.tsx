@@ -18,6 +18,11 @@ import {
 } from "../domain/conductorStage";
 import type { HealthSummary } from "../domain/health";
 import type {
+  OnboardingProgressEvent,
+  OnboardingReport,
+  OnboardingRequest,
+} from "../domain/onboarding";
+import type {
   BatchRunReport,
   BatchRunRequest,
   TelemetryOverview,
@@ -28,7 +33,6 @@ import type {
   NewTaskInput,
   Project,
   ProjectPhase,
-  RegisterProjectCommand,
   Task,
 } from "../domain/portfolio";
 import {
@@ -52,16 +56,13 @@ import type {
 import { TerminalAppearanceContext } from "./appearanceContext";
 import { CommandPalette } from "./CommandPalette";
 import { ConductorStage } from "./ConductorStage";
+import { NewWorkspaceModal } from "./NewWorkspaceModal";
 import { OrchestratorView } from "./OrchestratorView";
 import { SettingsModal } from "./SettingsModal";
 import { Sidebar } from "./Sidebar";
 import { Spinner, type BusyActionKey } from "./Spinner";
 import { TaskListPane } from "./TaskListPane";
-import {
-  NewTaskModal,
-  RegisterProjectModal,
-  WorkspaceDrawer,
-} from "./WorkspaceModals";
+import { NewTaskModal, WorkspaceDrawer } from "./WorkspaceModals";
 import { useAppearance } from "./useAppearance";
 
 interface AppProps {
@@ -445,14 +446,29 @@ export function App({ system }: AppProps) {
     });
   }
 
-  async function registerProject(command: RegisterProjectCommand) {
-    await runAction(async () => {
-      const created = await system.registerProject(command);
-      setNotice(`Workspace "${created.name}" registered.`);
-      setScope({ kind: "project", projectId: created.id });
-      await reloadAll();
-    });
+  async function onboardWorkspace(
+    request: OnboardingRequest,
+  ): Promise<OnboardingReport> {
+    const report = await system.onboardWorkspace(request);
+    setNotice(
+      `Workspace "${report.project.name}" added (${report.analysis.stack.length > 0 ? report.analysis.stack.slice(0, 3).join(", ") : "ready"}).`,
+    );
+    setScope({ kind: "project", projectId: report.project.id });
+    setListTab("now");
+    await reloadAll();
+    return report;
   }
+
+  const pickWorkspaceDirectory = useCallback(
+    () => system.pickWorkspaceDirectory(),
+    [system],
+  );
+
+  const subscribeOnboardingProgress = useCallback(
+    (handler: (event: OnboardingProgressEvent) => void) =>
+      system.onOnboardingProgress(handler),
+    [system],
+  );
 
   async function changePhase(projectId: string, phase: ProjectPhase) {
     await runAction(async () => {
@@ -820,6 +836,8 @@ export function App({ system }: AppProps) {
       case "navigate":
         if (item.targetId === "settings") {
           setSettingsOpen(true);
+        } else if (item.targetId === "new_workspace") {
+          setRegisterModalOpen(true);
         } else if (
           item.targetId === "decisions" ||
           item.targetId === "ready" ||
@@ -1095,8 +1113,14 @@ export function App({ system }: AppProps) {
         )}
 
         {registerModalOpen && (
-          <RegisterProjectModal
-            onRegister={registerProject}
+          <NewWorkspaceModal
+            onOnboard={onboardWorkspace}
+            onPickDirectory={pickWorkspaceDirectory}
+            onSubscribeProgress={subscribeOnboardingProgress}
+            onOpenProject={(projectId) => {
+              setScope({ kind: "project", projectId });
+              setListTab("now");
+            }}
             onClose={() => setRegisterModalOpen(false)}
           />
         )}

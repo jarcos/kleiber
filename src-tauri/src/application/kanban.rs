@@ -573,6 +573,7 @@ mod tests {
                     gate_command: Some("sh .gate".into()),
                     recent_commits: vec!["1111111 2026-12-07 init".into()],
                     pointers: vec!["AGENTS.md".into()],
+                    ..Default::default()
                 }
             }
         }

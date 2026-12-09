@@ -46,6 +46,19 @@ describe("TauriSystemAdapter", () => {
       kind: "git_repository",
       phase: "prioritized",
     });
+    await adapter.onboardWorkspace({
+      mode: "git_clone",
+      name: "Backoffice",
+      target_path: "~/Projects/backoffice",
+      repository_url: "https://github.com/org/Backoffice",
+      init_git: false,
+      phase: "active",
+      bootstrap_memory: true,
+    });
+    await adapter.pickWorkspaceDirectory();
+    const onProgress = vi.fn();
+    await adapter.onOnboardingProgress(onProgress);
+    expect(onProgress).toHaveBeenCalled();
     await adapter.changeProjectPhase("p1", "queue");
     await adapter.listTasks({
       project_id: null,
@@ -151,6 +164,8 @@ describe("TauriSystemAdapter", () => {
     expect(call.mock.calls.map((c) => c[0])).toEqual([
       "cmd_list_projects",
       "cmd_register_project",
+      "cmd_onboard_workspace",
+      "cmd_pick_workspace_directory",
       "cmd_change_project_phase",
       "cmd_list_tasks",
       "cmd_create_task",

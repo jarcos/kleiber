@@ -17,14 +17,17 @@ use crate::application::kanban::{
     import_tasks_from_source, list_tasks, move_task, save_project_memory, unblock_task,
     ImportSummary, KanbanFilter,
 };
+use crate::application::onboarding::{
+    onboard_workspace_with_progress, pick_workspace_directory, OnboardingUseCaseContext,
+};
 use crate::application::orchestrator::{run_autonomous_batch, BatchRunReport, BatchRunRequest};
 use crate::application::portfolio::{
     change_project_phase, list_projects, register_project, RegisterProjectCommand,
 };
 use crate::application::ports::{
-    GateRunner, MemoryStore, ProviderReadinessProbe, QuotaProbe, RunnerResolver,
+    DirectoryPicker, GateRunner, MemoryStore, ProviderReadinessProbe, QuotaProbe, RunnerResolver,
     SessionLivenessProbe, SessionLogStore, SessionRepository, SkillSyncStore, SystemFontCatalog,
-    TaskImporter, TaskRepository, TriageRunner, WorkspaceInspector,
+    TaskImporter, TaskRepository, TriageRunner, WorkspaceInspector, WorkspaceProvisioner,
 };
 use crate::application::quota::{
     failover_session, list_provider_quotas, profiles_with_live_quotas, record_launch_quota,
@@ -47,6 +50,7 @@ use crate::application::triage::{
 use crate::application::verification::{verify_and_complete_session, VerificationOutcome};
 use crate::domain::appearance::{AppearanceSettings, FontFamily};
 use crate::domain::memory::MemoryDocument;
+use crate::domain::onboarding::{OnboardingProgressEvent, OnboardingReport, OnboardingRequest};
 use crate::domain::project::{Project, ProjectPhase};
 use crate::domain::quota::QuotaState;
 use crate::domain::readiness::{ProviderReadiness, UpdateInfo};
@@ -70,6 +74,9 @@ use crate::infrastructure::agents::triage_runner::CliTriageRunner;
 use crate::infrastructure::config::{appearance_from_json, expand_user_path, LocalConfig};
 use crate::infrastructure::fonts::SystemFonts;
 use crate::infrastructure::git::gate_runner::ShellGateRunner;
+use crate::infrastructure::git::workspace_provisioner::{
+    FsGitWorkspaceProvisioner, OsDirectoryPicker,
+};
 use crate::infrastructure::importers::features_json::FeaturesJsonImporter;
 use crate::infrastructure::importers::markdown_kanban::MarkdownKanbanImporter;
 use crate::infrastructure::logs::jsonl_store::JsonlSessionLogStore;
@@ -91,6 +98,8 @@ pub struct AppState {
     pub sqlite: Arc<SqliteRepository>,
     pub memory: Arc<dyn MemoryStore>,
     pub inspector: Arc<dyn WorkspaceInspector>,
+    pub provisioner: Arc<dyn WorkspaceProvisioner>,
+    pub directory_picker: Arc<dyn DirectoryPicker>,
     pub logs: Arc<dyn SessionLogStore>,
     pub runners: Arc<dyn RunnerResolver>,
     pub triage_runner: Arc<dyn TriageRunner>,
@@ -116,6 +125,8 @@ impl AppState {
             sqlite,
             memory: Arc::new(FsMemoryStore),
             inspector: Arc::new(FsWorkspaceInspector::system()),
+            provisioner: Arc::new(FsGitWorkspaceProvisioner::system()),
+            directory_picker: Arc::new(OsDirectoryPicker::system()),
             logs,
             runners,
             triage_runner: Arc::new(CliTriageRunner::system(cfg.ephemeral_mcp_dir())),
@@ -139,6 +150,8 @@ impl AppState {
             sqlite: Arc::new(SqliteRepository::in_memory().unwrap()),
             memory: Arc::new(FsMemoryStore),
             inspector: Arc::new(FsWorkspaceInspector::system()),
+            provisioner: Arc::new(FsGitWorkspaceProvisioner::system()),
+            directory_picker: Arc::new(OsDirectoryPicker::system()),
             logs: Arc::new(JsonlSessionLogStore::new(temp.join("logs"))),
             runners: Arc::new(AgentRunnerRegistry::with_reference_adapters(
                 temp.join("mcp"),
@@ -273,6 +286,28 @@ impl AppState {
             false,
         );
         Ok(project)
+    }
+
+    pub fn onboard_workspace_with_progress<F>(
+        &self,
+        request: OnboardingRequest,
+        on_progress: F,
+    ) -> Result<OnboardingReport, String>
+    where
+        F: FnMut(OnboardingProgressEvent),
+    {
+        let ctx = OnboardingUseCaseContext {
+            projects: self.sqlite.as_ref(),
+            memory: self.memory.as_ref(),
+            inspector: self.inspector.as_ref(),
+            provisioner: self.provisioner.as_ref(),
+            max_prioritized: self.current_config().max_prioritized_projects,
+        };
+        onboard_workspace_with_progress(&ctx, request, on_progress)
+    }
+
+    pub fn pick_workspace_directory(&self) -> Result<Option<String>, String> {
+        pick_workspace_directory(self.directory_picker.as_ref())
     }
 
     pub fn triage_turn(
@@ -474,6 +509,44 @@ pub fn cmd_register_project(
     command: RegisterProjectCommand,
 ) -> Result<Project, String> {
     state.register_project_with_memory(command)
+}
+
+#[tauri::command]
+pub async fn cmd_onboard_workspace(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    request: OnboardingRequest,
+) -> Result<OnboardingReport, String> {
+    let sqlite = state.sqlite.clone();
+    let memory = state.memory.clone();
+    let inspector = state.inspector.clone();
+    let provisioner = state.provisioner.clone();
+    let max_prioritized = state.current_config().max_prioritized_projects;
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let ctx = OnboardingUseCaseContext {
+            projects: sqlite.as_ref(),
+            memory: memory.as_ref(),
+            inspector: inspector.as_ref(),
+            provisioner: provisioner.as_ref(),
+            max_prioritized,
+        };
+        onboard_workspace_with_progress(&ctx, request, |event| {
+            let _ = app.emit("onboarding-progress", &event);
+        })
+    })
+    .await
+    .map_err(|e| format!("onboarding task interrupted: {e}"))?
+}
+
+#[tauri::command]
+pub async fn cmd_pick_workspace_directory(
+    state: State<'_, AppState>,
+) -> Result<Option<String>, String> {
+    let picker = state.directory_picker.clone();
+    tauri::async_runtime::spawn_blocking(move || pick_workspace_directory(picker.as_ref()))
+        .await
+        .map_err(|e| format!("directory picker interrupted: {e}"))?
 }
 
 #[tauri::command]
@@ -1433,6 +1506,99 @@ mod tests {
                 .status,
             SessionStatus::Running
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn app_state_onboards_cloned_workspace_persists_in_sqlite_and_picks_directory() {
+        use crate::application::ports::DirectoryState;
+        use crate::domain::onboarding::{OnboardingMode, OnboardingStage};
+
+        let dir = std::env::temp_dir().join(format!("kleiber-cmd-onboard-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let target = dir.join("backoffice");
+        let target_str = target.to_str().unwrap().to_string();
+
+        struct StubCloneProvisioner;
+        impl WorkspaceProvisioner for StubCloneProvisioner {
+            fn inspect_directory(&self, path: &str) -> Result<DirectoryState, String> {
+                if std::path::Path::new(path).exists() {
+                    Ok(DirectoryState::NonEmptyDir)
+                } else {
+                    Ok(DirectoryState::Missing)
+                }
+            }
+            fn is_git_repository(&self, path: &str) -> bool {
+                std::path::Path::new(path).join(".git").exists()
+            }
+            fn create_directory(&self, path: &str) -> Result<(), String> {
+                fs::create_dir_all(path).map_err(|e| e.to_string())
+            }
+            fn clone_repository(&self, _url: &str, target_path: &str) -> Result<(), String> {
+                let p = std::path::Path::new(target_path);
+                fs::create_dir_all(p.join(".git")).map_err(|e| e.to_string())?;
+                fs::write(
+                    p.join("README.md"),
+                    "# Backoffice\n\nModern administration portal for operations.\n",
+                )
+                .map_err(|e| e.to_string())?;
+                fs::write(
+                    p.join("package.json"),
+                    r#"{"dependencies":{"next":"15.0.0","react":"19.0.0"}}"#,
+                )
+                .map_err(|e| e.to_string())?;
+                fs::write(p.join("tsconfig.json"), "{}").map_err(|e| e.to_string())?;
+                Ok(())
+            }
+            fn init_git_repository(&self, _: &str) -> Result<(), String> {
+                Ok(())
+            }
+        }
+        struct StubDirPicker;
+        impl DirectoryPicker for StubDirPicker {
+            fn pick_directory(&self) -> Result<Option<String>, String> {
+                Ok(Some("~/Projects/picked".into()))
+            }
+        }
+
+        let mut state = AppState::in_memory();
+        state.provisioner = Arc::new(StubCloneProvisioner);
+        state.directory_picker = Arc::new(StubDirPicker);
+
+        assert_eq!(
+            state.pick_workspace_directory().unwrap().as_deref(),
+            Some("~/Projects/picked")
+        );
+
+        let mut stages = Vec::new();
+        let report = state
+            .onboard_workspace_with_progress(
+                OnboardingRequest {
+                    id: None,
+                    mode: OnboardingMode::GitClone,
+                    name: "Backoffice".into(),
+                    target_path: target_str.clone(),
+                    repository_url: Some("https://github.com/org/Backoffice".into()),
+                    kind: None,
+                    init_git: false,
+                    phase: ProjectPhase::Active,
+                    bootstrap_memory: true,
+                },
+                |ev| stages.push(ev.stage),
+            )
+            .unwrap();
+
+        assert_eq!(report.project.id(), "backoffice");
+        assert_eq!(report.project.name(), "Backoffice");
+        assert!(report.memory_bootstrapped);
+        assert!(report.analysis.has_readme);
+        assert!(report.analysis.stack.contains(&"Next.js".to_string()));
+        assert!(report.analysis.stack.contains(&"React".to_string()));
+        assert!(report.analysis.stack.contains(&"TypeScript".to_string()));
+        assert_eq!(stages.last(), Some(&OnboardingStage::Completed));
+        assert!(target.join("MEMORY.md").is_file());
+        assert_eq!(list_projects(state.sqlite.as_ref()).unwrap().len(), 1);
 
         let _ = fs::remove_dir_all(&dir);
     }

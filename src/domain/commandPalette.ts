@@ -42,6 +42,14 @@ const NAVIGATION_ITEMS: PaletteItem[] = [
     targetId: "insights",
   },
   {
+    id: "nav-new-workspace",
+    kind: "navigate",
+    title: "New Project / Workspace",
+    subtitle: "Clone a Git repository, connect a local folder, or create a new workspace",
+    badge: "New",
+    targetId: "new_workspace",
+  },
+  {
     id: "nav-settings",
     kind: "navigate",
     title: "Open Settings (Theme & Subscriptions)",

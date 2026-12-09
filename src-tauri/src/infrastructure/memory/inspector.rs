@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use crate::application::ports::{AgentCommandSpec, WorkspaceInspector};
 use crate::domain::memory::WorkspaceSnapshot;
+use crate::domain::onboarding::classify_repository_stack;
 use crate::domain::project::ProjectKind;
 use crate::infrastructure::agents::executor::{ProcessExecutor, SystemProcessExecutor};
 use crate::infrastructure::config::expand_user_path;
@@ -107,6 +108,34 @@ impl FsWorkspaceInspector {
         names
     }
 
+    fn collect_entries_for_analysis(base: &Path) -> (Vec<String>, Option<String>, bool) {
+        let mut entries = Vec::new();
+        let mut has_readme = false;
+
+        if let Ok(read_dir) = fs::read_dir(base) {
+            for entry in read_dir.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.eq_ignore_ascii_case("README.md") || name.eq_ignore_ascii_case("README") {
+                    has_readme = true;
+                }
+                entries.push(name);
+            }
+        }
+        entries.sort();
+
+        for nested in ["src-tauri/Cargo.toml", "src-tauri/tauri.conf.json"] {
+            if base.join(nested).exists() {
+                entries.push(nested.to_string());
+            }
+        }
+
+        let pkg_content = fs::read_to_string(base.join("package.json"))
+            .ok()
+            .map(|text| text.chars().take(65_536).collect());
+
+        (entries, pkg_content, has_readme)
+    }
+
     fn run_git(&self, working_dir: &str, args: &[&str]) -> Option<String> {
         let out = self
             .executor
@@ -138,6 +167,8 @@ impl WorkspaceInspector for FsWorkspaceInspector {
         let summary = Self::extract_summary(&base);
         let gate_command = Self::detect_gate(&base);
         let pointers = Self::detect_pointers(&base, kind);
+        let (entries, pkg_content, has_readme) = Self::collect_entries_for_analysis(&base);
+        let detected = classify_repository_stack(&entries, pkg_content.as_deref());
 
         let (git_branch, git_remote, recent_commits) = if base.join(".git").exists() {
             let branch = self.run_git(project_path, &["rev-parse", "--abbrev-ref", "HEAD"]);
@@ -173,6 +204,9 @@ impl WorkspaceInspector for FsWorkspaceInspector {
             gate_command,
             recent_commits,
             pointers,
+            detected_stack: detected.stack,
+            manifests: detected.manifests,
+            has_readme,
         }
     }
 }
@@ -213,6 +247,12 @@ mod tests {
         .unwrap();
         fs::write(dir.join(".gate"), "# check\nsh scripts/gate.sh\n").unwrap();
         fs::write(dir.join("AGENTS.md"), "# Contract\n").unwrap();
+        fs::write(
+            dir.join("package.json"),
+            r#"{"dependencies":{"react":"^19.0.0"}}"#,
+        )
+        .unwrap();
+        fs::write(dir.join("tsconfig.json"), "{}").unwrap();
 
         let inspector = FsWorkspaceInspector::with_executor(Arc::new(FakeGitExecutor));
         let git_snap = inspector.inspect(dir.to_str().unwrap(), ProjectKind::GitRepository);
@@ -224,6 +264,10 @@ mod tests {
         assert_eq!(git_snap.gate_command.as_deref(), Some("sh scripts/gate.sh"));
         assert_eq!(git_snap.recent_commits.len(), 1);
         assert!(git_snap.pointers.iter().any(|p| p == "AGENTS.md"));
+        assert!(git_snap.has_readme);
+        assert!(git_snap.manifests.iter().any(|m| m == "package.json"));
+        assert!(git_snap.detected_stack.iter().any(|s| s == "React"));
+        assert!(git_snap.detected_stack.iter().any(|s| s == "TypeScript"));
 
         let docs_snap = inspector.inspect(dir.to_str().unwrap(), ProjectKind::NonCodeWorkspace);
         assert!(docs_snap.pointers.iter().any(|p| p == "notes/"));

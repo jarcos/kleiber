@@ -112,8 +112,8 @@ export function Sidebar({
               </span>
               <button
                 type="button"
-                aria-label="Register project"
-                title="Register project"
+                aria-label="New project / workspace"
+                title="New project / workspace"
                 onClick={onOpenRegisterProject}
                 className="inline-flex h-4 w-4 items-center justify-center rounded text-[var(--ink-body)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink-primary)]"
               >

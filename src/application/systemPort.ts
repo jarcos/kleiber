@@ -9,6 +9,11 @@ import type {
   TaskComplexity,
 } from "../domain/health";
 import type {
+  OnboardingProgressEvent,
+  OnboardingReport,
+  OnboardingRequest,
+} from "../domain/onboarding";
+import type {
   BatchRunReport,
   BatchRunRequest,
   ImprovementProposal,
@@ -56,6 +61,11 @@ export interface SystemPort {
   ): Promise<ModelRecommendation>;
   listProjects(): Promise<Project[]>;
   registerProject(command: RegisterProjectCommand): Promise<Project>;
+  onboardWorkspace(request: OnboardingRequest): Promise<OnboardingReport>;
+  pickWorkspaceDirectory(): Promise<string | null>;
+  onOnboardingProgress(
+    handler: (event: OnboardingProgressEvent) => void,
+  ): Promise<() => void>;
   changeProjectPhase(
     projectId: string,
     nextPhase: ProjectPhase,

@@ -1,6 +1,7 @@
 pub mod appearance;
 pub mod improvement;
 pub mod kanban;
+pub mod onboarding;
 pub mod orchestrator;
 pub mod portfolio;
 pub mod ports;
