@@ -61,9 +61,56 @@ impl GatePolicy {
     }
 }
 
+/// How strictly a finished session must be verified before its task may close.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompletionRule {
+    /// Manual flow: a missing gate still closes the task (legacy behaviour).
+    AllowUnverified,
+    /// God Mode: only a passing gate in a Git repository closes the task.
+    RequireVerifiedGate,
+}
+
+/// What to do with a task after its gate evaluation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompletionVerdict {
+    Close,
+    HumanReview,
+    KeepOpen,
+}
+
+impl CompletionRule {
+    pub fn judge(self, verdict: GateVerdict, is_git_repository: bool) -> CompletionVerdict {
+        match (self, verdict) {
+            (_, GateVerdict::Failed) => CompletionVerdict::KeepOpen,
+            (Self::AllowUnverified, _) => CompletionVerdict::Close,
+            (Self::RequireVerifiedGate, GateVerdict::Passed) if is_git_repository => {
+                CompletionVerdict::Close
+            }
+            (Self::RequireVerifiedGate, _) => CompletionVerdict::HumanReview,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn completion_rule_requires_a_green_gate_in_git_repositories_for_god_mode() {
+        use CompletionVerdict::*;
+        let lenient = CompletionRule::AllowUnverified;
+        assert_eq!(lenient.judge(GateVerdict::Passed, false), Close);
+        assert_eq!(lenient.judge(GateVerdict::NotConfigured, true), Close);
+        assert_eq!(lenient.judge(GateVerdict::Failed, true), KeepOpen);
+
+        let strict = CompletionRule::RequireVerifiedGate;
+        assert_eq!(strict.judge(GateVerdict::Passed, true), Close);
+        assert_eq!(strict.judge(GateVerdict::Passed, false), HumanReview);
+        assert_eq!(strict.judge(GateVerdict::NotConfigured, true), HumanReview);
+        assert_eq!(strict.judge(GateVerdict::Failed, true), KeepOpen);
+    }
 
     #[test]
     fn evaluates_passed_failed_and_unconfigured_gates() {

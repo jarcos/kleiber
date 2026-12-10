@@ -239,4 +239,43 @@ describe("TauriSystemAdapter", () => {
     expect(unlisten).toBe(stop);
   });
 
+
+  it("invokes the God Mode commands and subscribes to status changes", async () => {
+    const call = vi.fn().mockResolvedValue({});
+    const unlisten = vi.fn();
+    const snapshot = {
+      status: "running",
+      enabled: true,
+      max_concurrent: 2,
+      in_flight: [],
+      idle_reason: null,
+    };
+    const subscribe = vi.fn().mockImplementation(async (_event, cb) => {
+      cb(snapshot);
+      return unlisten;
+    });
+    const adapter = new TauriSystemAdapter(call, subscribe);
+
+    await adapter.getGodModeOverview();
+    await adapter.setGodModeEnabled(true);
+    await adapter.setGodModeLimit(3);
+    await adapter.stopAllGodMode();
+    await adapter.answerInputRequest("input-t1-1", "Use SQLite");
+    await adapter.setProjectGodModeExcluded("p1", true);
+    expect(call.mock.calls).toEqual([
+      ["cmd_god_mode_overview"],
+      ["cmd_set_god_mode_enabled", { enabled: true }],
+      ["cmd_set_god_mode_limit", { limit: 3 }],
+      ["cmd_god_mode_stop_all"],
+      ["cmd_answer_input_request", { requestId: "input-t1-1", answer: "Use SQLite" }],
+      ["cmd_set_project_god_mode_excluded", { projectId: "p1", excluded: true }],
+    ]);
+
+    const handler = vi.fn();
+    const stop = await adapter.onGodModeChanged(handler);
+    expect(subscribe).toHaveBeenCalledWith("god-mode-changed", expect.any(Function));
+    expect(handler).toHaveBeenCalledWith(snapshot);
+    stop();
+    expect(unlisten).toHaveBeenCalled();
+  });
 });

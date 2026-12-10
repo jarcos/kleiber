@@ -75,6 +75,8 @@ fn lenient_theme<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ThemeMode
 pub struct LocalConfig {
     #[serde(default = "default_data_dir")]
     pub data_dir: String,
+    #[serde(default)]
+    pub default_workspaces_dir: Option<String>,
     #[serde(default, deserialize_with = "lenient_theme")]
     pub theme: ThemeMode,
     /// Its `ui.theme_mode` mirrors `theme`, which stays authoritative.
@@ -96,6 +98,13 @@ pub struct LocalConfig {
     pub ntfy_topic: Option<String>,
     #[serde(default = "default_ntfy_server")]
     pub ntfy_server: String,
+    /// Global limit of simultaneous sessions while God Mode runs (manual sessions count).
+    #[serde(default = "default_god_mode_max_concurrent")]
+    pub god_mode_max_concurrent: usize,
+}
+
+fn default_god_mode_max_concurrent() -> usize {
+    crate::domain::god_mode::DEFAULT_MAX_CONCURRENT_SESSIONS
 }
 
 fn default_ntfy_server() -> String {
@@ -133,6 +142,7 @@ impl Default for LocalConfig {
     fn default() -> Self {
         Self {
             data_dir: default_data_dir(),
+            default_workspaces_dir: None,
             theme: ThemeMode::default(),
             appearance: AppearanceSettings::default(),
             preferred_terminal: default_preferred_terminal(),
@@ -143,6 +153,7 @@ impl Default for LocalConfig {
             use_rtk: default_rtk_enabled(),
             ntfy_topic: None,
             ntfy_server: default_ntfy_server(),
+            god_mode_max_concurrent: default_god_mode_max_concurrent(),
         }
     }
 }
@@ -212,6 +223,11 @@ impl LocalConfig {
     pub fn ephemeral_mcp_dir(&self) -> PathBuf {
         expand_user_path(&self.data_dir).join("tmp-mcp")
     }
+
+    /// Root of isolated task worktrees: `~/.kleiber/worktrees/<project-id>/<task-id>`.
+    pub fn worktrees_dir(&self) -> PathBuf {
+        expand_user_path(&self.data_dir).join("worktrees")
+    }
 }
 
 #[cfg(test)]
@@ -228,6 +244,8 @@ mod tests {
         assert!(cfg.database_path().ends_with("kleiber.db"));
         assert!(cfg.logs_dir().ends_with("logs"));
         assert!(cfg.ephemeral_mcp_dir().ends_with("tmp-mcp"));
+        assert!(cfg.worktrees_dir().ends_with("worktrees"));
+        assert_eq!(cfg.god_mode_max_concurrent, 2);
     }
 
     #[test]
@@ -238,11 +256,12 @@ mod tests {
         let file = dir.join("config.json");
         fs::write(
             &file,
-            r#"{"dataDir":"~/.kleiber-test","maxPrioritizedProjects":2,"useRtk":false}"#,
+            r#"{"dataDir":"~/.kleiber-test","defaultWorkspacesDir":"~/Sites","maxPrioritizedProjects":2,"useRtk":false}"#,
         )
         .unwrap();
 
         let cfg = LocalConfig::load_from(&file);
+        assert_eq!(cfg.default_workspaces_dir.as_deref(), Some("~/Sites"));
         assert_eq!(cfg.max_prioritized_projects, 2);
         assert!(!cfg.use_rtk);
         assert_eq!(cfg.theme, ThemeMode::Dark);

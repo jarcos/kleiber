@@ -252,4 +252,51 @@ describe("NewWorkspaceModal", () => {
       }),
     );
   });
+
+  it("suggests target path using existing portfolio directory or configured defaultWorkspacesDir", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <NewWorkspaceModal
+        projects={[
+          {
+            id: "p1",
+            name: "Existing App",
+            relative_path: "~/Sites/existing-app",
+            kind: "git_repository",
+            phase: "prioritized",
+          },
+        ]}
+        onOnboard={vi.fn().mockResolvedValue(sampleReport())}
+        onPickDirectory={vi.fn().mockResolvedValue(null)}
+        onSubscribeProgress={vi.fn().mockResolvedValue(vi.fn())}
+        onOpenProject={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await user.type(
+      screen.getByLabelText("Git repository URL"),
+      "https://github.com/org/Backoffice",
+    );
+    expect(screen.getByLabelText("Target local path")).toHaveValue(
+      "~/Sites/backoffice",
+    );
+
+    rerender(
+      <NewWorkspaceModal
+        defaultWorkspacesDir="~/Code"
+        onOnboard={vi.fn().mockResolvedValue(sampleReport())}
+        onPickDirectory={vi.fn().mockResolvedValue(null)}
+        onSubscribeProgress={vi.fn().mockResolvedValue(vi.fn())}
+        onOpenProject={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    const urlInput = screen.getByLabelText("Git repository URL");
+    await user.clear(urlInput);
+    await user.type(urlInput, "https://github.com/org/Portal");
+    expect(screen.getByLabelText("Target local path")).toHaveValue(
+      "~/Code/portal",
+    );
+  });
 });

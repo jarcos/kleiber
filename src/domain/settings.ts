@@ -59,6 +59,7 @@ export interface McpServerSpec {
 
 export interface AppSettings {
   dataDir: string;
+  defaultWorkspacesDir?: string | null;
   theme: ThemeMode;
   preferredTerminal: PreferredTerminal;
   maxPrioritizedProjects: number;

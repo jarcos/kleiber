@@ -273,6 +273,7 @@ mod tests {
             finished_at_unix: Some(150),
             exit_code: Some(1),
             output_summary: "clippy failed".into(),
+            worktree_path: None,
         }
     }
 

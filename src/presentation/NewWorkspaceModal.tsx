@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import {
   deriveFolderNameFromPath,
   deriveRepoNameFromUrl,
+  inferDefaultWorkspacesDir,
   slugifyFolderName,
   suggestTargetPath,
   validateOnboardingForm,
@@ -14,6 +15,7 @@ import {
   phaseLabel,
   PROJECT_PHASES,
   projectKindLabel,
+  type Project,
   type ProjectKind,
   type ProjectPhase,
 } from "../domain/portfolio";
@@ -21,6 +23,8 @@ import { extractErrorMessage } from "../domain/session";
 import { Spinner } from "./Spinner";
 
 interface NewWorkspaceModalProps {
+  projects?: Project[];
+  defaultWorkspacesDir?: string | null;
   onOnboard: (request: OnboardingRequest) => Promise<OnboardingReport>;
   onPickDirectory: () => Promise<string | null>;
   onSubscribeProgress: (
@@ -49,6 +53,8 @@ const MODE_TABS: { id: OnboardingMode; label: string; hint: string }[] = [
 ];
 
 export function NewWorkspaceModal({
+  projects = [],
+  defaultWorkspacesDir = null,
   onOnboard,
   onPickDirectory,
   onSubscribeProgress,
@@ -106,6 +112,14 @@ export function NewWorkspaceModal({
     setFormError(null);
   }
 
+  const activeKind: ProjectKind =
+    mode === "local_new" ? newKind : "git_repository";
+  const defaultBaseDir = inferDefaultWorkspacesDir(
+    projects,
+    activeKind,
+    defaultWorkspacesDir,
+  );
+
   function handleRepositoryUrlChange(nextUrl: string) {
     setRepositoryUrl(nextUrl);
     setFormError(null);
@@ -115,7 +129,7 @@ export function NewWorkspaceModal({
         setName(derived);
       }
       if (!pathTouched) {
-        setTargetPath(suggestTargetPath(derived));
+        setTargetPath(suggestTargetPath(derived, defaultBaseDir));
       }
     }
   }
@@ -125,7 +139,7 @@ export function NewWorkspaceModal({
     setNameTouched(nextName.trim().length > 0);
     setFormError(null);
     if (mode === "local_new" && !pathTouched && nextName.trim()) {
-      setTargetPath(suggestTargetPath(nextName));
+      setTargetPath(suggestTargetPath(nextName, defaultBaseDir));
     }
   }
 
@@ -451,7 +465,7 @@ export function NewWorkspaceModal({
                   aria-label="Target local path"
                   type="text"
                   disabled={submitting}
-                  placeholder="~/Projects/my-app"
+                  placeholder={`${defaultBaseDir}/my-app`}
                   value={targetPath}
                   onChange={(e) => handleTargetPathChange(e.target.value)}
                   className="kleiber-mono flex-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-3 py-2 text-ui-12 text-[var(--ink-primary)] placeholder-[var(--ink-ghost)] focus:border-[var(--border-hover)] focus:outline-none disabled:opacity-60"
@@ -499,9 +513,18 @@ export function NewWorkspaceModal({
                       aria-label="Workspace kind"
                       disabled={submitting}
                       value={newKind}
-                      onChange={(e) =>
-                        setNewKind(e.target.value as ProjectKind)
-                      }
+                      onChange={(e) => {
+                        const nextKind = e.target.value as ProjectKind;
+                        setNewKind(nextKind);
+                        if (!pathTouched && name.trim()) {
+                          const nextBase = inferDefaultWorkspacesDir(
+                            projects,
+                            nextKind,
+                            defaultWorkspacesDir,
+                          );
+                          setTargetPath(suggestTargetPath(name, nextBase));
+                        }
+                      }}
                       className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-2 text-ui-12 text-[var(--ink-secondary)]"
                     >
                       <option value="git_repository">

@@ -6,6 +6,7 @@ use crate::domain::session::{ExecutionMode, SessionStatus};
 use crate::infrastructure::agents::executor::{
     format_command_preview, ProcessExecutor, SystemProcessExecutor,
 };
+use crate::infrastructure::agents::process_registry::SESSION_ID_ENV;
 use crate::infrastructure::agents::tmux::wrap_in_tmux_command;
 
 /// Reference adapter for Google Antigravity CLI (`agy`).
@@ -61,7 +62,7 @@ impl AgentRunner for AgyCliAdapter {
         Ok(AgentCommandSpec {
             program,
             args,
-            env: vec![],
+            env: vec![(SESSION_ID_ENV.to_string(), request.session_id.clone())],
             working_dir: request.working_dir.clone(),
             command_preview,
         })
@@ -203,5 +204,26 @@ mod tests {
             failing.launch_session(&orch).unwrap().status,
             SessionStatus::Failed
         );
+    }
+    #[test]
+    fn tags_the_agent_process_with_its_session_id_without_cluttering_the_preview() {
+        let adapter = AgyCliAdapter::new();
+        let spec = adapter
+            .build_command(&sample_request(ExecutionMode::Orchestrator))
+            .unwrap();
+        let tagged = spec
+            .env
+            .iter()
+            .find(|(k, _)| k == crate::infrastructure::agents::process_registry::SESSION_ID_ENV)
+            .map(|(_, v)| v.clone());
+        assert_eq!(
+            tagged.as_deref(),
+            Some(
+                sample_request(ExecutionMode::Orchestrator)
+                    .session_id
+                    .as_str()
+            )
+        );
+        assert!(!spec.command_preview.contains("KLEIBER_SESSION_ID"));
     }
 }

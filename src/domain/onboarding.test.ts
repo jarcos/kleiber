@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
+import type { Project } from "./portfolio";
 import {
   deriveFolderNameFromPath,
   deriveRepoNameFromUrl,
+  extractParentDirectory,
+  inferDefaultWorkspacesDir,
   slugifyFolderName,
   suggestTargetPath,
   validateGitRepositoryUrl,
@@ -97,5 +100,63 @@ describe("onboarding domain helpers", () => {
         repositoryUrl: "",
       }),
     ).toMatch(/path/i);
+  });
+
+  it("infers default workspaces directory from settings or existing portfolio by kind", () => {
+    const portfolio: Project[] = [
+      {
+        id: "p1",
+        name: "App A",
+        relative_path: "~/Sites/app-a",
+        kind: "git_repository",
+        phase: "prioritized",
+      },
+      {
+        id: "p2",
+        name: "App B",
+        relative_path: "~/Sites/app-b/",
+        kind: "git_repository",
+        phase: "active",
+      },
+      {
+        id: "p3",
+        name: "Study Notes",
+        relative_path: "~/Docs/Notes/study",
+        kind: "non_code_workspace",
+        phase: "queue",
+      },
+    ];
+
+    expect(extractParentDirectory("~/Sites/app-a/")).toBe("~/Sites");
+    expect(extractParentDirectory("~/Docs/Notes/study")).toBe("~/Docs/Notes");
+    expect(extractParentDirectory("bare")).toBeNull();
+    expect(extractParentDirectory("/")).toBeNull();
+
+    // Explicit setting always takes precedence.
+    expect(
+      inferDefaultWorkspacesDir(portfolio, "git_repository", " ~/Code/ "),
+    ).toBe("~/Code");
+
+    // Without explicit setting, infers most common parent for the requested kind.
+    expect(inferDefaultWorkspacesDir(portfolio, "git_repository", null)).toBe(
+      "~/Sites",
+    );
+    expect(
+      inferDefaultWorkspacesDir(portfolio, "non_code_workspace", null),
+    ).toBe("~/Docs/Notes");
+
+    // Falls back to any project's parent if none match the requested kind.
+    expect(
+      inferDefaultWorkspacesDir(
+        portfolio.slice(0, 2),
+        "non_code_workspace",
+        null,
+      ),
+    ).toBe("~/Sites");
+
+    // Falls back to ~/Projects when portfolio is empty and setting is unset.
+    expect(inferDefaultWorkspacesDir([], "git_repository", null)).toBe(
+      "~/Projects",
+    );
   });
 });

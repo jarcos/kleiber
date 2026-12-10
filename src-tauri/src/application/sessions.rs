@@ -6,16 +6,18 @@ use serde::{Deserialize, Serialize};
 use crate::application::kanban::read_project_memory;
 use crate::application::ports::{
     MemoryStore, ProjectRepository, RunnerResolver, SessionLivenessProbe, SessionLogStore,
-    SessionRepository, SessionRequest, TaskRepository,
+    SessionRepository, SessionRequest, TaskRepository, WorktreeManager,
 };
 use crate::domain::context_pack::{ContextPack, ContextPackBuilder, ContextPackInput};
 use crate::domain::mcp::{McpSelection, McpServerSpec, ZeroBloatMcpSelector};
+use crate::domain::project::ProjectKind;
 use crate::domain::routing::{ModelRecommendation, ProviderProfile, RoutingPolicy};
 use crate::domain::session::{
     detect_rate_limit, ExecutionMode, InputPromptWatcher, SessionConcurrencyPolicy,
     SessionLogEntry, SessionRecord, SessionStatus,
 };
 use crate::domain::task::KanbanStatus;
+use crate::domain::worktree::{worktree_brief_note, WorktreePlan};
 
 /// Runtime binary/profile overrides per provider id (loaded from `~/.kleiber/config.json`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,6 +67,8 @@ pub struct SessionUseCaseContext<'a> {
     pub runtime_settings: &'a [ProviderRuntimeSettings],
     pub mcp_catalog: &'a [McpServerSpec],
     pub rtk_enabled: bool,
+    /// Git worktree isolation for concurrent sessions in one repository (`None` = disabled).
+    pub worktrees: Option<&'a dyn WorktreeManager>,
 }
 
 fn now_unix() -> u64 {
@@ -197,11 +201,55 @@ pub fn launch_task_session(
 ) -> Result<SessionRecord, String> {
     let plan = prepare_task_launch(ctx, input)?;
 
-    // Enforce pure domain concurrency invariants (concurrent Conductor tasks allowed;
-    // at most 1 Running session per task; Orchestrator exclusive per project).
+    // Enforce pure domain concurrency invariants: at most 1 Running session per task; in Git
+    // repositories concurrent sessions get isolated worktrees, otherwise Orchestrator runs are
+    // exclusive per project.
+    let project_kind = ctx
+        .projects
+        .find_by_id(&plan.project_id)?
+        .map(|p| p.kind())
+        .unwrap_or(ProjectKind::NonCodeWorkspace);
+    let worktrees = ctx
+        .worktrees
+        .filter(|_| project_kind == ProjectKind::GitRepository);
     let existing = ctx.sessions.list(Some(&plan.project_id))?;
-    SessionConcurrencyPolicy::check_launch(&existing, &plan.project_id, &plan.task_id, plan.mode)
-        .map_err(|e| e.to_string())?;
+    let concurrency = SessionConcurrencyPolicy::check_launch(
+        &existing,
+        &plan.project_id,
+        &plan.task_id,
+        plan.mode,
+        worktrees.is_some(),
+    )
+    .map_err(|e| e.to_string())?;
+
+    let mut context_pack_md = plan.context_pack.prompt_markdown.clone();
+    let mut working_dir = plan.working_dir.clone();
+    let mut worktree_path = None;
+    let mut isolation_notice = None;
+    if let (true, Some(manager)) = (concurrency.isolate_in_worktree, worktrees) {
+        let worktree_plan = WorktreePlan::for_task(&plan.project_id, &plan.task_id);
+        match manager.ensure_worktree(&plan.working_dir, &worktree_plan) {
+            Ok(path) => {
+                context_pack_md.push_str(&format!("\n{}", worktree_brief_note(&worktree_plan)));
+                working_dir = path.clone();
+                worktree_path = Some(path);
+            }
+            Err(worktree_error) => {
+                // Without isolation the shared-tree rules apply again (Orchestrator exclusivity).
+                SessionConcurrencyPolicy::check_launch(
+                    &existing,
+                    &plan.project_id,
+                    &plan.task_id,
+                    plan.mode,
+                    false,
+                )
+                .map_err(|e| format!("{e} (worktree isolation unavailable: {worktree_error})"))?;
+                isolation_notice = Some(format!(
+                    "Worktree isolation unavailable ({worktree_error}); sharing the main working tree."
+                ));
+            }
+        }
+    }
 
     // Move task to InProgress validating dependency invariants before spawning.
     let mut task = ctx
@@ -237,26 +285,38 @@ pub fn launch_task_session(
             timestamp_unix: started_at,
             stream: "system".to_string(),
             message: format!(
-                "Launching {} ({}) in {:?} mode | MCPs: {:?} (saved ~{} tokens) | rtk: {}",
+                "Launching {} ({}) in {:?} mode | MCPs: {:?} (saved ~{} tokens) | rtk: {} | workspace: {}",
                 plan.recommendation.provider_name,
                 plan.recommendation.model,
                 plan.mode,
                 plan.mcp_selection.selected_servers,
                 plan.mcp_selection.estimated_tokens_saved,
-                plan.rtk_enabled
+                plan.rtk_enabled,
+                worktree_path.as_deref().unwrap_or("main working tree")
             ),
         },
     )?;
+
+    if let Some(notice) = isolation_notice {
+        ctx.logs.append(
+            &session_id,
+            &SessionLogEntry {
+                timestamp_unix: started_at,
+                stream: "system".to_string(),
+                message: notice,
+            },
+        )?;
+    }
 
     let runner = ctx.runners.resolve(&plan.recommendation.provider_kind)?;
     let (provider_binary, provider_config_dir) =
         runtime_for(ctx.runtime_settings, &plan.recommendation.provider_id);
     let request = SessionRequest {
         session_id: session_id.clone(),
-        working_dir: plan.working_dir.clone(),
+        working_dir,
         mode: plan.mode,
         recommendation: plan.recommendation.clone(),
-        context_pack_md: plan.context_pack.prompt_markdown.clone(),
+        context_pack_md,
         allowed_mcps: plan.mcp_selection.selected_servers.clone(),
         rtk_enabled: plan.rtk_enabled,
         provider_binary,
@@ -284,6 +344,7 @@ pub fn launch_task_session(
         finished_at_unix: None,
         exit_code: None,
         output_summary: "Starting session...".to_string(),
+        worktree_path,
     };
     // Persist the Running record before spawning so in-flight Orchestrator runs
     // immediately enforce project exclusivity against concurrent launches.
@@ -727,6 +788,7 @@ mod tests {
             runtime_settings: &runtime,
             mcp_catalog: &mcps,
             rtk_enabled: true,
+            worktrees: None,
         };
 
         let input = LaunchTaskInput {
@@ -799,6 +861,7 @@ mod tests {
             runtime_settings: &[],
             mcp_catalog: &mcps,
             rtk_enabled: false,
+            worktrees: None,
         };
 
         let bad_override = LaunchTaskInput {
@@ -881,6 +944,7 @@ mod tests {
             runtime_settings: &[],
             mcp_catalog: &mcps,
             rtk_enabled: true,
+            worktrees: None,
         };
 
         // Launch two Conductor sessions on different tasks of the same project.
@@ -982,6 +1046,273 @@ mod tests {
         assert!(blocked_cond.unwrap_err().contains("Orchestrator"));
     }
 
+    struct FakeWorktrees(Mutex<Vec<(String, String)>>);
+    impl WorktreeManager for FakeWorktrees {
+        fn ensure_worktree(
+            &self,
+            repo_path: &str,
+            plan: &crate::domain::worktree::WorktreePlan,
+        ) -> Result<String, String> {
+            self.0
+                .lock()
+                .unwrap()
+                .push((repo_path.to_string(), plan.branch.clone()));
+            Ok(format!("/wt/{}", plan.relative_dir))
+        }
+        fn status(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+        ) -> Result<crate::domain::worktree::WorktreeStatus, String> {
+            unreachable!()
+        }
+        fn fast_forward(&self, _: &str, _: &str) -> Result<bool, String> {
+            unreachable!()
+        }
+        fn remove(&self, _: &str, _: &str, _: Option<&str>) -> Result<(), String> {
+            unreachable!()
+        }
+    }
+
+    struct RecordingRunner(Mutex<Vec<SessionRequest>>);
+    impl AgentRunner for RecordingRunner {
+        fn provider_kind(&self) -> ProviderKind {
+            ProviderKind::ClaudeCli
+        }
+        fn build_command(&self, request: &SessionRequest) -> Result<AgentCommandSpec, String> {
+            Ok(AgentCommandSpec {
+                program: "claude".into(),
+                args: vec![],
+                env: vec![],
+                working_dir: request.working_dir.clone(),
+                command_preview: "claude".into(),
+            })
+        }
+        fn launch_session(&self, request: &SessionRequest) -> Result<SessionOutcome, String> {
+            self.0.lock().unwrap().push(request.clone());
+            Ok(SessionOutcome {
+                status: SessionStatus::Running,
+                exit_code: None,
+                tmux_session: Some(format!("kleiber-{}", request.session_id)),
+                output_summary: "live".into(),
+                raw_lines: vec![],
+            })
+        }
+    }
+    struct SingleResolver(RecordingRunner);
+    impl RunnerResolver for SingleResolver {
+        fn resolve(&self, _: &ProviderKind) -> Result<&dyn AgentRunner, String> {
+            Ok(&self.0)
+        }
+    }
+
+    #[test]
+    fn isolates_a_concurrent_session_in_a_git_worktree_and_runs_the_agent_there() {
+        let (projects, tasks, memory, sessions, logs, _resolver, providers, mcps) =
+            setup_fixture(SessionOutcome {
+                status: SessionStatus::Running,
+                exit_code: None,
+                tmux_session: None,
+                output_summary: String::new(),
+                raw_lines: vec![],
+            });
+        let mut second = tasks.find_by_id("t1").unwrap().unwrap().clone();
+        second = Task::new(NewTaskInput {
+            id: "t2".into(),
+            project_id: "p1".into(),
+            external_code: None,
+            title: "Parallel".into(),
+            description: String::new(),
+            status: KanbanStatus::Todo,
+            priority: second.priority(),
+            complexity: TaskComplexity::Light,
+            verification_command: None,
+            depends_on: vec![],
+            blocked_by: None,
+        })
+        .unwrap();
+        tasks.save(&second).unwrap();
+        projects
+            .save(
+                &Project::new(
+                    "notes",
+                    "Notes",
+                    "~/Documents/notes",
+                    ProjectKind::NonCodeWorkspace,
+                    ProjectPhase::Active,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        for id in ["n1", "n2"] {
+            tasks
+                .save(
+                    &Task::new(NewTaskInput {
+                        id: id.into(),
+                        project_id: "notes".into(),
+                        external_code: None,
+                        title: id.into(),
+                        description: String::new(),
+                        status: KanbanStatus::Todo,
+                        priority: TaskPriority::Low,
+                        complexity: TaskComplexity::Light,
+                        verification_command: None,
+                        depends_on: vec![],
+                        blocked_by: None,
+                    })
+                    .unwrap(),
+                )
+                .unwrap();
+        }
+
+        let runner = SingleResolver(RecordingRunner(Mutex::new(vec![])));
+        let worktrees = FakeWorktrees(Mutex::new(vec![]));
+        let ctx = SessionUseCaseContext {
+            projects: &projects,
+            tasks: &tasks,
+            memory: &memory,
+            sessions: &sessions,
+            logs: &logs,
+            runners: &runner,
+            providers: &providers,
+            runtime_settings: &[],
+            mcp_catalog: &mcps,
+            rtk_enabled: false,
+            worktrees: Some(&worktrees),
+        };
+        let launch = |task_id: &str, mode| {
+            launch_task_session(
+                &ctx,
+                &LaunchTaskInput {
+                    task_id: task_id.into(),
+                    mode,
+                    required_capabilities: vec![],
+                    provider_override: None,
+                    initial_message: None,
+                },
+            )
+        };
+
+        // A single session uses the main working tree without worktree overhead.
+        let first = launch("t1", ExecutionMode::Conductor).unwrap();
+        assert_eq!(first.worktree_path, None);
+        assert!(worktrees.0.lock().unwrap().is_empty());
+
+        // A concurrent Orchestrator session no longer collides: it gets its own worktree.
+        let isolated = launch("t2", ExecutionMode::Orchestrator).unwrap();
+        assert_eq!(isolated.worktree_path.as_deref(), Some("/wt/p1/t2"));
+        assert_eq!(
+            worktrees.0.lock().unwrap().as_slice(),
+            &[("~/Projects/kleiber".to_string(), "kleiber/t2".to_string())]
+        );
+        let requests = runner.0 .0.lock().unwrap().clone();
+        assert_eq!(requests[1].working_dir, "/wt/p1/t2");
+        assert!(requests[1].context_pack_md.contains("kleiber/t2"));
+        let logged = read_session_logs(&logs, &isolated.id, 5).unwrap();
+        assert!(logged[0].message.contains("/wt/p1/t2"));
+
+        // Non-code workspaces never use worktrees and keep Orchestrator exclusivity.
+        launch("n1", ExecutionMode::Conductor).unwrap();
+        let err = launch("n2", ExecutionMode::Orchestrator).unwrap_err();
+        assert!(err.contains("Orchestrator"));
+        assert_eq!(worktrees.0.lock().unwrap().len(), 1);
+    }
+
+    struct BrokenWorktrees;
+    impl WorktreeManager for BrokenWorktrees {
+        fn ensure_worktree(
+            &self,
+            _: &str,
+            _: &crate::domain::worktree::WorktreePlan,
+        ) -> Result<String, String> {
+            Err("fatal: not a git repository".into())
+        }
+        fn status(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+        ) -> Result<crate::domain::worktree::WorktreeStatus, String> {
+            unreachable!()
+        }
+        fn fast_forward(&self, _: &str, _: &str) -> Result<bool, String> {
+            unreachable!()
+        }
+        fn remove(&self, _: &str, _: &str, _: Option<&str>) -> Result<(), String> {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn falls_back_to_the_shared_tree_rules_when_a_worktree_cannot_be_created() {
+        let (projects, tasks, memory, sessions, logs, resolver, providers, mcps) =
+            setup_fixture(SessionOutcome {
+                status: SessionStatus::Running,
+                exit_code: None,
+                tmux_session: Some("kleiber-live".into()),
+                output_summary: "live".into(),
+                raw_lines: vec![],
+            });
+        for id in ["t2", "t3"] {
+            tasks
+                .save(
+                    &Task::new(NewTaskInput {
+                        id: id.into(),
+                        project_id: "p1".into(),
+                        external_code: None,
+                        title: id.into(),
+                        description: String::new(),
+                        status: KanbanStatus::Todo,
+                        priority: TaskPriority::Low,
+                        complexity: TaskComplexity::Light,
+                        verification_command: None,
+                        depends_on: vec![],
+                        blocked_by: None,
+                    })
+                    .unwrap(),
+                )
+                .unwrap();
+        }
+        let ctx = SessionUseCaseContext {
+            projects: &projects,
+            tasks: &tasks,
+            memory: &memory,
+            sessions: &sessions,
+            logs: &logs,
+            runners: &resolver,
+            providers: &providers,
+            runtime_settings: &[],
+            mcp_catalog: &mcps,
+            rtk_enabled: false,
+            worktrees: Some(&BrokenWorktrees),
+        };
+        let launch = |task_id: &str, mode| {
+            launch_task_session(
+                &ctx,
+                &LaunchTaskInput {
+                    task_id: task_id.into(),
+                    mode,
+                    required_capabilities: vec![],
+                    provider_override: None,
+                    initial_message: None,
+                },
+            )
+        };
+        launch("t1", ExecutionMode::Conductor).unwrap();
+        // Conductor sessions may still share the tree, with the reason logged.
+        let shared = launch("t2", ExecutionMode::Conductor).unwrap();
+        assert_eq!(shared.worktree_path, None);
+        let logged = read_session_logs(&logs, &shared.id, 5).unwrap();
+        assert!(logged
+            .iter()
+            .any(|e| e.message.contains("not a git repository")));
+        // Orchestrator exclusivity applies again without isolation.
+        let err = launch("t3", ExecutionMode::Orchestrator).unwrap_err();
+        assert!(err.contains("Orchestrator"));
+        assert!(err.contains("not a git repository"));
+    }
+
     #[test]
     fn detached_session_tracker_emits_needs_input_and_exit_only_for_detached_sessions() {
         let (_projects, _tasks, _memory, sessions, _logs, _resolver, _providers, _mcps) =
@@ -1014,6 +1345,7 @@ mod tests {
             finished_at_unix: None,
             exit_code: None,
             output_summary: String::new(),
+            worktree_path: None,
         };
 
         sessions

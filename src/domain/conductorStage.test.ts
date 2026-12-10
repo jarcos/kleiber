@@ -4,6 +4,7 @@ import {
   buildSharedWorkspaceNotice,
   buildTaskRowPresentation,
   filterTasksForScope,
+  isWideScope,
   partitionProjects,
   splitNowAndDone,
 } from "./conductorStage";
@@ -148,6 +149,10 @@ describe("conductorStage pure domain helpers", () => {
     expect(filterTasksForScope(tasks, { kind: "decisions" })).toHaveLength(1);
     expect(filterTasksForScope(tasks, { kind: "ready" })).toHaveLength(2);
     expect(filterTasksForScope(tasks, { kind: "insights" })).toHaveLength(0);
+    expect(filterTasksForScope(tasks, { kind: "god_mode" })).toHaveLength(0);
+    expect(isWideScope({ kind: "god_mode" })).toBe(true);
+    expect(isWideScope({ kind: "insights" })).toBe(true);
+    expect(isWideScope({ kind: "ready" })).toBe(false);
 
     const { now, done } = splitNowAndDone(tasks);
     expect(done).toHaveLength(1);
@@ -295,31 +300,41 @@ describe("conductorStage pure domain helpers", () => {
     expect(tabs[0]!.state).toBe("live");
   });
 
-  it("builds a non-blocking shared working-tree notice when sibling sessions run in the project", () => {
+  it("tells the user a concurrent session in a git repository gets its own worktree", () => {
     // No notice when the only running session is the selected task itself.
     expect(buildSharedWorkspaceNotice(projects[0]!, "t2", sessions)).toBeNull();
     // No notice when project or taskId is missing.
     expect(buildSharedWorkspaceNotice(null, "t1", sessions)).toBeNull();
 
-    // Non-blocking notice when viewing another task in a project with 1 running Conductor session.
     const notice = buildSharedWorkspaceNotice(projects[0]!, "t3", sessions);
     expect(notice).not.toBeNull();
     expect(notice!.activeCount).toBe(1);
+    expect(notice!.isolatedWorktree).toBe(true);
     expect(notice!.hasOrchestratorRunning).toBe(false);
     expect(notice!.message).toContain("Kona Coach");
+    expect(notice!.message).toContain("kleiber/t3");
+
+    // Even next to an Orchestrator session, git repositories isolate instead of blocking.
+    const orchSessions: SessionRecord[] = [
+      { ...sessions[0]!, id: "s-orch", mode: "orchestrator", tmux_session: null },
+    ];
+    const isolated = buildSharedWorkspaceNotice(projects[0]!, "t3", orchSessions);
+    expect(isolated!.isolatedWorktree).toBe(true);
+    expect(isolated!.hasOrchestratorRunning).toBe(false);
+  });
+
+  it("keeps the shared-tree warnings for non-code workspaces", () => {
+    const uocSessions: SessionRecord[] = [
+      { ...sessions[0]!, id: "s-uoc", project_id: "uoc", task_id: "u1" },
+    ];
+    const notice = buildSharedWorkspaceNotice(projects[1]!, "u2", uocSessions);
+    expect(notice!.isolatedWorktree).toBe(false);
+    expect(notice!.hasOrchestratorRunning).toBe(false);
     expect(notice!.message).toContain("overwrite");
 
-    // Distinct exclusivity notice when an Orchestrator session is running in the project.
-    const orchSessions: SessionRecord[] = [
-      {
-        ...sessions[0]!,
-        id: "s-orch",
-        mode: "orchestrator",
-        tmux_session: null,
-      },
-    ];
-    const orchNotice = buildSharedWorkspaceNotice(projects[0]!, "t3", orchSessions);
-    expect(orchNotice).not.toBeNull();
+    const orchNotice = buildSharedWorkspaceNotice(projects[1]!, "u2", [
+      { ...uocSessions[0]!, mode: "orchestrator", tmux_session: null },
+    ]);
     expect(orchNotice!.hasOrchestratorRunning).toBe(true);
     expect(orchNotice!.message).toContain("Orchestrator");
   });

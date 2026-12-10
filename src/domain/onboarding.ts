@@ -148,6 +148,51 @@ export function slugifyFolderName(name: string): string {
   return slug || "workspace";
 }
 
+export function extractParentDirectory(raw: string): string | null {
+  const trimmed = raw.trim().replace(/[/\\]+$/, "");
+  if (!trimmed) return null;
+  const lastSlash = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  if (lastSlash <= 0) return null;
+  const parent = trimmed.slice(0, lastSlash).trim();
+  return parent || null;
+}
+
+function mostFrequentParent(projects: Project[]): string | null {
+  const counts = new Map<string, number>();
+  for (const project of projects) {
+    const parent = extractParentDirectory(project.relative_path);
+    if (!parent) continue;
+    counts.set(parent, (counts.get(parent) ?? 0) + 1);
+  }
+  let best: string | null = null;
+  let bestCount = 0;
+  for (const [dir, count] of counts.entries()) {
+    if (count > bestCount) {
+      best = dir;
+      bestCount = count;
+    }
+  }
+  return best;
+}
+
+export function inferDefaultWorkspacesDir(
+  projects: Project[],
+  targetKind: ProjectKind,
+  configuredDir?: string | null,
+): string {
+  const explicit = configuredDir?.trim().replace(/[/\\]+$/, "");
+  if (explicit) {
+    return explicit;
+  }
+  const byKind = mostFrequentParent(
+    projects.filter((p) => p.kind === targetKind),
+  );
+  if (byKind) {
+    return byKind;
+  }
+  return mostFrequentParent(projects) ?? "~/Projects";
+}
+
 export function suggestTargetPath(
   name: string,
   baseDir = "~/Projects",

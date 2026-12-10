@@ -106,10 +106,17 @@ describe("SettingsModal tabs", () => {
       screen.getByLabelText("Preferred external terminal"),
       "warp",
     );
+    await t.user.type(
+      screen.getByLabelText("Default workspaces folder"),
+      "~/Sites",
+    );
     await t.user.click(t.tab("Updates"));
     await t.user.click(screen.getByRole("button", { name: "Save Settings" }));
     expect(t.onSave).toHaveBeenCalledWith(
-      expect.objectContaining({ preferredTerminal: "warp" }),
+      expect.objectContaining({
+        preferredTerminal: "warp",
+        defaultWorkspacesDir: "~/Sites",
+      }),
     );
   });
 });

@@ -1,3 +1,4 @@
+import type { GodModeSnapshot } from "./godMode";
 import type { Project, Task } from "./portfolio";
 import { sessionStatusLabel, type SessionRecord } from "./session";
 
@@ -5,7 +6,8 @@ export type PaletteActionKind =
   | "navigate"
   | "select_project"
   | "start_task"
-  | "inspect_session";
+  | "inspect_session"
+  | "god_mode";
 
 export interface PaletteItem {
   id: string;
@@ -34,6 +36,14 @@ const NAVIGATION_ITEMS: PaletteItem[] = [
     targetId: "ready",
   },
   {
+    id: "nav-god-mode",
+    kind: "navigate",
+    title: "Go to God Mode",
+    subtitle: "Running, queued and waiting autonomous tasks across the portfolio",
+    badge: "God Mode",
+    targetId: "god_mode",
+  },
+  {
     id: "nav-insights",
     kind: "navigate",
     title: "Go to Orchestrator & Insights",
@@ -59,10 +69,38 @@ const NAVIGATION_ITEMS: PaletteItem[] = [
   },
 ];
 
+function buildGodModeItems(godMode: GodModeSnapshot | null): PaletteItem[] {
+  const enabled = godMode?.enabled ?? false;
+  const items: PaletteItem[] = [
+    {
+      id: "god-mode-toggle",
+      kind: "god_mode",
+      title: enabled ? "Turn God Mode off" : "Turn God Mode on",
+      subtitle: enabled
+        ? "Stop new autonomous launches; running tasks finish"
+        : "Run ready tasks across the portfolio unattended",
+      badge: "God Mode",
+      targetId: enabled ? "disable" : "enable",
+    },
+  ];
+  if (enabled || (godMode?.in_flight.length ?? 0) > 0) {
+    items.push({
+      id: "god-mode-stop-all",
+      kind: "god_mode",
+      title: "Stop all God Mode sessions",
+      subtitle: "Kill switch: turn God Mode off and terminate its sessions",
+      badge: "God Mode",
+      targetId: "stop_all",
+    });
+  }
+  return items;
+}
+
 export function buildPaletteItems(
   projects: Project[],
   tasks: Task[],
   sessions: SessionRecord[],
+  godMode: GodModeSnapshot | null = null,
 ): PaletteItem[] {
   const projectMap = new Map(projects.map((p) => [p.id, p.name]));
 
@@ -96,6 +134,7 @@ export function buildPaletteItems(
   }));
 
   return [
+    ...buildGodModeItems(godMode),
     ...NAVIGATION_ITEMS,
     ...projectItems,
     ...taskItems,

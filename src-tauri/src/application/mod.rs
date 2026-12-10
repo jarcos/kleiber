@@ -1,4 +1,5 @@
 pub mod appearance;
+pub mod god_mode;
 pub mod improvement;
 pub mod kanban;
 pub mod onboarding;
@@ -11,3 +12,4 @@ pub mod sessions;
 pub mod system_health;
 pub mod triage;
 pub mod verification;
+pub mod worktrees;

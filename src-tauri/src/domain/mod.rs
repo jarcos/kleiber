@@ -1,6 +1,7 @@
 pub mod appearance;
 pub mod context_pack;
 pub mod gate;
+pub mod god_mode;
 pub mod handoff;
 pub mod mcp;
 pub mod memory;
@@ -15,3 +16,4 @@ pub mod skills;
 pub mod task;
 pub mod telemetry;
 pub mod triage;
+pub mod worktree;

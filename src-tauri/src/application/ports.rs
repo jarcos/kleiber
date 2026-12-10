@@ -1,5 +1,6 @@
 use crate::domain::appearance::FontFamily;
 use crate::domain::gate::GateEvaluation;
+use crate::domain::god_mode::InputRequest;
 use crate::domain::memory::WorkspaceSnapshot;
 use crate::domain::project::{Project, ProjectKind};
 use crate::domain::quota::{QuotaReading, QuotaState};
@@ -8,6 +9,7 @@ use crate::domain::routing::{ModelRecommendation, ProviderKind, ProviderProfile}
 use crate::domain::session::{ExecutionMode, SessionLogEntry, SessionRecord, SessionStatus};
 use crate::domain::task::{NewTaskInput, Task};
 use crate::domain::telemetry::{ImprovementProposal, TelemetryRecord};
+use crate::domain::worktree::{WorktreePlan, WorktreeStatus};
 
 /// Narrow port over the operating system's installed fonts (one entry per face or family).
 pub trait SystemFontCatalog: Send + Sync {
@@ -232,4 +234,62 @@ pub trait WorkspaceProvisioner: Send + Sync {
 /// Narrow port for interactively picking a local directory from the OS file dialog.
 pub trait DirectoryPicker: Send + Sync {
     fn pick_directory(&self) -> Result<Option<String>, String>;
+}
+
+/// Narrow port over Git worktrees isolating concurrent sessions in the same repository.
+pub trait WorktreeManager: Send + Sync {
+    /// Creates (or reuses) the worktree for `plan` on its dedicated branch and returns its path.
+    fn ensure_worktree(&self, repo_path: &str, plan: &WorktreePlan) -> Result<String, String>;
+    /// Reports uncommitted changes and commits on `branch` not yet in the main working tree.
+    fn status(
+        &self,
+        repo_path: &str,
+        worktree_path: &str,
+        branch: &str,
+    ) -> Result<WorktreeStatus, String>;
+    /// Fast-forwards the main working tree to `branch`; returns false when that is impossible.
+    fn fast_forward(&self, repo_path: &str, branch: &str) -> Result<bool, String>;
+    /// Removes the worktree and, when given, deletes its branch.
+    fn remove(
+        &self,
+        repo_path: &str,
+        worktree_path: &str,
+        delete_branch: Option<&str>,
+    ) -> Result<(), String>;
+}
+
+/// Narrow persistence port for per-project God Mode preferences.
+pub trait GodModeSettingsRepository: Send + Sync {
+    fn excluded_project_ids(&self) -> Result<Vec<String>, String>;
+    fn set_project_excluded(&self, project_id: &str, excluded: bool) -> Result<(), String>;
+}
+
+/// Narrow persistence port for questions God Mode raised and the human's answers.
+pub trait InputRequestRepository: Send + Sync {
+    fn list_input_requests(&self) -> Result<Vec<InputRequest>, String>;
+    fn find_input_request(&self, id: &str) -> Result<Option<InputRequest>, String>;
+    fn save_input_request(&self, request: &InputRequest) -> Result<(), String>;
+}
+
+/// Narrow port terminating the OS process behind a running autonomous session.
+pub trait SessionTerminator: Send + Sync {
+    /// Returns true when a live process was found and signalled.
+    fn terminate(&self, session_id: &str) -> Result<bool, String>;
+}
+
+/// Narrow clock port so time-dependent use cases stay deterministic under test.
+pub trait Clock: Send + Sync {
+    fn now_unix(&self) -> u64;
+}
+
+/// Real wall clock.
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now_unix(&self) -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+    }
 }

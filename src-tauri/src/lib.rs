@@ -3,6 +3,7 @@ pub mod domain;
 pub mod infrastructure;
 pub mod interfaces;
 
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
@@ -14,8 +15,9 @@ use tauri_plugin_notification::NotificationExt;
 use crate::application::sessions::{DetachedSessionEvent, DetachedSessionTracker};
 use crate::infrastructure::agents::pty::{PtyExitEvent, PtyNeedsInputEvent};
 use crate::infrastructure::config::LocalConfig;
+use crate::infrastructure::notifications::fanout::CallbackNotifier;
 use crate::infrastructure::shell_env;
-use crate::interfaces::commands::AppState;
+use crate::interfaces::commands::{AppState, GOD_MODE_CHANGED_EVENT};
 
 fn focus_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -37,12 +39,53 @@ fn restore_search_path() {
     );
 }
 
+/// God Mode runtime: ticks the scheduler, runs each dispatched task on its own worker thread,
+/// and mirrors the status in the tray menu, tooltip, and a `god-mode-changed` UI event.
+fn spawn_god_mode_scheduler(
+    app_handle: tauri::AppHandle,
+    status_item: MenuItem<tauri::Wry>,
+    tray: tauri::tray::TrayIcon,
+) {
+    thread::spawn(move || {
+        let mut last_headline = String::new();
+        loop {
+            thread::sleep(Duration::from_secs(3));
+            let state = app_handle.state::<AppState>();
+            if state.god_mode_is_enabled() {
+                if let Ok(launches) = state.god_mode_tick() {
+                    for launch in launches {
+                        let worker_handle = app_handle.clone();
+                        thread::spawn(move || {
+                            let worker_state = worker_handle.state::<AppState>();
+                            let _ = worker_state.god_mode_run(&launch);
+                            if let Ok(snapshot) = worker_state.god_mode_snapshot() {
+                                let _ = worker_handle.emit(GOD_MODE_CHANGED_EVENT, &snapshot);
+                            }
+                        });
+                    }
+                }
+            }
+            if let Ok(snapshot) = state.god_mode_snapshot() {
+                let headline = snapshot.headline();
+                if headline != last_headline {
+                    let _ = status_item.set_text(&headline);
+                    let _ = tray.set_tooltip(Some(format!("Kleiber — {headline}")));
+                    let _ = app_handle.emit(GOD_MODE_CHANGED_EVENT, &snapshot);
+                    last_headline = headline;
+                }
+            }
+        }
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     restore_search_path();
     let config = LocalConfig::load_or_default();
     let state =
         AppState::from_config(&config).expect("failed to initialize Kleiber local SQLite database");
+    // Autonomous sessions cannot survive a restart; God Mode itself always starts off.
+    let _ = state.reconcile_on_startup();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
@@ -51,7 +94,19 @@ pub fn run() {
         .setup(|app| {
             let show_item = MenuItem::with_id(app, "show", "Show Kleiber", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit Kleiber", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
+            let god_mode_item =
+                MenuItem::with_id(app, "god_mode_toggle", "God Mode: Off", true, None::<&str>)?;
+            let stop_all_item = MenuItem::with_id(
+                app,
+                "god_mode_stop_all",
+                "Stop All God Mode Sessions",
+                true,
+                None::<&str>,
+            )?;
+            let menu = Menu::with_items(
+                app,
+                &[&show_item, &god_mode_item, &stop_all_item, &quit_item],
+            )?;
 
             let mut builder = TrayIconBuilder::new()
                 .menu(&menu)
@@ -59,6 +114,20 @@ pub fn run() {
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => focus_main_window(app),
                     "quit" => app.exit(0),
+                    "god_mode_toggle" => {
+                        let state = app.state::<AppState>();
+                        let next = !state.god_mode_is_enabled();
+                        if let Ok(snapshot) = state.set_god_mode_enabled(next) {
+                            let _ = app.emit(GOD_MODE_CHANGED_EVENT, &snapshot);
+                        }
+                    }
+                    "god_mode_stop_all" => {
+                        let state = app.state::<AppState>();
+                        let _ = state.god_mode_stop_all();
+                        if let Ok(snapshot) = state.god_mode_snapshot() {
+                            let _ = app.emit(GOD_MODE_CHANGED_EVENT, &snapshot);
+                        }
+                    }
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -75,7 +144,22 @@ pub fn run() {
             if let Some(icon) = app.default_window_icon().cloned() {
                 builder = builder.icon(icon);
             }
-            let _ = builder.build(app)?;
+            let tray = builder.build(app)?;
+
+            let notify_handle = app.handle().clone();
+            app.state::<AppState>()
+                .attach_desktop_notifier(Arc::new(CallbackNotifier::new(Box::new(
+                    move |title, body| {
+                        let _ = notify_handle
+                            .notification()
+                            .builder()
+                            .title(title)
+                            .body(body)
+                            .show();
+                    },
+                ))));
+
+            spawn_god_mode_scheduler(app.handle().clone(), god_mode_item, tray);
 
             let app_handle = app.handle().clone();
             thread::spawn(move || {
@@ -168,6 +252,12 @@ pub fn run() {
             interfaces::commands::cmd_failover_session,
             interfaces::commands::cmd_verify_session_gate,
             interfaces::commands::cmd_run_autonomous_batch,
+            interfaces::commands::cmd_god_mode_overview,
+            interfaces::commands::cmd_set_god_mode_enabled,
+            interfaces::commands::cmd_set_god_mode_limit,
+            interfaces::commands::cmd_god_mode_stop_all,
+            interfaces::commands::cmd_answer_input_request,
+            interfaces::commands::cmd_set_project_god_mode_excluded,
             interfaces::commands::cmd_get_telemetry_overview,
             interfaces::commands::cmd_evaluate_proposals,
             interfaces::commands::cmd_decide_proposal,

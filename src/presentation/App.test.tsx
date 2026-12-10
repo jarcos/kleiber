@@ -2,13 +2,125 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { SystemPort } from "../application/systemPort";
+import type { GodModeOverview } from "../domain/godMode";
 import type { Project, Task } from "../domain/portfolio";
 import type { SessionRecord } from "../domain/session";
 import type { AppSettings } from "../domain/settings";
 import { DEFAULT_APPEARANCE } from "../domain/appearance";
 import { App } from "./App";
 
-function createInMemorySystem(): SystemPort {
+function createGodModeFake() {
+  const overview: GodModeOverview = {
+    snapshot: {
+      status: "off",
+      enabled: false,
+      max_concurrent: 2,
+      in_flight: [],
+      idle_reason: null,
+    },
+    running: [],
+    queued: [
+      {
+        task_id: "t1",
+        project_id: "p1",
+        title: "Fix audio session memory leak",
+        priority: "high",
+        complexity: "deep",
+        age_rank: 0,
+      },
+    ],
+    waiting: [
+      {
+        id: "input-t9-1",
+        task_id: "t9",
+        project_id: "p1",
+        kind: "decision_required",
+        reason: "The agent asked for a decision.",
+        question: "Which storage backend?",
+        answer: null,
+        created_at_unix: 1,
+        answered_at_unix: null,
+      },
+    ],
+    excluded_project_ids: [],
+  };
+  let changed: ((snapshot: GodModeOverview["snapshot"]) => void) | null = null;
+  return {
+    emitChanged: () => changed?.(overview.snapshot),
+    port: {
+      getGodModeOverview: vi.fn().mockImplementation(async () => ({
+        ...overview,
+        snapshot: { ...overview.snapshot },
+      })),
+      setGodModeEnabled: vi.fn().mockImplementation(async (enabled: boolean) => {
+        overview.snapshot.enabled = enabled;
+        overview.snapshot.status = enabled ? "running" : "off";
+        if (enabled) {
+          overview.snapshot.in_flight = [
+            {
+              task_id: "t1",
+              project_id: "p1",
+              task_title: "Fix audio session memory leak",
+              provider_id: "claude-personal",
+              provider_name: "Claude Code (Claude Pro)",
+              model: "opus",
+              started_at_unix: 1,
+              session_id: "sess-god",
+              cancelled: false,
+            },
+          ];
+          overview.running = [
+            {
+              task: overview.snapshot.in_flight[0]!,
+              log_path: "~/.kleiber/logs/sess-god.jsonl",
+            },
+          ];
+          overview.queued = [];
+        }
+        return { ...overview.snapshot };
+      }),
+      setGodModeLimit: vi.fn().mockImplementation(async (limit: number) => {
+        overview.snapshot.max_concurrent = limit;
+        return { ...overview.snapshot };
+      }),
+      stopAllGodMode: vi.fn().mockImplementation(async () => {
+        overview.snapshot = {
+          ...overview.snapshot,
+          status: "off",
+          enabled: false,
+          in_flight: [],
+        };
+        overview.running = [];
+        return { stopped_tasks: ["t1"], terminated_sessions: ["sess-god"] };
+      }),
+      answerInputRequest: vi
+        .fn()
+        .mockImplementation(async (requestId: string, answer: string) => {
+          const request = overview.waiting.find((r) => r.id === requestId)!;
+          overview.waiting = overview.waiting.filter((r) => r.id !== requestId);
+          return { ...request, answer, answered_at_unix: 2 };
+        }),
+      setProjectGodModeExcluded: vi
+        .fn()
+        .mockImplementation(async (projectId: string, excluded: boolean) => {
+          overview.excluded_project_ids = excluded
+            ? [...overview.excluded_project_ids, projectId]
+            : overview.excluded_project_ids.filter((id) => id !== projectId);
+          return [...overview.excluded_project_ids];
+        }),
+      onGodModeChanged: vi.fn().mockImplementation(async (cb) => {
+        changed = cb;
+        return () => {
+          changed = null;
+        };
+      }),
+    },
+  };
+}
+
+function createInMemorySystem(
+  godMode: ReturnType<typeof createGodModeFake> = createGodModeFake(),
+): SystemPort {
   const projects: Project[] = [
     {
       id: "p1",
@@ -599,6 +711,7 @@ function createInMemorySystem(): SystemPort {
         ".agent/skills/kleiber-start-task/SKILL.md",
       ],
     }),
+    ...godMode.port,
   };
 }
 
@@ -1249,7 +1362,7 @@ describe("Kleiber 3-Pane Conductor App", () => {
     await user.click(screen.getByRole("button", { name: /Wire CoreML model/ }));
     expect(
       await screen.findByTestId("shared-working-tree-notice"),
-    ).toHaveTextContent(/share the same working directory/i);
+    ).toHaveTextContent(/isolated git worktree on branch kleiber\/t2/i);
     expect(system.ptyDetach).toHaveBeenCalledWith("kleiber-sess-1");
 
     const startBtn = screen.getByRole("button", { name: "Start Agent" });
@@ -1341,5 +1454,139 @@ describe("Kleiber 3-Pane Conductor App", () => {
       expect(sessions.find((s) => s.id === "sess-1")!.status).toBe("completed");
       expect(sessions.find((s) => s.id === "sess-2")!.status).toBe("running");
     });
+  });
+
+  it("runs God Mode from the header, Cmd+K and its view: toggle, limit, answers, opt-out, log links and stop all", async () => {
+    const godMode = createGodModeFake();
+    const system = createInMemorySystem(godMode);
+    const user = userEvent.setup();
+    render(<App system={system} />);
+
+    const indicator = await screen.findByTestId("god-mode-indicator");
+    expect(indicator).toHaveTextContent("God Mode off");
+
+    // Header indicator opens the God Mode view.
+    await user.click(indicator);
+    expect(
+      await screen.findByRole("region", { name: "Queued God Mode tasks" }),
+    ).toHaveTextContent("Fix audio session memory leak");
+    expect(
+      screen.getByRole("region", { name: "Tasks waiting for input" }),
+    ).toHaveTextContent("Which storage backend?");
+    expect(
+      screen.getByRole("region", { name: "God Mode projects" }),
+    ).toHaveTextContent("results go to human review");
+
+    // Answer a pending question: the task is re-queued.
+    await user.type(
+      screen.getByRole("textbox", { name: "Answer for t9" }),
+      "Use SQLite",
+    );
+    await user.click(screen.getByRole("button", { name: "Answer & Re-queue" }));
+    expect(system.answerInputRequest).toHaveBeenCalledWith(
+      "input-t9-1",
+      "Use SQLite",
+    );
+    expect(
+      await screen.findByText(/t9 is back in the God Mode queue/),
+    ).toBeInTheDocument();
+    expect(await screen.findByText("No questions pending.")).toBeInTheDocument();
+
+    // Per-project opt-out.
+    await user.click(
+      screen.getByRole("checkbox", { name: "Exclude UOC Studies from God Mode" }),
+    );
+    expect(system.setProjectGodModeExcluded).toHaveBeenCalledWith("p2", true);
+    expect(
+      await screen.findByRole("checkbox", {
+        name: "Exclude UOC Studies from God Mode",
+      }),
+    ).toBeChecked();
+    await user.click(
+      screen.getByRole("checkbox", { name: "Exclude UOC Studies from God Mode" }),
+    );
+    expect(await screen.findByText(/UOC Studies is back in God Mode/)).toBeInTheDocument();
+
+    // Concurrency limit.
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "God Mode concurrency limit" }),
+      "3",
+    );
+    expect(system.setGodModeLimit).toHaveBeenCalledWith(3);
+    expect(await screen.findByText(/limit set to 3/)).toBeInTheDocument();
+
+    // Turn it on from Cmd+K; the indicator and running list follow.
+    await user.keyboard("{Meta>}k{/Meta}");
+    await user.type(
+      await screen.findByRole("textbox", { name: "Command Palette search" }),
+      "turn god mode on",
+    );
+    await user.click(await screen.findByText("Turn God Mode on"));
+    expect(system.setGodModeEnabled).toHaveBeenCalledWith(true);
+    await waitFor(() =>
+      expect(screen.getByTestId("god-mode-indicator")).toHaveTextContent(
+        "God Mode 1/3",
+      ),
+    );
+    const running = screen.getByRole("region", { name: "Running God Mode tasks" });
+    expect(running).toHaveTextContent("Claude Code (Claude Pro) (opus)");
+
+    // Backend status events refresh the view.
+    act(() => godMode.emitChanged());
+    await waitFor(() =>
+      expect(system.getGodModeOverview).toHaveBeenCalledTimes(7),
+    );
+
+    // Kill switch from Cmd+K.
+    await user.keyboard("{Meta>}k{/Meta}");
+    await user.type(
+      await screen.findByRole("textbox", { name: "Command Palette search" }),
+      "stop all",
+    );
+    await user.click(await screen.findByText("Stop all God Mode sessions"));
+    expect(system.stopAllGodMode).toHaveBeenCalled();
+    expect(await screen.findByText(/1 session\(s\) terminated/)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByTestId("god-mode-indicator")).toHaveTextContent(
+        "God Mode off",
+      ),
+    );
+
+    // Turning on from the view, then off again, then opening a session log link.
+    await user.click(screen.getByRole("button", { name: "Turn God Mode On" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Turn God Mode Off" }),
+    );
+    expect(system.setGodModeEnabled).toHaveBeenLastCalledWith(false);
+    expect(await screen.findByText(/God Mode is off/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Stop All" }));
+    await user.click(screen.getByRole("button", { name: "Turn God Mode On" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Open session log" }),
+    );
+    // The session log link leaves God Mode for the task's project stage.
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("region", { name: "Running God Mode tasks" }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(
+      (await screen.findAllByText("Fix audio session memory leak")).length,
+    ).toBeGreaterThanOrEqual(1);
+  });
+
+  it("surfaces God Mode action failures without breaking the app", async () => {
+    const godMode = createGodModeFake();
+    godMode.port.setGodModeEnabled.mockRejectedValueOnce("no providers");
+    godMode.port.getGodModeOverview.mockRejectedValueOnce(new Error("boot"));
+    const system = createInMemorySystem(godMode);
+    const user = userEvent.setup();
+    render(<App system={system} />);
+
+    await user.click(await screen.findByTestId("god-mode-indicator"));
+    await user.click(
+      await screen.findByRole("button", { name: "Turn God Mode On" }),
+    );
+    expect(await screen.findByText(/no providers/)).toBeInTheDocument();
   });
 });

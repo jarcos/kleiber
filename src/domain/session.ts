@@ -68,6 +68,8 @@ export interface SessionRecord {
   finished_at_unix: number | null;
   exit_code: number | null;
   output_summary: string;
+  /** Isolated git worktree the session runs in (null = the project's main working tree). */
+  worktree_path?: string | null;
 }
 
 export interface SessionLogEntry {
@@ -103,6 +105,8 @@ export interface VerificationOutcome {
   evaluation: GateEvaluation;
   task_closed: boolean;
   memory_updated: boolean;
+  /** True when the task was handed to a human because no usable verification exists. */
+  needs_human_review?: boolean;
 }
 
 export interface FailoverResult {

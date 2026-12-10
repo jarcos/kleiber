@@ -5,8 +5,10 @@ use std::sync::Mutex;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::application::ports::{
-    ProjectRepository, QuotaRepository, SessionRepository, TaskRepository, TelemetryRepository,
+    GodModeSettingsRepository, InputRequestRepository, ProjectRepository, QuotaRepository,
+    SessionRepository, TaskRepository, TelemetryRepository,
 };
+use crate::domain::god_mode::{InputRequest, NeedsInputKind};
 use crate::domain::project::{Project, ProjectKind, ProjectPhase};
 use crate::domain::quota::QuotaState;
 use crate::domain::routing::{ModelEffort, ProviderKind, TaskComplexity};
@@ -64,6 +66,7 @@ struct RawSessionRow {
     finished_at_unix: Option<u64>,
     exit_code: Option<i32>,
     output_summary: String,
+    worktree_path: Option<String>,
 }
 
 const SELECT_TASKS: &str = "SELECT id, project_id, external_code, title, description, status,
@@ -74,8 +77,13 @@ const SELECT_SESSIONS: &str =
     "SELECT id, project_id, task_id, provider_id, provider_name, provider_kind, model,
             effort, mode, status, allowed_mcps_json, estimated_mcp_tokens_saved, rtk_enabled,
             log_path, tmux_session, command_preview, started_at_unix, finished_at_unix,
-            exit_code, output_summary
+            exit_code, output_summary, worktree_path
      FROM sessions";
+
+const SELECT_INPUT_REQUESTS: &str =
+    "SELECT id, task_id, project_id, kind, reason, question, answer, created_at_unix,
+            answered_at_unix
+     FROM input_requests";
 
 impl SqliteRepository {
     pub fn open_file(path: &Path) -> Result<Self, String> {
@@ -182,6 +190,23 @@ impl SqliteRepository {
                  suggested_change TEXT NOT NULL,
                  status TEXT NOT NULL,
                  created_at_unix INTEGER NOT NULL
+             );
+
+             CREATE TABLE IF NOT EXISTS god_mode_project_settings (
+                 project_id TEXT PRIMARY KEY,
+                 excluded INTEGER NOT NULL DEFAULT 0
+             );
+
+             CREATE TABLE IF NOT EXISTS input_requests (
+                 id TEXT PRIMARY KEY,
+                 task_id TEXT NOT NULL,
+                 project_id TEXT NOT NULL,
+                 kind TEXT NOT NULL,
+                 reason TEXT NOT NULL,
+                 question TEXT NOT NULL,
+                 answer TEXT,
+                 created_at_unix INTEGER NOT NULL,
+                 answered_at_unix INTEGER
              );",
         )
         .map_err(|e| format!("SQLite schema migration failed: {e}"))?;
@@ -191,6 +216,7 @@ impl SqliteRepository {
             "ALTER TABLE provider_quotas ADD COLUMN window_5h_reset_unix INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE provider_quotas ADD COLUMN weekly_pct INTEGER NOT NULL DEFAULT 100",
             "ALTER TABLE provider_quotas ADD COLUMN weekly_reset_unix INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE sessions ADD COLUMN worktree_path TEXT",
         ] {
             let _ = conn.execute(migration, []);
         }
@@ -287,6 +313,7 @@ impl SqliteRepository {
             finished_at_unix: row.get(17)?,
             exit_code: row.get(18)?,
             output_summary: row.get(19)?,
+            worktree_path: row.get(20)?,
         })
     }
 
@@ -318,6 +345,7 @@ impl SqliteRepository {
             finished_at_unix: raw.finished_at_unix,
             exit_code: raw.exit_code,
             output_summary: raw.output_summary,
+            worktree_path: raw.worktree_path,
         })
     }
 
@@ -437,7 +465,7 @@ impl TaskRepository for SqliteRepository {
     fn list_all(&self) -> Result<Vec<Task>, String> {
         let conn = self.conn.lock().unwrap();
         let rows: Vec<RawTaskRow> = conn
-            .prepare(SELECT_TASKS)
+            .prepare(&format!("{SELECT_TASKS} ORDER BY rowid"))
             .and_then(|mut s| s.query_map([], Self::read_task_row)?.collect())
             .map_err(|e| e.to_string())?;
         rows.into_iter().map(Self::to_task).collect()
@@ -445,7 +473,7 @@ impl TaskRepository for SqliteRepository {
 
     fn list_by_project(&self, project_id: &str) -> Result<Vec<Task>, String> {
         let conn = self.conn.lock().unwrap();
-        let query = format!("{SELECT_TASKS} WHERE project_id = ?1");
+        let query = format!("{SELECT_TASKS} WHERE project_id = ?1 ORDER BY rowid");
         let rows: Vec<RawTaskRow> = conn
             .prepare(&query)
             .and_then(|mut s| s.query_map([project_id], Self::read_task_row)?.collect())
@@ -544,10 +572,11 @@ impl SessionRepository for SqliteRepository {
                  id, project_id, task_id, provider_id, provider_name, provider_kind, model,
                  effort, mode, status, allowed_mcps_json, estimated_mcp_tokens_saved, rtk_enabled,
                  log_path, tmux_session, command_preview, started_at_unix, finished_at_unix,
-                 exit_code, output_summary
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
+                 exit_code, output_summary, worktree_path
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
              ON CONFLICT(id) DO UPDATE SET
                  status = excluded.status,
+                 worktree_path = excluded.worktree_path,
                  tmux_session = excluded.tmux_session,
                  finished_at_unix = excluded.finished_at_unix,
                  exit_code = excluded.exit_code,
@@ -573,6 +602,7 @@ impl SessionRepository for SqliteRepository {
                 record.finished_at_unix,
                 record.exit_code,
                 record.output_summary,
+                record.worktree_path,
             ],
         )
         .map(|_| ())
@@ -742,6 +772,103 @@ impl TelemetryRepository for SqliteRepository {
     }
 }
 
+impl SqliteRepository {
+    fn read_input_request_row(row: &Row<'_>) -> rusqlite::Result<(InputRequest, String)> {
+        Ok((
+            InputRequest {
+                id: row.get(0)?,
+                task_id: row.get(1)?,
+                project_id: row.get(2)?,
+                kind: NeedsInputKind::DecisionRequired,
+                reason: row.get(4)?,
+                question: row.get(5)?,
+                answer: row.get(6)?,
+                created_at_unix: row.get(7)?,
+                answered_at_unix: row.get(8)?,
+            },
+            row.get(3)?,
+        ))
+    }
+
+    fn to_input_request(
+        (mut request, kind): (InputRequest, String),
+    ) -> Result<InputRequest, String> {
+        request.kind = Self::decode_enum(&kind)?;
+        Ok(request)
+    }
+}
+
+impl GodModeSettingsRepository for SqliteRepository {
+    fn excluded_project_ids(&self) -> Result<Vec<String>, String> {
+        let conn = self.conn.lock().unwrap();
+        conn.prepare(
+            "SELECT project_id FROM god_mode_project_settings WHERE excluded = 1 ORDER BY project_id",
+        )
+        .and_then(|mut s| s.query_map([], |row| row.get(0))?.collect())
+        .map_err(|e| e.to_string())
+    }
+
+    fn set_project_excluded(&self, project_id: &str, excluded: bool) -> Result<(), String> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO god_mode_project_settings (project_id, excluded) VALUES (?1, ?2)
+             ON CONFLICT(project_id) DO UPDATE SET excluded = excluded.excluded",
+            params![project_id, i64::from(excluded)],
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    }
+}
+
+impl InputRequestRepository for SqliteRepository {
+    fn list_input_requests(&self) -> Result<Vec<InputRequest>, String> {
+        let conn = self.conn.lock().unwrap();
+        let rows: Vec<(InputRequest, String)> = conn
+            .prepare(&format!(
+                "{SELECT_INPUT_REQUESTS} ORDER BY created_at_unix, rowid"
+            ))
+            .and_then(|mut s| s.query_map([], Self::read_input_request_row)?.collect())
+            .map_err(|e| e.to_string())?;
+        rows.into_iter().map(Self::to_input_request).collect()
+    }
+
+    fn find_input_request(&self, id: &str) -> Result<Option<InputRequest>, String> {
+        let conn = self.conn.lock().unwrap();
+        let row = conn
+            .prepare(&format!("{SELECT_INPUT_REQUESTS} WHERE id = ?1"))
+            .and_then(|mut s| s.query_row([id], Self::read_input_request_row).optional())
+            .map_err(|e| e.to_string())?;
+        row.map(Self::to_input_request).transpose()
+    }
+
+    fn save_input_request(&self, request: &InputRequest) -> Result<(), String> {
+        let conn = self.conn.lock().unwrap();
+        let kind = Self::encode_enum(&request.kind)?;
+        conn.execute(
+            "INSERT INTO input_requests (
+                 id, task_id, project_id, kind, reason, question, answer, created_at_unix,
+                 answered_at_unix
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT(id) DO UPDATE SET
+                 answer = excluded.answer,
+                 answered_at_unix = excluded.answered_at_unix",
+            params![
+                request.id,
+                request.task_id,
+                request.project_id,
+                kind,
+                request.reason,
+                request.question,
+                request.answer,
+                request.created_at_unix,
+                request.answered_at_unix,
+            ],
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -822,6 +949,7 @@ mod tests {
             finished_at_unix: None,
             exit_code: None,
             output_summary: "Active".into(),
+            worktree_path: None,
         };
         SessionRepository::save(&repo, &session).unwrap();
         assert_eq!(SessionRepository::list(&repo, None).unwrap().len(), 1);
@@ -936,6 +1064,161 @@ mod tests {
             .unwrap();
         assert_eq!(migrated.window_5h_pct, 100);
         assert_eq!(migrated.weekly_pct, 100);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+    #[test]
+    fn persists_god_mode_settings_input_requests_worktrees_and_task_age_order() {
+        use crate::domain::god_mode::{InputRequest, NeedsInputKind};
+
+        let repo = SqliteRepository::in_memory().unwrap();
+        let project = Project::new(
+            "p1",
+            "Demo",
+            "~/Projects/demo",
+            ProjectKind::GitRepository,
+            ProjectPhase::Active,
+        )
+        .unwrap();
+        ProjectRepository::save(&repo, &project).unwrap();
+
+        // Tasks are listed oldest first, even after an older task is updated.
+        for id in ["t-old", "t-new"] {
+            TaskRepository::save(
+                &repo,
+                &Task::new(NewTaskInput {
+                    id: id.into(),
+                    project_id: "p1".into(),
+                    external_code: None,
+                    title: id.into(),
+                    description: String::new(),
+                    status: KanbanStatus::Todo,
+                    priority: TaskPriority::Medium,
+                    complexity: TaskComplexity::Light,
+                    verification_command: None,
+                    depends_on: vec![],
+                    blocked_by: None,
+                })
+                .unwrap(),
+            )
+            .unwrap();
+        }
+        let mut old = TaskRepository::find_by_id(&repo, "t-old").unwrap().unwrap();
+        old.block("Needs input").unwrap();
+        TaskRepository::save(&repo, &old).unwrap();
+        let order: Vec<String> = TaskRepository::list_all(&repo)
+            .unwrap()
+            .iter()
+            .map(|t| t.id().to_string())
+            .collect();
+        assert_eq!(order, vec!["t-old", "t-new"]);
+        let by_project: Vec<String> = TaskRepository::list_by_project(&repo, "p1")
+            .unwrap()
+            .iter()
+            .map(|t| t.id().to_string())
+            .collect();
+        assert_eq!(by_project, order);
+
+        // Per-project God Mode opt-out.
+        assert!(GodModeSettingsRepository::excluded_project_ids(&repo)
+            .unwrap()
+            .is_empty());
+        repo.set_project_excluded("p1", true).unwrap();
+        repo.set_project_excluded("p1", true).unwrap();
+        assert_eq!(
+            GodModeSettingsRepository::excluded_project_ids(&repo).unwrap(),
+            vec!["p1".to_string()]
+        );
+        repo.set_project_excluded("p1", false).unwrap();
+        assert!(GodModeSettingsRepository::excluded_project_ids(&repo)
+            .unwrap()
+            .is_empty());
+
+        // Input requests round-trip, including the answer.
+        let mut request = InputRequest::open(
+            "t-old",
+            "p1",
+            NeedsInputKind::CredentialRequired,
+            "Credential required by the agent.",
+            "Stripe test key?",
+            100,
+        )
+        .unwrap();
+        repo.save_input_request(&request).unwrap();
+        assert_eq!(
+            repo.find_input_request(&request.id).unwrap(),
+            Some(request.clone())
+        );
+        request.answer("Use the sandbox key", 120).unwrap();
+        repo.save_input_request(&request).unwrap();
+        let all = repo.list_input_requests().unwrap();
+        assert_eq!(all, vec![request]);
+        assert!(repo.find_input_request("missing").unwrap().is_none());
+
+        // Sessions keep their isolated worktree path.
+        let session = SessionRecord {
+            id: "s-wt".into(),
+            project_id: "p1".into(),
+            task_id: "t-new".into(),
+            provider_id: "claude-personal".into(),
+            provider_name: "Claude Code".into(),
+            provider_kind: ProviderKind::ClaudeCli,
+            model: "sonnet".into(),
+            effort: ModelEffort::Low,
+            mode: ExecutionMode::Orchestrator,
+            status: SessionStatus::Running,
+            allowed_mcps: vec![],
+            estimated_mcp_tokens_saved: 0,
+            rtk_enabled: false,
+            log_path: "s-wt.jsonl".into(),
+            tmux_session: None,
+            command_preview: "claude".into(),
+            started_at_unix: 1,
+            finished_at_unix: None,
+            exit_code: None,
+            output_summary: String::new(),
+            worktree_path: Some("~/.kleiber/worktrees/p1/t-new".into()),
+        };
+        SessionRepository::save(&repo, &session).unwrap();
+        assert_eq!(
+            SessionRepository::find_by_id(&repo, "s-wt")
+                .unwrap()
+                .unwrap()
+                .worktree_path
+                .as_deref(),
+            Some("~/.kleiber/worktrees/p1/t-new")
+        );
+    }
+
+    #[test]
+    fn migrates_legacy_sessions_table_with_a_worktree_path_column() {
+        let path = std::env::temp_dir()
+            .join(format!("kleiber-sqlite-wt-{}", std::process::id()))
+            .join("legacy.db");
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        {
+            let legacy = Connection::open(&path).unwrap();
+            legacy
+                .execute_batch(
+                    "CREATE TABLE sessions (
+                         id TEXT PRIMARY KEY, project_id TEXT NOT NULL, task_id TEXT NOT NULL,
+                         provider_id TEXT NOT NULL, provider_name TEXT NOT NULL,
+                         provider_kind TEXT NOT NULL, model TEXT NOT NULL, effort TEXT NOT NULL,
+                         mode TEXT NOT NULL, status TEXT NOT NULL, allowed_mcps_json TEXT NOT NULL,
+                         estimated_mcp_tokens_saved INTEGER NOT NULL, rtk_enabled INTEGER NOT NULL,
+                         log_path TEXT NOT NULL, tmux_session TEXT, command_preview TEXT NOT NULL,
+                         started_at_unix INTEGER NOT NULL, finished_at_unix INTEGER,
+                         exit_code INTEGER, output_summary TEXT NOT NULL
+                     );
+                     INSERT INTO sessions VALUES ('s1','p1','t1','claude','Claude','claude_cli',
+                         'sonnet','low','conductor','completed','[]',0,1,'s1.jsonl',
+                         NULL,'claude',1,2,0,'done');",
+                )
+                .unwrap();
+        }
+        let repo = SqliteRepository::open_file(&path).unwrap();
+        let migrated = SessionRepository::find_by_id(&repo, "s1").unwrap().unwrap();
+        assert_eq!(migrated.worktree_path, None);
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 }

@@ -479,6 +479,7 @@ mod tests {
             finished_at_unix: None,
             exit_code: None,
             output_summary: "Quota hit".into(),
+            worktree_path: None,
         };
 
         let projects = FakeProjects(vec![project]);
@@ -500,6 +501,7 @@ mod tests {
             runtime_settings: &[],
             mcp_catalog: &mcps,
             rtk_enabled: true,
+            worktrees: None,
         };
 
         let res = failover_session(&ctx, &quota_repo, "s-old").unwrap();
@@ -630,6 +632,7 @@ mod tests {
             finished_at_unix: None,
             exit_code: None,
             output_summary: "Quota hit".into(),
+            worktree_path: None,
         };
         let s2 = SessionRecord {
             id: "s2".into(),
@@ -637,6 +640,7 @@ mod tests {
             tmux_session: Some("kleiber-s2".into()),
             started_at_unix: 110,
             output_summary: "Still running".into(),
+            worktree_path: None,
             ..s1.clone()
         };
 
@@ -659,6 +663,7 @@ mod tests {
             runtime_settings: &[],
             mcp_catalog: &mcps,
             rtk_enabled: true,
+            worktrees: None,
         };
 
         let res = failover_session(&ctx, &quota_repo, "s1").unwrap();

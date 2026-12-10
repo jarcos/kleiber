@@ -340,6 +340,27 @@ export function SettingsModal({
               </section>
 
 
+              <section>
+                <label className="flex flex-col gap-1.5">
+                  <span className="text-ui-11 font-medium uppercase tracking-[0.4px] text-[var(--ink-muted)]">
+                    Default Workspaces Folder (optional)
+                  </span>
+                  <input
+                    type="text"
+                    aria-label="Default workspaces folder"
+                    placeholder="Auto-detected from existing projects (or ~/Projects)"
+                    value={draft.defaultWorkspacesDir ?? ""}
+                    onChange={(e) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        defaultWorkspacesDir: e.target.value.trim() || null,
+                      }))
+                    }
+                    className="kleiber-mono rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1.5 text-ui-11h text-[var(--ink-primary)] placeholder-[var(--ink-ghost)]"
+                  />
+                </label>
+              </section>
+
               <section className="grid gap-3 sm:grid-cols-2">
                 <label className="flex flex-col gap-1 text-ui-12 text-[var(--ink-body)]">
                   <span>Max Prioritized Focus Projects</span>

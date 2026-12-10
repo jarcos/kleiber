@@ -1,9 +1,11 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use crate::application::ports::{AgentRunner, RunnerResolver};
 use crate::domain::routing::ProviderKind;
 use crate::infrastructure::agents::agy_cli::AgyCliAdapter;
 use crate::infrastructure::agents::claude_cli::ClaudeCliAdapter;
+use crate::infrastructure::agents::executor::{ProcessExecutor, SystemProcessExecutor};
 
 /// Extensible provider registry wiring concrete adapters behind `RunnerResolver`.
 /// Ships Claude Code and Antigravity as reference adapters; additional adapters
@@ -14,10 +16,18 @@ pub struct AgentRunnerRegistry {
 
 impl AgentRunnerRegistry {
     pub fn with_reference_adapters(temp_mcp_dir: PathBuf) -> Self {
+        Self::with_executor(temp_mcp_dir, Arc::new(SystemProcessExecutor))
+    }
+
+    /// Wires the reference adapters on a shared executor (e.g. a killable, tracked one).
+    pub fn with_executor(temp_mcp_dir: PathBuf, executor: Arc<dyn ProcessExecutor>) -> Self {
         Self {
             runners: vec![
-                Box::new(ClaudeCliAdapter::new(temp_mcp_dir)),
-                Box::new(AgyCliAdapter::new()),
+                Box::new(ClaudeCliAdapter::with_executor(
+                    executor.clone(),
+                    temp_mcp_dir,
+                )),
+                Box::new(AgyCliAdapter::with_executor(executor)),
             ],
         }
     }

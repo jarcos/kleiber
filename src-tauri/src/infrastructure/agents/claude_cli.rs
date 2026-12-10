@@ -8,6 +8,7 @@ use crate::domain::session::{ExecutionMode, SessionStatus};
 use crate::infrastructure::agents::executor::{
     format_command_preview, ProcessExecutor, SystemProcessExecutor,
 };
+use crate::infrastructure::agents::process_registry::SESSION_ID_ENV;
 use crate::infrastructure::agents::tmux::wrap_in_tmux_command;
 use crate::infrastructure::config::expand_user_path;
 
@@ -97,6 +98,7 @@ impl AgentRunner for ClaudeCliAdapter {
         }
 
         let command_preview = format_command_preview(&env, &program, &args);
+        env.push((SESSION_ID_ENV.to_string(), request.session_id.clone()));
         Ok(AgentCommandSpec {
             program,
             args,
@@ -262,5 +264,26 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn tags_the_agent_process_with_its_session_id_without_cluttering_the_preview() {
+        let adapter = ClaudeCliAdapter::new(std::env::temp_dir().join("kleiber-claude-env-test"));
+        let spec = adapter
+            .build_command(&sample_request(ExecutionMode::Orchestrator))
+            .unwrap();
+        let tagged = spec
+            .env
+            .iter()
+            .find(|(k, _)| k == crate::infrastructure::agents::process_registry::SESSION_ID_ENV)
+            .map(|(_, v)| v.clone());
+        assert_eq!(
+            tagged.as_deref(),
+            Some(
+                sample_request(ExecutionMode::Orchestrator)
+                    .session_id
+                    .as_str()
+            )
+        );
+        assert!(!spec.command_preview.contains("KLEIBER_SESSION_ID"));
     }
 }

@@ -15,6 +15,7 @@ import {
   type LiveSessionTab,
   type SidebarScope,
   type TaskListTab,
+  isWideScope,
 } from "../domain/conductorStage";
 import type { HealthSummary } from "../domain/health";
 import type {
@@ -63,6 +64,11 @@ import { Sidebar } from "./Sidebar";
 import { Spinner, type BusyActionKey } from "./Spinner";
 import { TaskListPane } from "./TaskListPane";
 import { NewTaskModal, WorkspaceDrawer } from "./WorkspaceModals";
+import { GodModeView } from "./GodModeView";
+import {
+  buildGodModeIndicator,
+  type GodModeOverview,
+} from "../domain/godMode";
 import { useAppearance } from "./useAppearance";
 
 interface AppProps {
@@ -76,6 +82,7 @@ export function App({ system }: AppProps) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [telemetry, setTelemetry] = useState<TelemetryOverview | null>(null);
+  const [godMode, setGodMode] = useState<GodModeOverview | null>(null);
 
   const [scope, setScope] = useState<SidebarScope>({ kind: "ready" });
   const scopeInitializedRef = useRef(false);
@@ -365,7 +372,7 @@ export function App({ system }: AppProps) {
   );
 
   useEffect(() => {
-    if (!selectedTaskId || scope.kind === "insights") {
+    if (!selectedTaskId || isWideScope(scope)) {
       setLaunchPlan(null);
       return;
     }
@@ -390,7 +397,7 @@ export function App({ system }: AppProps) {
     parseCapabilities,
     providerOverride,
     rhythm,
-    scope.kind,
+    scope,
     selectedTaskId,
     system,
   ]);
@@ -830,6 +837,85 @@ export function App({ system }: AppProps) {
     });
   }
 
+  const reloadGodMode = useCallback(async () => {
+    setGodMode(await system.getGodModeOverview());
+  }, [system]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let active = true;
+    reloadGodMode().catch(() => {
+      // Non-blocking: God Mode stays shown as off until the backend answers.
+    });
+    void system
+      .onGodModeChanged(() => {
+        if (!active) return;
+        void reloadGodMode().catch(() => {});
+        void reloadAll().catch(() => {});
+      })
+      .then((stop) => {
+        if (active) unlisten = stop;
+        else stop();
+      });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [reloadAll, reloadGodMode, system]);
+
+  async function runGodModeAction(action: () => Promise<string>) {
+    try {
+      setNotice(await action());
+      await reloadGodMode();
+      await reloadAll();
+    } catch (err: unknown) {
+      setError(extractErrorMessage(err, "God Mode action failed"));
+    }
+  }
+
+  async function toggleGodMode(enabled: boolean) {
+    await runGodModeAction(async () => {
+      await system.setGodModeEnabled(enabled);
+      return enabled
+        ? "God Mode is on: ready tasks will run unattended."
+        : "God Mode is off: running tasks finish, nothing new starts.";
+    });
+  }
+
+  async function stopAllGodMode() {
+    await runGodModeAction(async () => {
+      const report = await system.stopAllGodMode();
+      return `God Mode stopped: ${report.terminated_sessions.length} session(s) terminated.`;
+    });
+  }
+
+  async function changeGodModeLimit(limit: number) {
+    await runGodModeAction(async () => {
+      const snapshot = await system.setGodModeLimit(limit);
+      return `God Mode limit set to ${snapshot.max_concurrent} concurrent session(s).`;
+    });
+  }
+
+  async function answerGodModeInput(requestId: string, answer: string) {
+    await runGodModeAction(async () => {
+      const request = await system.answerInputRequest(requestId, answer);
+      return `Answer saved; ${request.task_id} is back in the God Mode queue.`;
+    });
+  }
+
+  async function toggleProjectGodModeExcluded(
+    projectId: string,
+    excluded: boolean,
+  ) {
+    await runGodModeAction(async () => {
+      await system.setProjectGodModeExcluded(projectId, excluded);
+      const name = projects.find((p) => p.id === projectId)?.name ?? projectId;
+      return excluded
+        ? `${name} is excluded from God Mode; a running session finishes first.`
+        : `${name} is back in God Mode.`;
+    });
+  }
+
   async function handlePaletteSelect(item: PaletteItem) {
     setPaletteOpen(false);
     switch (item.kind) {
@@ -841,7 +927,8 @@ export function App({ system }: AppProps) {
         } else if (
           item.targetId === "decisions" ||
           item.targetId === "ready" ||
-          item.targetId === "insights"
+          item.targetId === "insights" ||
+          item.targetId === "god_mode"
         ) {
           setScope({ kind: item.targetId });
         }
@@ -859,6 +946,13 @@ export function App({ system }: AppProps) {
         }
         break;
       }
+      case "god_mode":
+        if (item.targetId === "stop_all") {
+          await stopAllGodMode();
+        } else {
+          await toggleGodMode(item.targetId === "enable");
+        }
+        break;
       case "inspect_session": {
         const found = sessions.find((s) => s.id === item.targetId);
         if (found) {
@@ -877,7 +971,9 @@ export function App({ system }: AppProps) {
         ? "Decisions"
         : scope.kind === "ready"
           ? "Ready Queue"
-          : "Orchestrator & Insights";
+          : scope.kind === "god_mode"
+            ? "God Mode"
+            : "Orchestrator & Insights";
 
   const activeScopeProjectId =
     scope.kind === "project"
@@ -935,7 +1031,7 @@ export function App({ system }: AppProps) {
     <TerminalAppearanceContext.Provider value={appearance.terminal}>
       <div
         className={
-          scope.kind === "insights" ? "kleiber-shell-wide" : "kleiber-shell"
+          isWideScope(scope) ? "kleiber-shell-wide" : "kleiber-shell"
         }
       >
         <Sidebar
@@ -947,6 +1043,8 @@ export function App({ system }: AppProps) {
           decisionCount={decisionCount}
           readyCount={readyCount}
           pendingProposalCount={pendingProposalCount}
+          godMode={buildGodModeIndicator(godMode?.snapshot ?? null)}
+          godModeWaitingCount={godMode?.waiting.length ?? 0}
           providers={health?.configured_providers ?? []}
           quotas={quotas}
           readiness={readiness}
@@ -965,7 +1063,22 @@ export function App({ system }: AppProps) {
           onResetQuota={resetQuota}
         />
 
-        {scope.kind === "insights" ? (
+        {scope.kind === "god_mode" ? (
+          <GodModeView
+            overview={godMode}
+            projects={projects}
+            onToggle={toggleGodMode}
+            onStopAll={stopAllGodMode}
+            onChangeLimit={changeGodModeLimit}
+            onAnswer={answerGodModeInput}
+            onToggleProjectExcluded={toggleProjectGodModeExcluded}
+            onOpenTask={(projectId, taskId) => {
+              setScope({ kind: "project", projectId });
+              setListTab("now");
+              setActiveTaskId(taskId);
+            }}
+          />
+        ) : scope.kind === "insights" ? (
           <OrchestratorView
             projects={projects}
             overview={telemetry}
@@ -1114,6 +1227,8 @@ export function App({ system }: AppProps) {
 
         {registerModalOpen && (
           <NewWorkspaceModal
+            projects={projects}
+            defaultWorkspacesDir={settings?.defaultWorkspacesDir ?? null}
             onOnboard={onboardWorkspace}
             onPickDirectory={pickWorkspaceDirectory}
             onSubscribeProgress={subscribeOnboardingProgress}
@@ -1177,7 +1292,12 @@ export function App({ system }: AppProps) {
 
         {paletteOpen && (
           <CommandPalette
-            items={buildPaletteItems(projects, tasks, sessions)}
+            items={buildPaletteItems(
+              projects,
+              tasks,
+              sessions,
+              godMode?.snapshot ?? null,
+            )}
             onSelect={handlePaletteSelect}
             onClose={() => setPaletteOpen(false)}
           />

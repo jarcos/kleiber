@@ -7,8 +7,9 @@ use crate::application::kanban::{read_project_memory, save_project_memory};
 use crate::application::ports::{
     GateRunner, MemoryStore, ProjectRepository, SessionRepository, TaskRepository,
 };
-use crate::domain::gate::{GateEvaluation, GateVerdict};
+use crate::domain::gate::{CompletionRule, CompletionVerdict, GateEvaluation, GateVerdict};
 use crate::domain::handoff::append_milestone_to_memory;
+use crate::domain::project::ProjectKind;
 use crate::domain::session::SessionStatus;
 use crate::domain::task::KanbanStatus;
 
@@ -20,6 +21,9 @@ pub struct VerificationOutcome {
     pub evaluation: GateEvaluation,
     pub task_closed: bool,
     pub memory_updated: bool,
+    /// True when the task was handed to a human because no usable verification exists.
+    #[serde(default)]
+    pub needs_human_review: bool,
 }
 
 fn now_unix() -> u64 {
@@ -29,10 +33,7 @@ fn now_unix() -> u64 {
         .unwrap_or(0)
 }
 
-/// Runs the objective verification gate for a session.
-/// On green (or when no gate exists for non-code projects), marks the task Done,
-/// completes the session, and appends a concise milestone entry to `MEMORY.md`.
-/// On red, never falsely closes the task.
+/// Manual verification flow: on green (or when no gate exists), marks the task Done.
 pub fn verify_and_complete_session(
     projects: &dyn ProjectRepository,
     tasks: &dyn TaskRepository,
@@ -40,6 +41,32 @@ pub fn verify_and_complete_session(
     memory: &dyn MemoryStore,
     gate_runner: &dyn GateRunner,
     session_id: &str,
+) -> Result<VerificationOutcome, String> {
+    verify_session(
+        projects,
+        tasks,
+        sessions,
+        memory,
+        gate_runner,
+        session_id,
+        CompletionRule::AllowUnverified,
+    )
+}
+
+/// Runs the objective verification gate for a session, inside its isolated worktree when it has
+/// one, and applies `rule`:
+/// - Close: marks the task Done, completes the session and appends a `MEMORY.md` milestone
+///   (skipped for worktrees, whose branch carries its own `MEMORY.md` update).
+/// - Human review: moves the task to Verification without closing it.
+/// - Red: never falsely closes the task.
+pub fn verify_session(
+    projects: &dyn ProjectRepository,
+    tasks: &dyn TaskRepository,
+    sessions: &dyn SessionRepository,
+    memory: &dyn MemoryStore,
+    gate_runner: &dyn GateRunner,
+    session_id: &str,
+    rule: CompletionRule,
 ) -> Result<VerificationOutcome, String> {
     let mut session = sessions
         .find_by_id(session_id)?
@@ -53,13 +80,18 @@ pub fn verify_and_complete_session(
         .find_by_id(&session.task_id)?
         .ok_or_else(|| format!("task '{}' does not exist", session.task_id))?;
 
+    let workspace = session
+        .worktree_path
+        .clone()
+        .unwrap_or_else(|| project.relative_path().to_string());
+
     let command = task
         .verification_command()
         .map(|c| c.to_string())
-        .or_else(|| gate_runner.detect_gate_command(project.relative_path()));
+        .or_else(|| gate_runner.detect_gate_command(&workspace));
 
     let evaluation = match command {
-        Some(cmd) => gate_runner.run_gate(project.relative_path(), &cmd)?,
+        Some(cmd) => gate_runner.run_gate(&workspace, &cmd)?,
         None => GateEvaluation {
             verdict: GateVerdict::NotConfigured,
             command: None,
@@ -81,8 +113,9 @@ pub fn verify_and_complete_session(
         })
         .collect();
 
-    match evaluation.verdict {
-        GateVerdict::Passed | GateVerdict::NotConfigured => {
+    let is_git = project.kind() == ProjectKind::GitRepository;
+    match rule.judge(evaluation.verdict, is_git) {
+        CompletionVerdict::Close => {
             task.move_to(KanbanStatus::Done, &done_ids)
                 .map_err(|e| e.to_string())?;
             tasks.save(&task)?;
@@ -90,32 +123,67 @@ pub fn verify_and_complete_session(
             session.status = SessionStatus::Completed;
             session.finished_at_unix = Some(now_unix());
             session.exit_code = evaluation.exit_code.or(Some(0));
-            session.output_summary = if evaluation.verdict == GateVerdict::Passed {
-                "Verification gate passed; task closed and MEMORY.md updated.".to_string()
-            } else {
-                "Task closed (no gate configured) and MEMORY.md updated.".to_string()
+            let in_worktree = session.worktree_path.is_some();
+            session.output_summary = match (evaluation.verdict == GateVerdict::Passed, in_worktree)
+            {
+                (true, false) => {
+                    "Verification gate passed; task closed and MEMORY.md updated.".to_string()
+                }
+                (true, true) => {
+                    "Verification gate passed in the isolated worktree; task closed.".to_string()
+                }
+                (false, _) => "Task closed (no gate configured) and MEMORY.md updated.".to_string(),
             };
             sessions.save(&session)?;
 
-            let current_mem = read_project_memory(projects, memory, project.id())?;
-            let updated_mem = append_milestone_to_memory(
-                &current_mem.content,
-                task.external_code(),
-                task.title(),
-                &session.provider_name,
-                evaluation.verdict == GateVerdict::Passed,
-            );
-            save_project_memory(projects, memory, project.id(), &updated_mem)?;
+            if !in_worktree {
+                let current_mem = read_project_memory(projects, memory, project.id())?;
+                let updated_mem = append_milestone_to_memory(
+                    &current_mem.content,
+                    task.external_code(),
+                    task.title(),
+                    &session.provider_name,
+                    evaluation.verdict == GateVerdict::Passed,
+                );
+                save_project_memory(projects, memory, project.id(), &updated_mem)?;
+            }
 
             Ok(VerificationOutcome {
                 session_id: session.id,
                 task_id: task.id().to_string(),
                 evaluation,
                 task_closed: true,
-                memory_updated: true,
+                memory_updated: !in_worktree,
+                needs_human_review: false,
             })
         }
-        GateVerdict::Failed => {
+        CompletionVerdict::HumanReview => {
+            task.move_to(KanbanStatus::Verification, &done_ids)
+                .map_err(|e| e.to_string())?;
+            tasks.save(&task)?;
+
+            if session.tmux_session.is_none() {
+                session.status = SessionStatus::Completed;
+                session.finished_at_unix = Some(now_unix());
+            }
+            session.exit_code = evaluation.exit_code;
+            session.output_summary = if is_git {
+                "No verification gate configured; task awaits human review.".to_string()
+            } else {
+                "Non-code workspace; task awaits human review.".to_string()
+            };
+            sessions.save(&session)?;
+
+            Ok(VerificationOutcome {
+                session_id: session.id,
+                task_id: task.id().to_string(),
+                evaluation,
+                task_closed: false,
+                memory_updated: false,
+                needs_human_review: true,
+            })
+        }
+        CompletionVerdict::KeepOpen => {
             task.move_to(KanbanStatus::Verification, &done_ids)
                 .map_err(|e| e.to_string())?;
             tasks.save(&task)?;
@@ -136,6 +204,7 @@ pub fn verify_and_complete_session(
                 evaluation,
                 task_closed: false,
                 memory_updated: false,
+                needs_human_review: false,
             })
         }
     }
@@ -286,6 +355,7 @@ mod tests {
             finished_at_unix: None,
             exit_code: None,
             output_summary: "Active".into(),
+            worktree_path: None,
         };
         (
             FakeProjects(vec![project]),
@@ -429,5 +499,105 @@ mod tests {
         let mem_after_s2 = m.0.lock().unwrap().clone();
         assert!(mem_after_s2.contains("Ship Phase 3"));
         assert!(mem_after_s2.contains("Concurrent sibling task"));
+    }
+    struct RecordingGate(Mutex<Vec<String>>);
+    impl GateRunner for RecordingGate {
+        fn detect_gate_command(&self, path: &str) -> Option<String> {
+            self.0.lock().unwrap().push(format!("detect:{path}"));
+            Some("sh .gate".into())
+        }
+        fn run_gate(&self, path: &str, cmd: &str) -> Result<GateEvaluation, String> {
+            self.0.lock().unwrap().push(format!("run:{path}"));
+            Ok(GateEvaluation {
+                verdict: GateVerdict::Passed,
+                command: Some(cmd.to_string()),
+                exit_code: Some(0),
+                tail_output: "GREEN".into(),
+            })
+        }
+    }
+
+    #[test]
+    fn runs_the_gate_inside_the_session_worktree_and_leaves_memory_to_the_branch() {
+        let (p, t, s, m) = base_state();
+        let mut session = s.find_by_id("s1").unwrap().unwrap();
+        session.worktree_path = Some("/wt/p1/t1".into());
+        s.save(&session).unwrap();
+        let gate = RecordingGate(Mutex::new(vec![]));
+
+        let out = verify_and_complete_session(&p, &t, &s, &m, &gate, "s1").unwrap();
+        assert!(out.task_closed);
+        assert!(!out.memory_updated);
+        assert_eq!(
+            gate.0.lock().unwrap().as_slice(),
+            &["detect:/wt/p1/t1".to_string(), "run:/wt/p1/t1".to_string()]
+        );
+        assert_eq!(m.0.lock().unwrap().as_str(), "# MEMORY.md\n");
+    }
+
+    #[test]
+    fn strict_rule_sends_unverified_or_non_code_work_to_human_review() {
+        let (p, t, s, m) = base_state();
+        let mut headless = s.find_by_id("s1").unwrap().unwrap();
+        headless.tmux_session = None;
+        headless.mode = ExecutionMode::Orchestrator;
+        s.save(&headless).unwrap();
+
+        let out = verify_session(
+            &p,
+            &t,
+            &s,
+            &m,
+            &FakeGate(None),
+            "s1",
+            CompletionRule::RequireVerifiedGate,
+        )
+        .unwrap();
+        assert!(!out.task_closed);
+        assert!(out.needs_human_review);
+        assert!(!out.memory_updated);
+        assert_eq!(
+            t.find_by_id("t1").unwrap().unwrap().status(),
+            KanbanStatus::Verification
+        );
+        let reviewed = s.find_by_id("s1").unwrap().unwrap();
+        assert_eq!(reviewed.status, SessionStatus::Completed);
+        assert!(reviewed.output_summary.contains("human review"));
+
+        // A green gate in a non-code workspace is never auto-completed under the strict rule.
+        let notes = FakeProjects(vec![Project::new(
+            "p1",
+            "Notes",
+            "~/Documents/notes",
+            ProjectKind::NonCodeWorkspace,
+            ProjectPhase::Active,
+        )
+        .unwrap()]);
+        let green = verify_session(
+            &notes,
+            &t,
+            &s,
+            &m,
+            &FakeGate(Some(GateVerdict::Passed)),
+            "s1",
+            CompletionRule::RequireVerifiedGate,
+        )
+        .unwrap();
+        assert!(!green.task_closed);
+        assert!(green.needs_human_review);
+
+        // A green gate in a Git repository still closes under the strict rule.
+        let closed = verify_session(
+            &p,
+            &t,
+            &s,
+            &m,
+            &FakeGate(Some(GateVerdict::Passed)),
+            "s1",
+            CompletionRule::RequireVerifiedGate,
+        )
+        .unwrap();
+        assert!(closed.task_closed);
+        assert!(!closed.needs_human_review);
     }
 }

@@ -453,6 +453,7 @@ mod tests {
             runtime_settings: &[],
             mcp_catalog: &mcps,
             rtk_enabled: true,
+            worktrees: None,
         };
 
         let green = run_autonomous_batch(
@@ -558,6 +559,7 @@ mod tests {
             finished_at_unix: None,
             exit_code: None,
             output_summary: "Running".into(),
+            worktree_path: None,
         }]));
         let ctx_busy = SessionUseCaseContext {
             tasks: &tasks_busy,

@@ -51,6 +51,12 @@ import type {
   TriageSessionResponse,
 } from "../domain/triage";
 import type { FileDropEvent } from "../domain/terminalDrop";
+import type {
+  GodModeOverview,
+  GodModeSnapshot,
+  InputRequest,
+  StopAllReport,
+} from "../domain/godMode";
 
 /** Narrow application port bridging the UI to Kleiber's Rust core. */
 export interface SystemPort {
@@ -143,4 +149,16 @@ export interface SystemPort {
     approve: boolean,
   ): Promise<ImprovementProposal>;
   syncProjectSkills(projectId: string): Promise<SkillSyncReport>;
+  getGodModeOverview(): Promise<GodModeOverview>;
+  setGodModeEnabled(enabled: boolean): Promise<GodModeSnapshot>;
+  setGodModeLimit(limit: number): Promise<GodModeSnapshot>;
+  stopAllGodMode(): Promise<StopAllReport>;
+  answerInputRequest(requestId: string, answer: string): Promise<InputRequest>;
+  setProjectGodModeExcluded(
+    projectId: string,
+    excluded: boolean,
+  ): Promise<string[]>;
+  onGodModeChanged(
+    handler: (snapshot: GodModeSnapshot) => void,
+  ): Promise<() => void>;
 }

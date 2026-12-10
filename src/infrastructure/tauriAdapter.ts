@@ -11,6 +11,12 @@ import type {
 } from "../domain/health";
 import type { FileDropEvent } from "../domain/terminalDrop";
 import type {
+  GodModeOverview,
+  GodModeSnapshot,
+  InputRequest,
+  StopAllReport,
+} from "../domain/godMode";
+import type {
   OnboardingProgressEvent,
   OnboardingReport,
   OnboardingRequest,
@@ -377,6 +383,45 @@ export class TauriSystemAdapter implements SystemPort {
     return this.call<VerificationOutcome>("cmd_verify_session_gate", {
       sessionId,
     });
+  }
+
+  getGodModeOverview(): Promise<GodModeOverview> {
+    return this.call<GodModeOverview>("cmd_god_mode_overview");
+  }
+
+  setGodModeEnabled(enabled: boolean): Promise<GodModeSnapshot> {
+    return this.call<GodModeSnapshot>("cmd_set_god_mode_enabled", { enabled });
+  }
+
+  setGodModeLimit(limit: number): Promise<GodModeSnapshot> {
+    return this.call<GodModeSnapshot>("cmd_set_god_mode_limit", { limit });
+  }
+
+  stopAllGodMode(): Promise<StopAllReport> {
+    return this.call<StopAllReport>("cmd_god_mode_stop_all");
+  }
+
+  answerInputRequest(requestId: string, answer: string): Promise<InputRequest> {
+    return this.call<InputRequest>("cmd_answer_input_request", {
+      requestId,
+      answer,
+    });
+  }
+
+  setProjectGodModeExcluded(
+    projectId: string,
+    excluded: boolean,
+  ): Promise<string[]> {
+    return this.call<string[]>("cmd_set_project_god_mode_excluded", {
+      projectId,
+      excluded,
+    });
+  }
+
+  onGodModeChanged(
+    handler: (snapshot: GodModeSnapshot) => void,
+  ): Promise<() => void> {
+    return this.subscribe<GodModeSnapshot>("god-mode-changed", handler);
   }
 
   runAutonomousBatch(request: BatchRunRequest): Promise<BatchRunReport> {

@@ -3,6 +3,7 @@ import type {
   ProjectListMetrics,
   SidebarScope,
 } from "../domain/conductorStage";
+import type { GodModeIndicator } from "../domain/godMode";
 import type { ProviderProfile } from "../domain/health";
 import { formatResetCountdown, type QuotaState } from "../domain/session";
 import type { ProviderReadiness, UpdateInfo } from "../domain/settings";
@@ -17,6 +18,8 @@ interface SidebarProps {
   decisionCount: number;
   readyCount: number;
   pendingProposalCount: number;
+  godMode: GodModeIndicator;
+  godModeWaitingCount: number;
   providers: ProviderProfile[];
   quotas: QuotaState[];
   readiness: ProviderReadiness[];
@@ -31,6 +34,12 @@ interface SidebarProps {
   onSyncQuotas: () => void;
   onResetQuota: (providerId: string) => void;
 }
+
+const GOD_MODE_TONE: Record<GodModeIndicator["tone"], string> = {
+  off: "text-[var(--ink-muted)]",
+  running: "text-[var(--green)]",
+  paused: "text-[var(--amber)]",
+};
 
 const DOT_COLOR: Record<ProjectListMetrics["dotTone"], string> = {
   amber: "bg-[var(--amber)]",
@@ -48,6 +57,8 @@ export function Sidebar({
   decisionCount,
   readyCount,
   pendingProposalCount,
+  godMode,
+  godModeWaitingCount,
   providers,
   quotas,
   readiness,
@@ -92,6 +103,17 @@ export function Sidebar({
             )}
           </div>
         </div>
+        <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          data-testid="god-mode-indicator"
+          onClick={() => onSelectScope({ kind: "god_mode" })}
+          title={godMode.detail}
+          className={`kleiber-mono inline-flex items-center gap-1 rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2 py-0.5 text-ui-10h transition hover:border-[var(--border-hover)] ${GOD_MODE_TONE[godMode.tone]}`}
+        >
+          <span aria-hidden="true">●</span>
+          {godMode.label}
+        </button>
         <button
           type="button"
           onClick={onOpenCommandPalette}
@@ -100,6 +122,7 @@ export function Sidebar({
         >
           ⌘K
         </button>
+        </div>
       </div>
 
       <div className="flex-1 overflow-y-auto pr-0.5">
@@ -265,6 +288,27 @@ export function Sidebar({
               </span>
               <span className="kleiber-mono text-ui-10h text-[var(--ink-muted)]">
                 {pendingProposalCount}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onSelectScope({ kind: "god_mode" })}
+              className={`flex w-full items-center justify-between rounded-[6px] border px-2 py-[7px] text-left text-ui-12h font-medium transition ${
+                scope.kind === "god_mode"
+                  ? "border-[var(--border)] bg-[var(--bg-active-sidebar)] text-[var(--ink-primary)]"
+                  : "border-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-hover)]"
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                <span className="h-[7px] w-[7px] rounded-full bg-[var(--green)]" />
+                God Mode
+              </span>
+              <span
+                title="Tasks waiting for your input"
+                className="kleiber-mono text-ui-10h text-[var(--amber)]"
+              >
+                {godModeWaitingCount}
               </span>
             </button>
           </div>

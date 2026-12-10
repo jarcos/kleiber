@@ -8,6 +8,11 @@ use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_updater::UpdaterExt;
 
 use crate::application::appearance::list_system_fonts;
+use crate::application::god_mode::{
+    answer_input_request, god_mode_overview, plan_god_mode_tick, reconcile_interrupted_sessions,
+    run_god_mode_task, set_god_mode_enabled, set_project_god_mode_excluded, stop_all_god_mode,
+    GodModeContext, GodModeOverview, GodModeTaskReport, StopAllReport,
+};
 use crate::application::improvement::{
     decide_proposal, evaluate_improvement_proposals, get_telemetry_overview,
     record_session_telemetry, sync_project_skills, SkillSyncReport, TelemetryOverview,
@@ -25,9 +30,10 @@ use crate::application::portfolio::{
     change_project_phase, list_projects, register_project, RegisterProjectCommand,
 };
 use crate::application::ports::{
-    DirectoryPicker, GateRunner, MemoryStore, ProviderReadinessProbe, QuotaProbe, RunnerResolver,
-    SessionLivenessProbe, SessionLogStore, SessionRepository, SkillSyncStore, SystemFontCatalog,
-    TaskImporter, TaskRepository, TriageRunner, WorkspaceInspector, WorkspaceProvisioner,
+    DirectoryPicker, GateRunner, MemoryStore, Notifier, ProviderReadinessProbe, QuotaProbe,
+    RunnerResolver, SessionLivenessProbe, SessionLogStore, SessionRepository, SkillSyncStore,
+    SystemClock, SystemFontCatalog, TaskImporter, TaskRepository, TriageRunner, WorkspaceInspector,
+    WorkspaceProvisioner, WorktreeManager,
 };
 use crate::application::quota::{
     failover_session, list_provider_quotas, profiles_with_live_quotas, record_launch_quota,
@@ -48,7 +54,12 @@ use crate::application::triage::{
     run_triage_turn, TriageSessionRequest, TriageSessionResponse, TriageUseCaseContext,
 };
 use crate::application::verification::{verify_and_complete_session, VerificationOutcome};
+use crate::application::worktrees::{release_session_worktree, WorktreeRelease};
 use crate::domain::appearance::{AppearanceSettings, FontFamily};
+use crate::domain::god_mode::{
+    clamp_max_concurrent, DeterministicDecisionEngine, GodModeSnapshot, GodModeState, InputRequest,
+    LaunchDecision,
+};
 use crate::domain::memory::MemoryDocument;
 use crate::domain::onboarding::{OnboardingProgressEvent, OnboardingReport, OnboardingRequest};
 use crate::domain::project::{Project, ProjectPhase};
@@ -59,6 +70,7 @@ use crate::domain::session::{InputPromptWatcher, SessionLogEntry, SessionRecord,
 use crate::domain::task::{KanbanStatus, NewTaskInput, Task};
 use crate::domain::telemetry::ImprovementProposal;
 use crate::infrastructure::agents::executor::SystemProcessExecutor;
+use crate::infrastructure::agents::process_registry::{ProcessRegistry, TrackedProcessExecutor};
 use crate::infrastructure::agents::pty::{
     PtyDataEvent, PtyExitEvent, PtyNeedsInputEvent, PtySessionManager,
 };
@@ -77,14 +89,19 @@ use crate::infrastructure::git::gate_runner::ShellGateRunner;
 use crate::infrastructure::git::workspace_provisioner::{
     FsGitWorkspaceProvisioner, OsDirectoryPicker,
 };
+use crate::infrastructure::git::worktree_manager::GitWorktreeManager;
 use crate::infrastructure::importers::features_json::FeaturesJsonImporter;
 use crate::infrastructure::importers::markdown_kanban::MarkdownKanbanImporter;
 use crate::infrastructure::logs::jsonl_store::JsonlSessionLogStore;
 use crate::infrastructure::memory::fs_store::FsMemoryStore;
 use crate::infrastructure::memory::inspector::FsWorkspaceInspector;
+use crate::infrastructure::notifications::fanout::FanoutNotifier;
 use crate::infrastructure::notifications::ntfy::NtfyNotifier;
 use crate::infrastructure::persistence::sqlite::SqliteRepository;
 use crate::infrastructure::skills::fs_sync::FsSkillSyncStore;
+
+/// Event emitted whenever God Mode's status or queue changes.
+pub const GOD_MODE_CHANGED_EVENT: &str = "god-mode-changed";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -112,14 +129,22 @@ pub struct AppState {
     pub fonts: Arc<dyn SystemFontCatalog>,
     pub config: Mutex<LocalConfig>,
     pub config_path: PathBuf,
+    pub worktrees: Arc<dyn WorktreeManager>,
+    pub processes: Arc<ProcessRegistry>,
+    /// In-memory God Mode scheduler: always `Off` when the app starts.
+    pub god_mode: Mutex<GodModeState>,
+    /// Desktop (macOS) notification channel, attached once the Tauri app is running.
+    pub desktop_notifier: Mutex<Option<Arc<dyn Notifier>>>,
 }
 
 impl AppState {
     pub fn from_config(cfg: &LocalConfig) -> Result<Self, String> {
         let sqlite = Arc::new(SqliteRepository::open_file(&cfg.database_path())?);
         let logs = Arc::new(JsonlSessionLogStore::new(cfg.logs_dir()));
-        let runners = Arc::new(AgentRunnerRegistry::with_reference_adapters(
+        let processes = Arc::new(ProcessRegistry::default());
+        let runners = Arc::new(AgentRunnerRegistry::with_executor(
             cfg.ephemeral_mcp_dir(),
+            Arc::new(TrackedProcessExecutor::new(processes.clone())),
         ));
         Ok(Self {
             sqlite,
@@ -139,6 +164,10 @@ impl AppState {
             fonts: Arc::new(SystemFonts),
             config: Mutex::new(cfg.clone()),
             config_path: LocalConfig::default_config_path(),
+            worktrees: Arc::new(GitWorktreeManager::system(cfg.worktrees_dir())),
+            processes,
+            god_mode: Mutex::new(GodModeState::new(cfg.god_mode_max_concurrent)),
+            desktop_notifier: Mutex::new(None),
         })
     }
 
@@ -166,6 +195,10 @@ impl AppState {
             fonts: Arc::new(SystemFonts),
             config: Mutex::new(cfg),
             config_path: temp.join("config.json"),
+            worktrees: Arc::new(GitWorktreeManager::system(temp.join("worktrees"))),
+            processes: Arc::new(ProcessRegistry::default()),
+            god_mode: Mutex::new(GodModeState::default()),
+            desktop_notifier: Mutex::new(None),
         }
     }
 
@@ -178,9 +211,11 @@ impl AppState {
         if next.providers.is_empty() {
             return Err("at least one AI provider must remain configured".to_string());
         }
-        // Appearance has its own commands; a stale settings form must not revert it.
+        // Appearance and the God Mode limit have their own commands; a stale settings form
+        // must not revert them.
         let mut current = self.config.lock().unwrap();
         next.set_appearance(current.appearance());
+        next.god_mode_max_concurrent = current.god_mode_max_concurrent;
         next.save_to(&self.config_path)?;
         *current = next.clone();
         Ok(next)
@@ -237,6 +272,7 @@ impl AppState {
             runtime_settings: &cfg.provider_runtime,
             mcp_catalog: &cfg.mcp_catalog,
             rtk_enabled: cfg.use_rtk,
+            worktrees: Some(self.worktrees.as_ref()),
         }
     }
 
@@ -417,6 +453,32 @@ impl AppState {
                 }
             }
         }
+        self.release_task_worktrees(task_id);
+    }
+
+    /// Best-effort release of every isolated worktree a closed task used (fast-forward or
+    /// branch handoff; never discards uncommitted work).
+    pub fn release_task_worktrees(&self, task_id: &str) -> Vec<WorktreeRelease> {
+        let mut seen = std::collections::HashSet::new();
+        let mut released = Vec::new();
+        let sessions = SessionRepository::list(self.sqlite.as_ref(), None).unwrap_or_default();
+        for session in sessions.iter().filter(|s| s.task_id == task_id) {
+            let Some(path) = session.worktree_path.clone() else {
+                continue;
+            };
+            if !seen.insert(path) {
+                continue;
+            }
+            if let Ok(Some(release)) = release_session_worktree(
+                self.sqlite.as_ref(),
+                self.worktrees.as_ref(),
+                session,
+                true,
+            ) {
+                released.push(release);
+            }
+        }
+        released
     }
 
     pub fn move_task_with_cleanup(
@@ -446,6 +508,7 @@ impl AppState {
                     self.pty.detach(tmux);
                     let _ = kill_tmux_session(&SystemProcessExecutor, tmux);
                 }
+                self.release_task_worktrees(&session.task_id);
             }
             let complexity = TaskRepository::find_by_id(self.sqlite.as_ref(), &session.task_id)?
                 .map(|t| t.complexity())
@@ -464,6 +527,123 @@ impl AppState {
             );
         }
         Ok(outcome)
+    }
+
+    /// Attaches the macOS notification channel once the Tauri app is running.
+    pub fn attach_desktop_notifier(&self, notifier: Arc<dyn Notifier>) {
+        *self.desktop_notifier.lock().unwrap() = Some(notifier);
+    }
+
+    fn with_god_mode<T>(
+        &self,
+        run: impl FnOnce(&GodModeContext<'_>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let cfg = self.current_config();
+        let ntfy = NtfyNotifier::system(cfg.ntfy_server.clone(), cfg.ntfy_topic.clone());
+        let desktop = self.desktop_notifier.lock().unwrap().clone();
+        let mut channels: Vec<&dyn Notifier> = vec![&ntfy];
+        if let Some(desktop) = desktop.as_deref() {
+            channels.push(desktop);
+        }
+        let notifier = FanoutNotifier::new(channels);
+        let ctx = GodModeContext {
+            session: self.session_context(&cfg, &cfg.providers),
+            quotas: self.sqlite.as_ref(),
+            gate_runner: self.gate_runner.as_ref(),
+            telemetry: self.sqlite.as_ref(),
+            notifier: &notifier,
+            settings: self.sqlite.as_ref(),
+            inputs: self.sqlite.as_ref(),
+            terminator: self.processes.as_ref(),
+            engine: &DeterministicDecisionEngine,
+            clock: &SystemClock,
+        };
+        run(&ctx)
+    }
+
+    /// Closes autonomous sessions orphaned by a previous app run (God Mode itself stays off).
+    pub fn reconcile_on_startup(&self) -> Result<Vec<String>, String> {
+        reconcile_interrupted_sessions(
+            self.sqlite.as_ref(),
+            self.sqlite.as_ref(),
+            self.logs.as_ref(),
+            &SystemClock,
+        )
+    }
+
+    pub fn god_mode_is_enabled(&self) -> bool {
+        self.god_mode
+            .lock()
+            .map(|g| g.is_enabled())
+            .unwrap_or(false)
+    }
+
+    pub fn god_mode_snapshot(&self) -> Result<GodModeSnapshot, String> {
+        self.god_mode
+            .lock()
+            .map(|g| g.snapshot())
+            .map_err(|_| "God Mode state lock is poisoned".to_string())
+    }
+
+    pub fn god_mode_overview(&self) -> Result<GodModeOverview, String> {
+        let _ = reconcile_live_sessions(self.sqlite.as_ref(), self.liveness.as_ref(), None);
+        self.with_god_mode(|ctx| god_mode_overview(ctx, &self.god_mode))
+    }
+
+    pub fn set_god_mode_enabled(&self, enabled: bool) -> Result<GodModeSnapshot, String> {
+        self.with_god_mode(|ctx| set_god_mode_enabled(ctx, &self.god_mode, enabled))
+    }
+
+    /// Updates and persists the global session limit.
+    pub fn set_god_mode_limit(&self, limit: usize) -> Result<GodModeSnapshot, String> {
+        let clamped = clamp_max_concurrent(limit);
+        {
+            let mut current = self.config.lock().unwrap();
+            let mut next = current.clone();
+            next.god_mode_max_concurrent = clamped;
+            next.save_to(&self.config_path)?;
+            *current = next;
+        }
+        let mut state = self
+            .god_mode
+            .lock()
+            .map_err(|_| "God Mode state lock is poisoned".to_string())?;
+        state.set_max_concurrent(clamped);
+        Ok(state.snapshot())
+    }
+
+    /// One scheduler tick; returns the launches the runtime must dispatch.
+    pub fn god_mode_tick(&self) -> Result<Vec<LaunchDecision>, String> {
+        let _ = reconcile_live_sessions(self.sqlite.as_ref(), self.liveness.as_ref(), None);
+        self.with_god_mode(|ctx| plan_god_mode_tick(ctx, &self.god_mode))
+    }
+
+    /// Runs one dispatched God Mode task to completion (blocking; call from a worker thread).
+    pub fn god_mode_run(&self, launch: &LaunchDecision) -> Result<GodModeTaskReport, String> {
+        self.with_god_mode(|ctx| run_god_mode_task(ctx, &self.god_mode, launch))
+    }
+
+    pub fn god_mode_stop_all(&self) -> Result<StopAllReport, String> {
+        self.with_god_mode(|ctx| stop_all_god_mode(ctx, &self.god_mode))
+    }
+
+    pub fn answer_input(&self, request_id: &str, answer: &str) -> Result<InputRequest, String> {
+        answer_input_request(
+            self.sqlite.as_ref(),
+            self.sqlite.as_ref(),
+            self.logs.as_ref(),
+            &SystemClock,
+            request_id,
+            answer,
+        )
+    }
+
+    pub fn set_project_god_mode_excluded(
+        &self,
+        project_id: &str,
+        excluded: bool,
+    ) -> Result<Vec<String>, String> {
+        self.with_god_mode(|ctx| set_project_god_mode_excluded(ctx, project_id, excluded))
     }
 
     pub fn run_batch(&self, request: &BatchRunRequest) -> Result<BatchRunReport, String> {
@@ -1034,6 +1214,63 @@ pub fn cmd_sync_project_skills(
     sync_project_skills(state.sqlite.as_ref(), state.skills.as_ref(), &project_id)
 }
 
+#[tauri::command]
+pub async fn cmd_god_mode_overview(state: State<'_, AppState>) -> Result<GodModeOverview, String> {
+    state.god_mode_overview()
+}
+
+#[tauri::command]
+pub fn cmd_set_god_mode_enabled(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<GodModeSnapshot, String> {
+    let snapshot = state.set_god_mode_enabled(enabled)?;
+    let _ = app.emit(GOD_MODE_CHANGED_EVENT, &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn cmd_set_god_mode_limit(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    limit: usize,
+) -> Result<GodModeSnapshot, String> {
+    let snapshot = state.set_god_mode_limit(limit)?;
+    let _ = app.emit(GOD_MODE_CHANGED_EVENT, &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn cmd_god_mode_stop_all(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<StopAllReport, String> {
+    let report = state.god_mode_stop_all()?;
+    if let Ok(snapshot) = state.god_mode_snapshot() {
+        let _ = app.emit(GOD_MODE_CHANGED_EVENT, &snapshot);
+    }
+    Ok(report)
+}
+
+#[tauri::command]
+pub fn cmd_answer_input_request(
+    state: State<'_, AppState>,
+    request_id: String,
+    answer: String,
+) -> Result<InputRequest, String> {
+    state.answer_input(&request_id, &answer)
+}
+
+#[tauri::command]
+pub fn cmd_set_project_god_mode_excluded(
+    state: State<'_, AppState>,
+    project_id: String,
+    excluded: bool,
+) -> Result<Vec<String>, String> {
+    state.set_project_god_mode_excluded(&project_id, excluded)
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -1600,6 +1837,122 @@ mod tests {
         assert!(target.join("MEMORY.md").is_file());
         assert_eq!(list_projects(state.sqlite.as_ref()).unwrap().len(), 1);
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn app_state_drives_god_mode_controls_runs_and_persists_its_limit() {
+        use crate::domain::god_mode::GodModeStatus;
+        use crate::infrastructure::notifications::fanout::CallbackNotifier;
+
+        let dir = std::env::temp_dir().join(format!("kleiber-cmd-god-mode-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let mut state = AppState::in_memory();
+        state.config_path = dir.join("config.json");
+        state.liveness = Arc::new(StubLiveness(true));
+        state.runners = Arc::new(StubResolver {
+            claude: StubRunner(ProviderKind::ClaudeCli),
+            agy: StubRunner(ProviderKind::AgyCli),
+        });
+        state.gate_runner = Arc::new(StubGate(true));
+        let notified = Arc::new(Mutex::new(Vec::<String>::new()));
+        let sink = notified.clone();
+        state.attach_desktop_notifier(Arc::new(CallbackNotifier::new(Box::new(
+            move |title, _| sink.lock().unwrap().push(title.to_string()),
+        ))));
+
+        state
+            .register_project_with_memory(RegisterProjectCommand {
+                id: "p-god".into(),
+                name: "God Mode".into(),
+                relative_path: dir.to_str().unwrap().to_string(),
+                kind: ProjectKind::GitRepository,
+                phase: ProjectPhase::Active,
+            })
+            .unwrap();
+        for (id, priority) in [
+            ("t-god-1", crate::domain::task::TaskPriority::High),
+            ("t-god-2", crate::domain::task::TaskPriority::Low),
+        ] {
+            create_task(
+                state.sqlite.as_ref(),
+                state.sqlite.as_ref(),
+                NewTaskInput {
+                    id: id.into(),
+                    project_id: "p-god".into(),
+                    external_code: None,
+                    title: id.into(),
+                    description: String::new(),
+                    status: KanbanStatus::Todo,
+                    priority,
+                    complexity: TaskComplexity::Light,
+                    verification_command: None,
+                    depends_on: vec![],
+                    blocked_by: None,
+                },
+            )
+            .unwrap();
+        }
+
+        assert!(state.reconcile_on_startup().unwrap().is_empty());
+        assert!(!state.god_mode_is_enabled());
+        let overview = state.god_mode_overview().unwrap();
+        assert_eq!(overview.snapshot.status, GodModeStatus::Off);
+        assert_eq!(overview.queued.len(), 2);
+        // Off: ticks never launch anything.
+        assert!(state.god_mode_tick().unwrap().is_empty());
+
+        // Per-project opt-out.
+        assert_eq!(
+            state.set_project_god_mode_excluded("p-god", true).unwrap(),
+            vec!["p-god".to_string()]
+        );
+        assert!(state.god_mode_overview().unwrap().queued.is_empty());
+        state.set_project_god_mode_excluded("p-god", false).unwrap();
+
+        // The limit is clamped, applied and persisted; a stale settings form keeps it.
+        assert_eq!(state.set_god_mode_limit(99).unwrap().max_concurrent, 8);
+        assert_eq!(
+            LocalConfig::load_from(&state.config_path).god_mode_max_concurrent,
+            8
+        );
+        let mut stale = state.current_config();
+        stale.god_mode_max_concurrent = 1;
+        assert_eq!(
+            state
+                .update_settings(stale)
+                .unwrap()
+                .god_mode_max_concurrent,
+            8
+        );
+        state.set_god_mode_limit(2).unwrap();
+
+        // On: one task per project per tick, run unattended to a green gate.
+        assert!(state.set_god_mode_enabled(true).unwrap().enabled);
+        let launches = state.god_mode_tick().unwrap();
+        assert_eq!(launches.len(), 1);
+        assert_eq!(launches[0].task_id, "t-god-1");
+        let report = state.god_mode_run(&launches[0]).unwrap();
+        assert_eq!(
+            report.outcome,
+            crate::application::god_mode::GodModeTaskOutcome::Done
+        );
+        assert!(state.release_task_worktrees("t-god-1").is_empty());
+
+        // Stop all turns it off; the next task is not launched.
+        let next = state.god_mode_tick().unwrap();
+        assert_eq!(next[0].task_id, "t-god-2");
+        let stopped = state.god_mode_stop_all().unwrap();
+        assert_eq!(stopped.stopped_tasks, vec!["t-god-2".to_string()]);
+        assert_eq!(
+            state.god_mode_snapshot().unwrap().status,
+            GodModeStatus::Off
+        );
+        assert!(state.set_god_mode_enabled(false).is_ok());
+
+        assert!(state.answer_input("missing", "answer").is_err());
+        assert!(notified.lock().unwrap().is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 }

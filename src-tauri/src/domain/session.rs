@@ -48,6 +48,9 @@ pub struct SessionRecord {
     pub finished_at_unix: Option<u64>,
     pub exit_code: Option<i32>,
     pub output_summary: String,
+    /// Isolated Git worktree the session runs in (`None` = the project's main working tree).
+    #[serde(default)]
+    pub worktree_path: Option<String>,
 }
 
 /// Structured event appended to `~/.kleiber/logs/<session_id>.jsonl`.
@@ -63,6 +66,8 @@ pub struct SessionLogEntry {
 pub struct ConcurrencyDecision {
     pub concurrent_project_sessions: usize,
     pub shares_working_tree: bool,
+    /// True when the new session must run in its own isolated Git worktree.
+    pub isolate_in_worktree: bool,
 }
 
 /// Pure domain errors for session concurrency invariants within a project.
@@ -121,16 +126,37 @@ pub struct SessionConcurrencyPolicy;
 impl SessionConcurrencyPolicy {
     /// Evaluates whether a new session for `(project_id, task_id, requested_mode)` may launch
     /// given the project's existing sessions.
+    ///
+    /// When `worktree_isolation` is available (Git repositories), a session that would share the
+    /// working tree with another live session is isolated in its own worktree instead of being
+    /// rejected, so Orchestrator exclusivity only applies to shared, non-isolated workspaces.
     pub fn check_launch(
         existing_sessions: &[SessionRecord],
         project_id: &str,
         task_id: &str,
         requested_mode: ExecutionMode,
+        worktree_isolation: bool,
     ) -> Result<ConcurrencyDecision, ConcurrencyViolation> {
         let running_in_project: Vec<&SessionRecord> = existing_sessions
             .iter()
             .filter(|s| s.project_id == project_id && s.status == SessionStatus::Running)
             .collect();
+
+        if let Some(same_task) = running_in_project.iter().find(|s| s.task_id == task_id) {
+            return Err(ConcurrencyViolation::TaskAlreadyRunning {
+                task_id: task_id.to_string(),
+                active_session_id: same_task.id.clone(),
+            });
+        }
+
+        let concurrent_project_sessions = running_in_project.len();
+        if worktree_isolation {
+            return Ok(ConcurrencyDecision {
+                concurrent_project_sessions,
+                shares_working_tree: false,
+                isolate_in_worktree: concurrent_project_sessions > 0,
+            });
+        }
 
         if let Some(orch) = running_in_project
             .iter()
@@ -142,13 +168,6 @@ impl SessionConcurrencyPolicy {
             });
         }
 
-        if let Some(same_task) = running_in_project.iter().find(|s| s.task_id == task_id) {
-            return Err(ConcurrencyViolation::TaskAlreadyRunning {
-                task_id: task_id.to_string(),
-                active_session_id: same_task.id.clone(),
-            });
-        }
-
         if requested_mode == ExecutionMode::Orchestrator && !running_in_project.is_empty() {
             return Err(ConcurrencyViolation::ProjectBusyForOrchestrator {
                 project_id: project_id.to_string(),
@@ -157,10 +176,10 @@ impl SessionConcurrencyPolicy {
             });
         }
 
-        let concurrent_project_sessions = running_in_project.len();
         Ok(ConcurrencyDecision {
             concurrent_project_sessions,
             shares_working_tree: concurrent_project_sessions > 0,
+            isolate_in_worktree: false,
         })
     }
 }
@@ -426,6 +445,7 @@ mod tests {
             finished_at_unix: (status != SessionStatus::Running).then_some(200),
             exit_code: (status != SessionStatus::Running).then_some(0),
             output_summary: String::new(),
+            worktree_path: None,
         }
     }
 
@@ -440,17 +460,27 @@ mod tests {
         )];
 
         // First session in an empty project does not share the working tree.
-        let first =
-            SessionConcurrencyPolicy::check_launch(&[], "p1", "t1", ExecutionMode::Conductor)
-                .unwrap();
+        let first = SessionConcurrencyPolicy::check_launch(
+            &[],
+            "p1",
+            "t1",
+            ExecutionMode::Conductor,
+            false,
+        )
+        .unwrap();
         assert_eq!(first.concurrent_project_sessions, 0);
         assert!(!first.shares_working_tree);
 
         // Second Conductor session on a different task in the same project is allowed
         // and reports that it shares the working tree.
-        let second =
-            SessionConcurrencyPolicy::check_launch(&existing, "p1", "t2", ExecutionMode::Conductor)
-                .unwrap();
+        let second = SessionConcurrencyPolicy::check_launch(
+            &existing,
+            "p1",
+            "t2",
+            ExecutionMode::Conductor,
+            false,
+        )
+        .unwrap();
         assert_eq!(second.concurrent_project_sessions, 1);
         assert!(second.shares_working_tree);
     }
@@ -465,9 +495,14 @@ mod tests {
             SessionStatus::Running,
         )];
 
-        let err =
-            SessionConcurrencyPolicy::check_launch(&existing, "p1", "t1", ExecutionMode::Conductor)
-                .unwrap_err();
+        let err = SessionConcurrencyPolicy::check_launch(
+            &existing,
+            "p1",
+            "t1",
+            ExecutionMode::Conductor,
+            false,
+        )
+        .unwrap_err();
         assert_eq!(
             err,
             ConcurrencyViolation::TaskAlreadyRunning {
@@ -494,6 +529,7 @@ mod tests {
             "p1",
             "t2",
             ExecutionMode::Orchestrator,
+            false,
         )
         .unwrap_err();
         assert_eq!(
@@ -520,6 +556,7 @@ mod tests {
             "p1",
             "t2",
             ExecutionMode::Conductor,
+            false,
         )
         .unwrap_err();
         assert_eq!(
@@ -537,6 +574,7 @@ mod tests {
             "p1",
             "t2",
             ExecutionMode::Orchestrator,
+            false,
         )
         .unwrap_err();
         assert_eq!(
@@ -548,11 +586,79 @@ mod tests {
         );
 
         // Orchestrator on an idle project is allowed.
-        let idle =
-            SessionConcurrencyPolicy::check_launch(&[], "p1", "t1", ExecutionMode::Orchestrator)
-                .unwrap();
+        let idle = SessionConcurrencyPolicy::check_launch(
+            &[],
+            "p1",
+            "t1",
+            ExecutionMode::Orchestrator,
+            false,
+        )
+        .unwrap();
         assert_eq!(idle.concurrent_project_sessions, 0);
         assert!(!idle.shares_working_tree);
+    }
+
+    #[test]
+    fn isolates_concurrent_sessions_in_git_worktrees_instead_of_rejecting_them() {
+        let with_conductor = vec![make_session(
+            "s-cond",
+            "p1",
+            "t1",
+            ExecutionMode::Conductor,
+            SessionStatus::Running,
+        )];
+
+        // A lone session keeps the main working tree (no worktree overhead).
+        let solo =
+            SessionConcurrencyPolicy::check_launch(&[], "p1", "t1", ExecutionMode::Conductor, true)
+                .unwrap();
+        assert!(!solo.isolate_in_worktree);
+        assert!(!solo.shares_working_tree);
+
+        // Orchestrator next to a live Conductor session gets its own worktree.
+        let orch = SessionConcurrencyPolicy::check_launch(
+            &with_conductor,
+            "p1",
+            "t2",
+            ExecutionMode::Orchestrator,
+            true,
+        )
+        .unwrap();
+        assert!(orch.isolate_in_worktree);
+        assert!(!orch.shares_working_tree);
+        assert_eq!(orch.concurrent_project_sessions, 1);
+
+        // Conductor next to a live Orchestrator session is isolated too.
+        let with_orchestrator = vec![make_session(
+            "s-orch",
+            "p1",
+            "t1",
+            ExecutionMode::Orchestrator,
+            SessionStatus::Running,
+        )];
+        let cond = SessionConcurrencyPolicy::check_launch(
+            &with_orchestrator,
+            "p1",
+            "t2",
+            ExecutionMode::Conductor,
+            true,
+        )
+        .unwrap();
+        assert!(cond.isolate_in_worktree);
+
+        // The same task can still never run twice.
+        let dup = SessionConcurrencyPolicy::check_launch(
+            &with_orchestrator,
+            "p1",
+            "t1",
+            ExecutionMode::Conductor,
+            true,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            dup,
+            ConcurrencyViolation::TaskAlreadyRunning { .. }
+        ));
     }
 
     #[test]
@@ -593,6 +699,7 @@ mod tests {
             "p1",
             "t1",
             ExecutionMode::Conductor,
+            false
         )
         .is_ok());
         assert!(SessionConcurrencyPolicy::check_launch(
@@ -600,6 +707,7 @@ mod tests {
             "p1",
             "t1",
             ExecutionMode::Orchestrator,
+            false
         )
         .is_ok());
     }

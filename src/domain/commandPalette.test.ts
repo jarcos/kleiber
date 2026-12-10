@@ -77,4 +77,26 @@ describe("commandPalette domain search", () => {
     expect(filterPaletteItems(items, "claude")).toHaveLength(1);
     expect(filterPaletteItems(items, "nonexistent")).toHaveLength(0);
   });
+
+  it("offers God Mode commands that follow the scheduler state", () => {
+    const off = buildPaletteItems(projects, tasks, sessions, null);
+    const toggleOn = off.find((i) => i.id === "god-mode-toggle");
+    expect(toggleOn?.kind).toBe("god_mode");
+    expect(toggleOn?.title).toBe("Turn God Mode on");
+    expect(toggleOn?.targetId).toBe("enable");
+    expect(off.some((i) => i.id === "god-mode-stop-all")).toBe(false);
+    expect(off.some((i) => i.id === "nav-god-mode")).toBe(true);
+
+    const on = buildPaletteItems(projects, tasks, sessions, {
+      status: "running",
+      enabled: true,
+      max_concurrent: 2,
+      in_flight: [],
+      idle_reason: null,
+    });
+    expect(on.find((i) => i.id === "god-mode-toggle")?.targetId).toBe("disable");
+    const stop = on.find((i) => i.id === "god-mode-stop-all");
+    expect(stop?.targetId).toBe("stop_all");
+    expect(filterPaletteItems(on, "god mode").length).toBeGreaterThanOrEqual(3);
+  });
 });

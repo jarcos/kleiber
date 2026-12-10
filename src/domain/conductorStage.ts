@@ -6,7 +6,13 @@ export type SidebarScope =
   | { kind: "project"; projectId: string }
   | { kind: "decisions" }
   | { kind: "ready" }
-  | { kind: "insights" };
+  | { kind: "insights" }
+  | { kind: "god_mode" };
+
+/** Full-width scopes that replace the task list and stage with a dedicated view. */
+export function isWideScope(scope: SidebarScope): boolean {
+  return scope.kind === "insights" || scope.kind === "god_mode";
+}
 
 export type TaskListTab = "now" | "done";
 
@@ -47,6 +53,8 @@ export interface SharedWorkspaceNotice {
   activeCount: number;
   projectName: string;
   hasOrchestratorRunning: boolean;
+  /** True when the next session runs in its own git worktree instead of sharing the tree. */
+  isolatedWorktree: boolean;
   message: string;
 }
 
@@ -110,6 +118,7 @@ export function filterTasksForScope(
         (t) => t.status === "todo" || t.status === "in_progress",
       );
     case "insights":
+    case "god_mode":
       return [];
   }
 }
@@ -294,10 +303,20 @@ export function buildSharedWorkspaceNotice(
     return null;
   }
 
+  const count = otherRunning.length;
+  if (project.kind === "git_repository") {
+    return {
+      activeCount: count,
+      projectName: project.name,
+      hasOrchestratorRunning: false,
+      isolatedWorktree: true,
+      message: `${count} other ${count === 1 ? "session is" : "sessions are"} running in ${project.name}. A new session runs in its own isolated git worktree on branch kleiber/${taskId}.`,
+    };
+  }
+
   const hasOrchestratorRunning = otherRunning.some(
     (s) => s.mode === "orchestrator",
   );
-  const count = otherRunning.length;
   const message = hasOrchestratorRunning
     ? `An autonomous Orchestrator session is currently running in ${project.name}. Wait for it to finish before launching another session in this project.`
     : `Shared working tree: ${count} other ${count === 1 ? "agent session is" : "agent sessions are"} running in ${project.name}. Concurrent agents share the same working directory and may overwrite each other's changes.`;
@@ -306,6 +325,7 @@ export function buildSharedWorkspaceNotice(
     activeCount: count,
     projectName: project.name,
     hasOrchestratorRunning,
+    isolatedWorktree: false,
     message,
   };
 }
