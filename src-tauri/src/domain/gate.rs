@@ -22,6 +22,25 @@ pub struct GateEvaluation {
 pub struct GatePolicy;
 
 impl GatePolicy {
+    /// Resolves the command declared by a gate file (`.gate` or legacy `.puerta`).
+    ///
+    /// A file holding exactly one command line (comments allowed) names the command to run.
+    /// A shebang script or a file with several commands is itself the gate and runs in full.
+    pub fn command_from_file(file_name: &str, content: &str) -> String {
+        let whole_file = format!("sh {file_name}");
+        if content.trim_start().starts_with("#!") {
+            return whole_file;
+        }
+        let mut commands = content
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'));
+        match (commands.next(), commands.next()) {
+            (Some(single), None) => single.to_string(),
+            _ => whole_file,
+        }
+    }
+
     pub fn evaluate(
         command: Option<String>,
         exit_code: Option<i32>,
@@ -96,6 +115,32 @@ impl CompletionRule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gate_files_with_a_script_body_run_the_whole_file() {
+        // One command line (comments allowed): Kleiber runs that command.
+        assert_eq!(
+            GatePolicy::command_from_file(".gate", "# comment\nsh scripts/gate.sh\n"),
+            "sh scripts/gate.sh"
+        );
+        // Shebang scripts and multi-command scripts must run in full, never just their first line.
+        assert_eq!(
+            GatePolicy::command_from_file(".gate", "#!/bin/sh\nset -eu\nnpm test\n"),
+            "sh .gate"
+        );
+        assert_eq!(
+            GatePolicy::command_from_file(".puerta", "set -eu\nnpm test\n"),
+            "sh .puerta"
+        );
+        assert_eq!(
+            GatePolicy::command_from_file(".gate", "#!/usr/bin/env sh\n"),
+            "sh .gate"
+        );
+        assert_eq!(
+            GatePolicy::command_from_file(".gate", "\n# only comments\n"),
+            "sh .gate"
+        );
+    }
 
     #[test]
     fn completion_rule_requires_a_green_gate_in_git_repositories_for_god_mode() {

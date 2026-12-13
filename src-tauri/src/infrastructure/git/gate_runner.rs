@@ -29,16 +29,8 @@ impl GateRunner for ShellGateRunner {
         for candidate in [".gate", ".puerta"] {
             let file_path = base.join(candidate);
             if file_path.is_file() {
-                if let Ok(content) = fs::read_to_string(&file_path) {
-                    if let Some(line) = content
-                        .lines()
-                        .map(str::trim)
-                        .find(|l| !l.is_empty() && !l.starts_with('#'))
-                    {
-                        return Some(line.to_string());
-                    }
-                }
-                return Some(format!("sh {candidate}"));
+                let content = fs::read_to_string(&file_path).unwrap_or_default();
+                return Some(GatePolicy::command_from_file(candidate, &content));
             }
         }
         None
@@ -105,6 +97,13 @@ mod tests {
         );
 
         fs::write(dir.join(".gate"), "#!/usr/bin/env sh\n").unwrap();
+        assert_eq!(
+            runner.detect_gate_command(dir_str).as_deref(),
+            Some("sh .gate")
+        );
+
+        // A full gate script runs as a whole, not as its first command.
+        fs::write(dir.join(".gate"), "#!/bin/sh\nset -eu\nnpm test\n").unwrap();
         assert_eq!(
             runner.detect_gate_command(dir_str).as_deref(),
             Some("sh .gate")

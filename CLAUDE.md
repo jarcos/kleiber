@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Read [`AGENTS.md`](./AGENTS.md) (canonical architecture and engineering contract) and [`MEMORY.md`](./MEMORY.md) (living L0 project memory).
+Read [`AGENTS.md`](./AGENTS.md) (canonical architecture and engineering contract), [`MEMORY.md`](./MEMORY.md) (living L0 project memory), and [`KLEIBER.md`](./KLEIBER.md) (how work flows through Kleiber: gate, commits, worktrees, autonomous runs).
 
 Key reminders:
 - **Language**: English for all repo code, docs, UI, and commit messages.
