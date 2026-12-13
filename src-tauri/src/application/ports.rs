@@ -92,6 +92,8 @@ pub struct SessionRequest {
     pub rtk_enabled: bool,
     pub provider_binary: Option<String>,
     pub provider_config_dir: Option<String>,
+    pub resume: bool,
+    pub resume_message: Option<String>,
 }
 
 /// Provider-agnostic runner port (Claude CLI, Antigravity CLI, Codex, OpenRouter, ACP, etc.).

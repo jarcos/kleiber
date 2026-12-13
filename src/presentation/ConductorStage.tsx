@@ -7,6 +7,7 @@ import type {
 } from "../domain/conductorStage";
 import type { ProviderProfile } from "../domain/health";
 import {
+  canResumeSession,
   gateVerdictLabel,
   type ExecutionMode,
   type LaunchPlan,
@@ -46,6 +47,7 @@ interface ConductorStageProps {
   onChangeProviderOverride: (providerId: string) => void;
   onChangeCapabilities: (text: string) => void;
   onLaunchSession: (initialMessage?: string) => Promise<void>;
+  onResumeSession: (initialMessage?: string) => Promise<void>;
   onUnblockTask: (taskId: string) => Promise<void>;
   onBlockTask: (taskId: string, reason: string) => Promise<void>;
   onMarkDone: (taskId: string) => Promise<void>;
@@ -98,6 +100,7 @@ export function ConductorStage({
   onChangeProviderOverride,
   onChangeCapabilities,
   onLaunchSession,
+  onResumeSession,
   onUnblockTask,
   onBlockTask,
   onMarkDone,
@@ -169,6 +172,7 @@ export function ConductorStage({
   const hasInteractivePty = Boolean(
     hasRunningSession && latestSession?.tmux_session,
   );
+  const canResume = canResumeSession(latestSession, task.status, rhythm);
   const isBusy = launching || busyKey !== null;
 
   async function handleComposerSubmit(event: FormEvent) {
@@ -263,6 +267,22 @@ export function ConductorStage({
                 >
                   {busyKey === "done" && <Spinner />}
                   {busyKey === "done" ? "Closing..." : "Mark Done"}
+                </button>
+              )}
+              {canResume && (
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => {
+                    const note = composerText.trim() || undefined;
+                    setComposerText("");
+                    void onResumeSession(note);
+                  }}
+                  title="Continue the previous conversation with the agent CLI (--continue)"
+                  className="inline-flex h-[30px] items-center gap-1.5 rounded-[5px] border border-[var(--blue)]/50 bg-[var(--bg-hover)] px-3 text-ui-12 font-medium text-[var(--blue)] transition hover:border-[var(--blue)] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {busyKey === "resume" && <Spinner />}
+                  {busyKey === "resume" ? "Resuming..." : "Resume"}
                 </button>
               )}
               <button
@@ -537,6 +557,30 @@ export function ConductorStage({
                       {entry.message}
                     </div>
                   ))}
+                  {canResume && (
+                    <div className="mt-4 flex flex-wrap items-center gap-2.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg-sidebar)] px-3.5 py-2.5 font-sans">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => {
+                          const note = composerText.trim() || undefined;
+                          setComposerText("");
+                          void onResumeSession(note);
+                        }}
+                        className="inline-flex h-[28px] items-center gap-1.5 rounded-[5px] bg-[var(--btn-primary-bg)] px-3 text-ui-12 font-medium text-[var(--btn-primary-ink)] transition hover:bg-[var(--btn-primary-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {busyKey === "resume" && <Spinner />}
+                        {busyKey === "resume"
+                          ? "Resuming..."
+                          : `Resume ${latestSession.provider_name.split(" (")[0]} session`}
+                      </button>
+                      <span className="text-ui-11h text-[var(--ink-muted)]">
+                        Continues the previous CLI conversation (
+                        <code className="kleiber-mono">--continue</code>) or use{" "}
+                        <strong>Start Agent</strong> for a fresh 0-history session.
+                      </span>
+                    </div>
+                  )}
                 </>
               ) : launchPlan ? (
                 <div className="space-y-1.5">

@@ -1334,6 +1334,7 @@ mod tests {
                 required_capabilities: vec![],
                 provider_override: Some("claude-personal".into()),
                 initial_message: None,
+                resume: false,
             },
         )
         .unwrap();
@@ -1532,6 +1533,7 @@ mod tests {
                 required_capabilities: vec![],
                 provider_override: Some("claude-personal".into()),
                 initial_message: None,
+                resume: false,
             })
             .unwrap();
         assert_eq!(plan.recommendation.provider_id, "claude-personal");
@@ -1543,6 +1545,7 @@ mod tests {
                 required_capabilities: vec![],
                 provider_override: Some("claude-personal".into()),
                 initial_message: None,
+                resume: false,
             })
             .unwrap();
         assert_eq!(launched.status, SessionStatus::Completed);
@@ -1697,6 +1700,7 @@ mod tests {
                 required_capabilities: vec![],
                 provider_override: Some("claude-personal".into()),
                 initial_message: None,
+                resume: false,
             })
             .unwrap();
         let s2 = state
@@ -1706,6 +1710,7 @@ mod tests {
                 required_capabilities: vec![],
                 provider_override: Some("antigravity".into()),
                 initial_message: None,
+                resume: false,
             })
             .unwrap();
         assert_eq!(s1.status, SessionStatus::Running);

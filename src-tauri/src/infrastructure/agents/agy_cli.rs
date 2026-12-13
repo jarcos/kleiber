@@ -45,16 +45,42 @@ impl AgentRunner for AgyCliAdapter {
 
         match request.mode {
             ExecutionMode::Orchestrator => {
+                if request.resume {
+                    args.push("--continue".to_string());
+                }
+                let prompt = if request.resume {
+                    request
+                        .resume_message
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or("Continue the previous session and complete the task.")
+                        .to_string()
+                } else {
+                    request.context_pack_md.clone()
+                };
                 args.push("--mode".to_string());
                 args.push("auto".to_string());
                 args.push("--output-format".to_string());
                 args.push("stream-json".to_string());
                 args.push("-p".to_string());
-                args.push(request.context_pack_md.clone());
+                args.push(prompt);
             }
             ExecutionMode::Conductor => {
-                args.push("-i".to_string());
-                args.push(request.context_pack_md.clone());
+                if request.resume {
+                    args.push("--continue".to_string());
+                    if let Some(note) = request
+                        .resume_message
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        args.push("-i".to_string());
+                        args.push(note.to_string());
+                    }
+                } else {
+                    args.push("-i".to_string());
+                    args.push(request.context_pack_md.clone());
+                }
             }
         }
 
@@ -161,6 +187,8 @@ mod tests {
             rtk_enabled: true,
             provider_binary: None,
             provider_config_dir: None,
+            resume: false,
+            resume_message: None,
         }
     }
 
@@ -204,6 +232,32 @@ mod tests {
             failing.launch_session(&orch).unwrap().status,
             SessionStatus::Failed
         );
+    }
+
+    #[test]
+    fn builds_continue_command_when_resuming_agy_sessions() {
+        let adapter = AgyCliAdapter::new();
+
+        let mut cond_resume = sample_request(ExecutionMode::Conductor);
+        cond_resume.resume = true;
+        let spec = adapter.build_command(&cond_resume).unwrap();
+        assert!(spec.args.contains(&"--continue".to_string()));
+        assert!(!spec.args.contains(&"-i".to_string()));
+        assert!(!spec.args.contains(&"# Brief".to_string()));
+
+        cond_resume.resume_message = Some("Pick up API split".into());
+        let with_note = adapter.build_command(&cond_resume).unwrap();
+        assert!(with_note.args.contains(&"--continue".to_string()));
+        let i_idx = with_note.args.iter().position(|a| a == "-i").unwrap();
+        assert_eq!(with_note.args[i_idx + 1], "Pick up API split");
+
+        let mut orch_resume = sample_request(ExecutionMode::Orchestrator);
+        orch_resume.resume = true;
+        let orch_spec = adapter.build_command(&orch_resume).unwrap();
+        assert!(orch_spec.args.contains(&"--continue".to_string()));
+        assert!(orch_spec
+            .args
+            .contains(&"Continue the previous session and complete the task.".to_string()));
     }
     #[test]
     fn tags_the_agent_process_with_its_session_id_without_cluttering_the_preview() {

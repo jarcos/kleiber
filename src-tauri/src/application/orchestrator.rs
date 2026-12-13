@@ -96,6 +96,7 @@ pub fn run_autonomous_batch(
                     required_capabilities: vec![],
                     provider_override: None,
                     initial_message: None,
+                    resume: false,
                 },
             )?;
             record_launch_quota(

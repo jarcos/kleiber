@@ -576,10 +576,37 @@ export function App({ system }: AppProps) {
           required_capabilities: parseCapabilities(),
           provider_override: providerOverride || null,
           initial_message: initialMessage?.trim() || null,
+          resume: false,
         });
         clearExitedIndicator(record.tmux_session);
         setNotice(
           `Session launched on ${record.provider_name} (${record.model}).`,
+        );
+        await reloadAll();
+        setSessionLogs(await system.readSessionLogs(record.id, 100));
+      } finally {
+        setLaunching(false);
+      }
+    });
+  }
+
+  async function resumeSession(initialMessage?: string) {
+    if (!selectedTaskId) return;
+    const prevProviderId = activeRow?.latestSession?.provider_id ?? null;
+    await runBusyAction("resume", "Resuming previous session...", async () => {
+      setLaunching(true);
+      try {
+        const record = await system.launchTaskSession({
+          task_id: selectedTaskId,
+          mode: rhythm,
+          required_capabilities: parseCapabilities(),
+          provider_override: providerOverride || prevProviderId,
+          initial_message: initialMessage?.trim() || null,
+          resume: true,
+        });
+        clearExitedIndicator(record.tmux_session);
+        setNotice(
+          `Session resumed on ${record.provider_name} (${record.model}).`,
         );
         await reloadAll();
         setSessionLogs(await system.readSessionLogs(record.id, 100));
@@ -1137,6 +1164,7 @@ export function App({ system }: AppProps) {
               onChangeProviderOverride={setProviderOverride}
               onChangeCapabilities={setCapabilitiesText}
               onLaunchSession={launchSession}
+              onResumeSession={resumeSession}
               onUnblockTask={unblockTask}
               onBlockTask={blockTask}
               onMarkDone={markDone}

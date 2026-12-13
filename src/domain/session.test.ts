@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  canResumeSession,
   executionModeLabel,
   extractErrorMessage,
   formatResetCountdown,
@@ -95,5 +96,43 @@ describe("session domain labels", () => {
     expect(
       resolveCustomTerminalKeySequence("keydown", "Enter", false, false, false),
     ).toEqual({ handled: false, sequence: null });
+
+    const completedSession = {
+      id: "s1",
+      project_id: "p1",
+      task_id: "t1",
+      provider_id: "claude-personal",
+      provider_name: "Claude Code",
+      provider_kind: "claude_cli" as const,
+      model: "sonnet",
+      effort: "medium" as const,
+      mode: "conductor" as const,
+      status: "completed" as const,
+      allowed_mcps: [],
+      estimated_mcp_tokens_saved: 0,
+      rtk_enabled: false,
+      log_path: "s1.jsonl",
+      tmux_session: "kleiber-s1",
+      command_preview: "claude",
+      started_at_unix: 100,
+      finished_at_unix: 200,
+      exit_code: 0,
+      output_summary: "Ended",
+    };
+    expect(canResumeSession(completedSession, "in_progress", "conductor")).toBe(
+      true,
+    );
+    expect(
+      canResumeSession(
+        { ...completedSession, status: "running" },
+        "in_progress",
+        "conductor",
+      ),
+    ).toBe(false);
+    expect(canResumeSession(completedSession, "done", "conductor")).toBe(false);
+    expect(
+      canResumeSession(completedSession, "in_progress", "orchestrator"),
+    ).toBe(false);
+    expect(canResumeSession(null, "in_progress", "conductor")).toBe(false);
   });
 });

@@ -1,6 +1,7 @@
 export type BusyActionKey =
   | "gate"
   | "launch"
+  | "resume"
   | "failover"
   | "done"
   | "unblock"

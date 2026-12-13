@@ -31,6 +31,7 @@ export interface LaunchTaskInput {
   required_capabilities: string[];
   provider_override: string | null;
   initial_message?: string | null;
+  resume?: boolean;
 }
 
 export interface LaunchPlan {
@@ -113,6 +114,19 @@ export interface FailoverResult {
   handoff_path: string;
   previous_provider: string;
   new_session: SessionRecord;
+}
+
+export function canResumeSession(
+  latestSession: SessionRecord | null,
+  taskStatus: string,
+  rhythm: ExecutionMode,
+): boolean {
+  return (
+    rhythm === "conductor" &&
+    taskStatus !== "done" &&
+    latestSession !== null &&
+    latestSession.status !== "running"
+  );
 }
 
 export function executionModeLabel(mode: ExecutionMode): string {

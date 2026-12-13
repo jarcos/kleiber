@@ -461,6 +461,7 @@ fn attempt_once(
             required_capabilities: vec![],
             provider_override: Some(provider_id.to_string()),
             initial_message: Some(note),
+            resume: false,
         },
     );
 

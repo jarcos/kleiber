@@ -1153,10 +1153,22 @@ describe("Kleiber 3-Pane Conductor App", () => {
     expect(
       screen.getByRole("button", { name: "Start Agent" }),
     ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Resume" })).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Run .gate" }),
     ).toBeInTheDocument();
     expect(system.ptyAttach).not.toHaveBeenCalled();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Resume" }));
+    expect(system.launchTaskSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        task_id: "t1",
+        mode: "conductor",
+        provider_override: "claude-personal",
+        resume: true,
+      }),
+    );
   });
 
   it("shows blocking loading spinner, locks action buttons while Run .gate is executing, and keeps Mark Done accessible on live sessions", async () => {

@@ -37,6 +37,8 @@ pub struct LaunchTaskInput {
     pub provider_override: Option<String>,
     #[serde(default)]
     pub initial_message: Option<String>,
+    #[serde(default)]
+    pub resume: bool,
 }
 
 /// Transparent pre-flight plan shown in the Smart Launcher before execution.
@@ -119,13 +121,40 @@ pub fn prepare_task_launch(
         .find_by_id(task.project_id())?
         .ok_or_else(|| format!("project '{}' does not exist", task.project_id()))?;
 
-    let pool = select_providers_pool(ctx.providers, input.provider_override.as_deref())?;
+    let explicit_override = input
+        .provider_override
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let effective_override = if explicit_override.is_some() {
+        explicit_override
+    } else if input.resume {
+        ctx.sessions
+            .list(Some(project.id()))?
+            .into_iter()
+            .filter(|s| s.task_id == task.id())
+            .max_by_key(|s| s.started_at_unix)
+            .map(|s| s.provider_id)
+            .filter(|pid| ctx.providers.iter().any(|p| p.id == *pid && p.enabled))
+    } else {
+        None
+    };
+
+    let pool = select_providers_pool(ctx.providers, effective_override.as_deref())?;
     let recommendation =
         RoutingPolicy::recommend(task.complexity(), &pool).map_err(|e| e.to_string())?;
 
     let mcp_selection = ZeroBloatMcpSelector::select(&input.required_capabilities, ctx.mcp_catalog);
     let memory_doc = read_project_memory(ctx.projects, ctx.memory, project.id())?;
     let has_agents_md = ctx.memory.has_agents_md(project.relative_path());
+
+    let trimmed_note = input
+        .initial_message
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
 
     let mut context_pack = ContextPackBuilder::build(ContextPackInput {
         project: &project,
@@ -135,12 +164,7 @@ pub fn prepare_task_launch(
         allowed_mcps: &mcp_selection.selected_servers,
         rtk_enabled: ctx.rtk_enabled,
     });
-    if let Some(note) = input
-        .initial_message
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(note) = trimmed_note.as_deref() {
         context_pack
             .prompt_markdown
             .push_str(&format!("\n## Operator Note\n{note}\n"));
@@ -160,6 +184,8 @@ pub fn prepare_task_launch(
         rtk_enabled: ctx.rtk_enabled,
         provider_binary,
         provider_config_dir,
+        resume: input.resume,
+        resume_message: trimmed_note,
     };
     let spec = runner.build_command(&preview_req)?;
 
@@ -279,13 +305,18 @@ pub fn launch_task_session(
     let session_id = next_unique_session_id(&existing, &plan.task_id, started_at);
     let log_path = ctx.logs.log_path_for(&session_id);
 
+    let action_verb = if input.resume {
+        "Resuming"
+    } else {
+        "Launching"
+    };
     ctx.logs.append(
         &session_id,
         &SessionLogEntry {
             timestamp_unix: started_at,
             stream: "system".to_string(),
             message: format!(
-                "Launching {} ({}) in {:?} mode | MCPs: {:?} (saved ~{} tokens) | rtk: {} | workspace: {}",
+                "{action_verb} {} ({}) in {:?} mode | MCPs: {:?} (saved ~{} tokens) | rtk: {} | workspace: {}",
                 plan.recommendation.provider_name,
                 plan.recommendation.model,
                 plan.mode,
@@ -311,6 +342,12 @@ pub fn launch_task_session(
     let runner = ctx.runners.resolve(&plan.recommendation.provider_kind)?;
     let (provider_binary, provider_config_dir) =
         runtime_for(ctx.runtime_settings, &plan.recommendation.provider_id);
+    let resume_message = input
+        .initial_message
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     let request = SessionRequest {
         session_id: session_id.clone(),
         working_dir,
@@ -321,6 +358,8 @@ pub fn launch_task_session(
         rtk_enabled: plan.rtk_enabled,
         provider_binary,
         provider_config_dir,
+        resume: input.resume,
+        resume_message,
     };
 
     let mut record = SessionRecord {
@@ -797,6 +836,7 @@ mod tests {
             required_capabilities: vec![],
             provider_override: Some("claude-personal".into()),
             initial_message: Some("Secrets are uploaded, continue.".into()),
+            resume: false,
         };
 
         // Launching a blocked task automatically clears its resolved decision blocker.
@@ -870,6 +910,7 @@ mod tests {
             required_capabilities: vec![],
             provider_override: Some("unknown-provider".into()),
             initial_message: None,
+            resume: false,
         };
         assert!(prepare_task_launch(&ctx, &bad_override).is_err());
 
@@ -879,6 +920,7 @@ mod tests {
             required_capabilities: vec!["design".into()],
             provider_override: None,
             initial_message: None,
+            resume: false,
         };
         let record = launch_task_session(&ctx, &valid).unwrap();
         assert_eq!(record.status, SessionStatus::RateLimited);
@@ -956,6 +998,7 @@ mod tests {
                 required_capabilities: vec![],
                 provider_override: Some("claude-personal".into()),
                 initial_message: None,
+                resume: false,
             },
         )
         .unwrap();
@@ -967,6 +1010,7 @@ mod tests {
                 required_capabilities: vec![],
                 provider_override: Some("antigravity".into()),
                 initial_message: None,
+                resume: false,
             },
         )
         .unwrap();
@@ -983,6 +1027,7 @@ mod tests {
                 required_capabilities: vec![],
                 provider_override: None,
                 initial_message: None,
+                resume: false,
             },
         );
         assert!(dup_task.unwrap_err().contains("t1"));
@@ -996,6 +1041,7 @@ mod tests {
                 required_capabilities: vec![],
                 provider_override: None,
                 initial_message: None,
+                resume: false,
             },
         );
         assert!(orch_blocked.unwrap_err().contains("Orchestrator"));
@@ -1041,6 +1087,7 @@ mod tests {
                 required_capabilities: vec![],
                 provider_override: None,
                 initial_message: None,
+                resume: false,
             },
         );
         assert!(blocked_cond.unwrap_err().contains("Orchestrator"));
@@ -1190,6 +1237,7 @@ mod tests {
                     required_capabilities: vec![],
                     provider_override: None,
                     initial_message: None,
+                    resume: false,
                 },
             )
         };
@@ -1296,6 +1344,7 @@ mod tests {
                     required_capabilities: vec![],
                     provider_override: None,
                     initial_message: None,
+                    resume: false,
                 },
             )
         };
@@ -1407,5 +1456,124 @@ mod tests {
             .poll(&sessions, &probe, |k| k == "kleiber-attached", 1005)
             .unwrap();
         assert!(repeat.is_empty());
+    }
+
+    #[test]
+    fn resumes_previous_session_reusing_its_provider_and_setting_resume_flag() {
+        let (projects, tasks, memory, sessions, logs, _resolver, providers, mcps) =
+            setup_fixture(SessionOutcome {
+                status: SessionStatus::Running,
+                exit_code: None,
+                tmux_session: Some("kleiber-resumed".into()),
+                output_summary: "Resumed".into(),
+                raw_lines: vec![],
+            });
+
+        // Save a completed historical Claude session while Antigravity has higher quota (95% vs 85%).
+        sessions
+            .save(&SessionRecord {
+                id: "sess-old-claude".into(),
+                project_id: "p1".into(),
+                task_id: "t1".into(),
+                provider_id: "claude-personal".into(),
+                provider_name: "Claude Code".into(),
+                provider_kind: ProviderKind::ClaudeCli,
+                model: "sonnet".into(),
+                effort: crate::domain::routing::ModelEffort::Medium,
+                mode: ExecutionMode::Conductor,
+                status: SessionStatus::Completed,
+                allowed_mcps: vec![],
+                estimated_mcp_tokens_saved: 38_000,
+                rtk_enabled: false,
+                log_path: "sess-old-claude.jsonl".into(),
+                tmux_session: Some("kleiber-old".into()),
+                command_preview: "claude".into(),
+                started_at_unix: 100,
+                finished_at_unix: Some(200),
+                exit_code: Some(0),
+                output_summary: "Previous tmux session ended.".into(),
+                worktree_path: None,
+            })
+            .unwrap();
+
+        struct RecordingRunner(Mutex<Vec<(bool, Option<String>)>>);
+        impl AgentRunner for RecordingRunner {
+            fn provider_kind(&self) -> ProviderKind {
+                ProviderKind::ClaudeCli
+            }
+            fn build_command(&self, req: &SessionRequest) -> Result<AgentCommandSpec, String> {
+                Ok(AgentCommandSpec {
+                    program: "claude".into(),
+                    args: if req.resume {
+                        vec!["--continue".into()]
+                    } else {
+                        vec![]
+                    },
+                    env: vec![],
+                    working_dir: req.working_dir.clone(),
+                    command_preview: if req.resume {
+                        "claude --continue".into()
+                    } else {
+                        "claude".into()
+                    },
+                })
+            }
+            fn launch_session(&self, req: &SessionRequest) -> Result<SessionOutcome, String> {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push((req.resume, req.resume_message.clone()));
+                Ok(SessionOutcome {
+                    status: SessionStatus::Running,
+                    exit_code: None,
+                    tmux_session: Some("kleiber-resumed".into()),
+                    output_summary: "Resumed".into(),
+                    raw_lines: vec!["Resumed tmux session".into()],
+                })
+            }
+        }
+        struct RecordingResolver(RecordingRunner);
+        impl RunnerResolver for RecordingResolver {
+            fn resolve(&self, _: &ProviderKind) -> Result<&dyn AgentRunner, String> {
+                Ok(&self.0)
+            }
+        }
+
+        let resolver = RecordingResolver(RecordingRunner(Mutex::new(Vec::new())));
+        let ctx = SessionUseCaseContext {
+            projects: &projects,
+            tasks: &tasks,
+            memory: &memory,
+            sessions: &sessions,
+            logs: &logs,
+            runners: &resolver,
+            providers: &providers,
+            runtime_settings: &[],
+            mcp_catalog: &mcps,
+            rtk_enabled: false,
+            worktrees: None,
+        };
+
+        let resumed = launch_task_session(
+            &ctx,
+            &LaunchTaskInput {
+                task_id: "t1".into(),
+                mode: ExecutionMode::Conductor,
+                required_capabilities: vec![],
+                provider_override: None,
+                initial_message: Some("Continue where we stopped".into()),
+                resume: true,
+            },
+        )
+        .unwrap();
+
+        assert_eq!(resumed.provider_id, "claude-personal");
+        assert!(resumed.command_preview.contains("--continue"));
+        assert_eq!(
+            *resolver.0 .0.lock().unwrap(),
+            vec![(true, Some("Continue where we stopped".to_string()))]
+        );
+        let entries = logs.read_recent(&resumed.id, 10).unwrap();
+        assert!(entries[0].message.starts_with("Resuming "));
     }
 }

@@ -83,17 +83,43 @@ impl AgentRunner for ClaudeCliAdapter {
 
         match request.mode {
             ExecutionMode::Orchestrator => {
+                if request.resume {
+                    args.push("--continue".to_string());
+                }
+                let prompt = if request.resume {
+                    request
+                        .resume_message
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or("Continue the previous session and complete the task.")
+                        .to_string()
+                } else {
+                    request.context_pack_md.clone()
+                };
                 args.push("-p".to_string());
-                args.push(request.context_pack_md.clone());
+                args.push(prompt);
                 args.push("--output-format".to_string());
                 args.push("stream-json".to_string());
                 args.push("--verbose".to_string());
             }
             ExecutionMode::Conductor => {
-                // Terminate variadic `--mcp-config <configs...>` so Claude treats the
-                // brief as the interactive prompt rather than another MCP config path.
-                args.push("--".to_string());
-                args.push(request.context_pack_md.clone());
+                if request.resume {
+                    args.push("--continue".to_string());
+                    if let Some(note) = request
+                        .resume_message
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        args.push("--".to_string());
+                        args.push(note.to_string());
+                    }
+                } else {
+                    // Terminate variadic `--mcp-config <configs...>` so Claude treats the
+                    // brief as the interactive prompt rather than another MCP config path.
+                    args.push("--".to_string());
+                    args.push(request.context_pack_md.clone());
+                }
             }
         }
 
@@ -201,6 +227,8 @@ mod tests {
             rtk_enabled: true,
             provider_binary: None,
             provider_config_dir: Some("~/.claude-personal".into()),
+            resume: false,
+            resume_message: None,
         }
     }
 
@@ -262,6 +290,36 @@ mod tests {
             failing.launch_session(&orch_req).unwrap().status,
             SessionStatus::Failed
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn builds_continue_command_when_resuming_claude_sessions() {
+        let dir =
+            std::env::temp_dir().join(format!("kleiber-claude-resume-test-{}", std::process::id()));
+        let adapter = ClaudeCliAdapter::new(dir.clone());
+
+        let mut cond_resume = sample_request(ExecutionMode::Conductor);
+        cond_resume.resume = true;
+        let spec = adapter.build_command(&cond_resume).unwrap();
+        assert!(spec.args.contains(&"--continue".to_string()));
+        assert!(!spec.args.contains(&"# Brief".to_string()));
+        assert!(!spec.args.contains(&"--".to_string()));
+
+        cond_resume.resume_message = Some("Continue from prod check".into());
+        let with_note = adapter.build_command(&cond_resume).unwrap();
+        assert!(with_note.args.contains(&"--continue".to_string()));
+        let sep = with_note.args.iter().position(|a| a == "--").unwrap();
+        assert_eq!(with_note.args[sep + 1], "Continue from prod check");
+
+        let mut orch_resume = sample_request(ExecutionMode::Orchestrator);
+        orch_resume.resume = true;
+        let orch_spec = adapter.build_command(&orch_resume).unwrap();
+        assert!(orch_spec.args.contains(&"--continue".to_string()));
+        assert!(orch_spec
+            .args
+            .contains(&"Continue the previous session and complete the task.".to_string()));
 
         let _ = fs::remove_dir_all(&dir);
     }
