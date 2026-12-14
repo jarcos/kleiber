@@ -220,6 +220,7 @@ function createInMemorySystem(
     useRtk: false,
     ntfyTopic: null,
     ntfyServer: "https://ntfy.sh",
+    terminalPermissionMode: "ask",
   };
 
   return {

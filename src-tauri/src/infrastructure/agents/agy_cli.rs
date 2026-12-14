@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use crate::application::ports::{AgentCommandSpec, AgentRunner, SessionOutcome, SessionRequest};
+use crate::domain::permission::TerminalPermissionMode;
 use crate::domain::routing::ProviderKind;
 use crate::domain::session::{ExecutionMode, SessionStatus};
 use crate::infrastructure::agents::executor::{
@@ -21,6 +22,14 @@ impl AgyCliAdapter {
 
     pub fn with_executor(executor: Arc<dyn ProcessExecutor>) -> Self {
         Self { executor }
+    }
+
+    fn permission_flags(mode: TerminalPermissionMode) -> &'static [&'static str] {
+        match mode {
+            TerminalPermissionMode::Ask => &[],
+            TerminalPermissionMode::Auto => &["--mode", "auto"],
+            TerminalPermissionMode::Skip => &["--dangerously-skip-permissions"],
+        }
     }
 }
 
@@ -66,6 +75,11 @@ impl AgentRunner for AgyCliAdapter {
                 args.push(prompt);
             }
             ExecutionMode::Conductor => {
+                args.extend(
+                    Self::permission_flags(request.permission_mode)
+                        .iter()
+                        .map(|flag| flag.to_string()),
+                );
                 if request.resume {
                     args.push("--continue".to_string());
                     if let Some(note) = request
@@ -151,6 +165,7 @@ impl AgentRunner for AgyCliAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::permission::TerminalPermissionMode;
     use crate::domain::routing::{ModelEffort, ModelRecommendation};
     use crate::infrastructure::agents::executor::ProcessOutput;
 
@@ -189,6 +204,7 @@ mod tests {
             provider_config_dir: None,
             resume: false,
             resume_message: None,
+            permission_mode: Default::default(),
         }
     }
 
@@ -279,5 +295,43 @@ mod tests {
             )
         );
         assert!(!spec.command_preview.contains("KLEIBER_SESSION_ID"));
+    }
+
+    #[test]
+    fn maps_the_permission_mode_to_interactive_flags_only() {
+        use TerminalPermissionMode::{Ask, Auto, Skip};
+        let adapter = AgyCliAdapter::new();
+        let args = |mode, permission, resume| {
+            let mut request = sample_request(mode);
+            request.permission_mode = permission;
+            request.resume = resume;
+            adapter.build_command(&request).unwrap().args
+        };
+        let flags: [(TerminalPermissionMode, &[&str]); 2] = [
+            (Auto, &["--mode", "auto"]),
+            (Skip, &["--dangerously-skip-permissions"]),
+        ];
+        for resume in [false, true] {
+            let plain = args(ExecutionMode::Conductor, Ask, resume);
+            for (permission, expected) in flags {
+                let mut with_flags = args(ExecutionMode::Conductor, permission, resume);
+                let at = with_flags
+                    .windows(expected.len())
+                    .position(|w| w == expected)
+                    .unwrap();
+                // Anything after the prompt separator would be read as prompt text.
+                let prompt = with_flags.iter().position(|a| a == "--" || a == "-i");
+                assert!(prompt.map_or(true, |p| at < p));
+                with_flags.drain(at..at + expected.len());
+                assert_eq!(with_flags, plain);
+            }
+        }
+        let unattended = args(ExecutionMode::Orchestrator, Ask, false);
+        for permission in [Auto, Skip] {
+            assert_eq!(
+                args(ExecutionMode::Orchestrator, permission, false),
+                unattended
+            );
+        }
     }
 }

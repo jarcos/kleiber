@@ -1210,6 +1210,7 @@ mod tests {
                     mcp_catalog: &self.mcps,
                     rtk_enabled: false,
                     worktrees: None,
+                    permission_mode: Default::default(),
                 },
                 quotas: &self.quota,
                 gate_runner: &self.gate,

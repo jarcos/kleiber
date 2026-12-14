@@ -8,6 +8,7 @@ pub mod mcp;
 pub mod memory;
 pub mod onboarding;
 pub mod orchestrator;
+pub mod permission;
 pub mod project;
 pub mod quota;
 pub mod readiness;

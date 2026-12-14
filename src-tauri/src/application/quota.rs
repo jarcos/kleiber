@@ -617,6 +617,7 @@ mod tests {
             mcp_catalog: &mcps,
             rtk_enabled: true,
             worktrees: None,
+            permission_mode: Default::default(),
         };
 
         let sources = HandoffSources {
@@ -783,6 +784,7 @@ mod tests {
             mcp_catalog: &mcps,
             rtk_enabled: true,
             worktrees: None,
+            permission_mode: Default::default(),
         };
 
         let sources = HandoffSources {

@@ -308,6 +308,7 @@ impl AppState {
             mcp_catalog: &cfg.mcp_catalog,
             rtk_enabled: cfg.use_rtk,
             worktrees: Some(self.worktrees.as_ref()),
+            permission_mode: cfg.terminal_permission_mode,
         }
     }
 
@@ -2070,5 +2071,19 @@ mod tests {
             state.write_clipboard_text("hi").unwrap_err(),
             "pasteboard unavailable"
         );
+    }
+
+    #[test]
+    fn new_sessions_use_the_saved_terminal_permission_mode() {
+        use crate::domain::permission::TerminalPermissionMode;
+
+        let state = AppState::in_memory();
+        let mut next = state.current_config();
+        next.terminal_permission_mode = TerminalPermissionMode::Auto;
+        state.update_settings(next).unwrap();
+
+        let cfg = state.current_config();
+        let ctx = state.session_context(&cfg, &cfg.providers);
+        assert_eq!(ctx.permission_mode, TerminalPermissionMode::Auto);
     }
 }

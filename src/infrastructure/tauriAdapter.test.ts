@@ -148,6 +148,7 @@ describe("TauriSystemAdapter", () => {
       useRtk: false,
       ntfyTopic: null,
       ntfyServer: "https://ntfy.sh",
+      terminalPermissionMode: "ask",
     });
     await adapter.checkProvidersReadiness();
     await adapter.ptyAttachSignin("claude-personal", 90, 20);

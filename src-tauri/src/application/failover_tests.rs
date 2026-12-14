@@ -7,6 +7,7 @@ use crate::application::ports::*;
 use crate::application::quota::{failover_session, set_provider_quota, HandoffSources};
 use crate::application::sessions::{launch_task_session, LaunchTaskInput, SessionUseCaseContext};
 use crate::domain::mcp::ZeroBloatMcpSelector;
+use crate::domain::permission::TerminalPermissionMode;
 use crate::domain::project::{Project, ProjectKind, ProjectPhase};
 use crate::domain::quota::QuotaState;
 use crate::domain::routing::{ModelEffort, ProviderKind, ProviderProfile, TaskComplexity};
@@ -266,6 +267,7 @@ fn with_context<T>(world: &World, run: impl FnOnce(&SessionUseCaseContext<'_>) -
         mcp_catalog: &catalog,
         rtk_enabled: true,
         worktrees: Some(world),
+        permission_mode: TerminalPermissionMode::Skip,
     })
 }
 
@@ -456,4 +458,30 @@ fn failover_keeps_the_previous_session_when_the_new_agent_cannot_start() {
     assert!(error.contains("command too long"), "{error}");
     let old = SessionRepository::find_by_id(&world, "s-old").unwrap();
     assert_eq!(old.unwrap().status, SessionStatus::Running);
+}
+
+#[test]
+fn every_interactive_launch_path_carries_the_default_permission_mode() {
+    // `with_context` runs with `Skip`, so a path that drops the setting is caught.
+    let fresh = world(ended(previous_session()));
+    resume(&fresh, Some(BACKUP)).unwrap();
+    assert_eq!(
+        last_request(&fresh).permission_mode,
+        TerminalPermissionMode::Skip
+    );
+
+    let reopened = world(ended(previous_session()));
+    resume(&reopened, None).unwrap();
+    assert!(last_request(&reopened).resume);
+    assert_eq!(
+        last_request(&reopened).permission_mode,
+        TerminalPermissionMode::Skip
+    );
+
+    let relaunched = world(previous_session());
+    failover(&relaunched).unwrap();
+    assert_eq!(
+        last_request(&relaunched).permission_mode,
+        TerminalPermissionMode::Skip
+    );
 }

@@ -12,6 +12,7 @@ use crate::domain::appearance::{
     parse_hex_color, AppearanceSettings,
 };
 use crate::domain::mcp::{McpServerSpec, ZeroBloatMcpSelector};
+use crate::domain::permission::TerminalPermissionMode;
 use crate::domain::routing::ProviderProfile;
 
 /// External terminal emulator used when opening a detached tmux session outside Kleiber.
@@ -65,6 +66,13 @@ fn lenient_appearance<'de, D: Deserializer<'de>>(
     Value::deserialize(deserializer).map(|v| appearance_from_json(&v))
 }
 
+fn lenient_permission_mode<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<TerminalPermissionMode, D::Error> {
+    Value::deserialize(deserializer)
+        .map(|v| TerminalPermissionMode::from_stored(v.as_str().unwrap_or_default()))
+}
+
 fn lenient_theme<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ThemeMode, D::Error> {
     Value::deserialize(deserializer).map(|v| serde_json::from_value(v).unwrap_or_default())
 }
@@ -101,6 +109,9 @@ pub struct LocalConfig {
     /// Global limit of simultaneous sessions while God Mode runs (manual sessions count).
     #[serde(default = "default_god_mode_max_concurrent")]
     pub god_mode_max_concurrent: usize,
+    /// Permission mode every new interactive agent terminal starts with.
+    #[serde(default, deserialize_with = "lenient_permission_mode")]
+    pub terminal_permission_mode: TerminalPermissionMode,
 }
 
 fn default_god_mode_max_concurrent() -> usize {
@@ -154,6 +165,7 @@ impl Default for LocalConfig {
             ntfy_topic: None,
             ntfy_server: default_ntfy_server(),
             god_mode_max_concurrent: default_god_mode_max_concurrent(),
+            terminal_permission_mode: TerminalPermissionMode::default(),
         }
     }
 }
@@ -323,5 +335,41 @@ mod tests {
 
         let legacy: LocalConfig = serde_json::from_str(r#"{"theme":"system"}"#).unwrap();
         assert_eq!(legacy.appearance().ui.theme_mode, ThemeMode::System);
+    }
+
+    #[test]
+    fn persists_the_terminal_permission_mode_and_repairs_unknown_values() {
+        use crate::domain::permission::TerminalPermissionMode;
+
+        let legacy: LocalConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.terminal_permission_mode, TerminalPermissionMode::Ask);
+        for junk in [r#""yolo""#, "7", "null", "{}"] {
+            let cfg: LocalConfig = serde_json::from_str(&format!(
+                r#"{{"useRtk":false,"terminalPermissionMode":{junk}}}"#
+            ))
+            .unwrap();
+            assert_eq!(
+                cfg.terminal_permission_mode,
+                TerminalPermissionMode::Ask,
+                "{junk}"
+            );
+            assert!(!cfg.use_rtk);
+        }
+
+        let dir = std::env::temp_dir().join(format!("kleiber-test-perm-{}", std::process::id()));
+        let file = dir.join("config.json");
+        let cfg = LocalConfig {
+            terminal_permission_mode: TerminalPermissionMode::Skip,
+            ..LocalConfig::default()
+        };
+        cfg.save_to(&file).unwrap();
+        assert!(fs::read_to_string(&file)
+            .unwrap()
+            .contains(r#""terminalPermissionMode": "skip""#));
+        assert_eq!(
+            LocalConfig::load_from(&file).terminal_permission_mode,
+            TerminalPermissionMode::Skip
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }

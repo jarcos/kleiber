@@ -15,6 +15,7 @@ import {
   type AppSettings,
   type PreferredTerminal,
   type ProviderReadiness,
+  type TerminalPermissionMode,
   type UpdateInfo,
 } from "../domain/settings";
 import type { AppearanceSettings, FontFamily } from "../domain/appearance";
@@ -341,6 +342,45 @@ export function SettingsModal({
                 </label>
               </section>
 
+
+              <section className="space-y-1.5">
+                <label className="flex flex-col gap-1.5">
+                  <span className="text-ui-11 font-medium uppercase tracking-[0.4px] text-[var(--ink-muted)]">
+                    Default terminal permission mode
+                  </span>
+                  <select
+                    value={draft.terminalPermissionMode}
+                    onChange={(e) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        terminalPermissionMode: e.target
+                          .value as TerminalPermissionMode,
+                      }))
+                    }
+                    className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1.5 text-ui-12 text-[var(--ink-primary)]"
+                  >
+                    <option value="ask">Ask (normal permission prompts)</option>
+                    <option value="auto">Auto (the CLI's auto mode)</option>
+                    <option value="skip">Skip all permission prompts</option>
+                  </select>
+                </label>
+                <p className="text-ui-11 text-[var(--ink-muted)]">
+                  Applies to new Claude Code and agy agent terminals, not to
+                  running ones, sign-in or autonomous runs. Ask adds no flags, so
+                  each CLI follows its own settings (agy starts in auto mode
+                  unless you configure it otherwise). A CLI that cannot run auto
+                  mode for your plan or model falls back to asking.
+                </p>
+                {draft.terminalPermissionMode === "skip" && (
+                  <p
+                    role="alert"
+                    className="rounded-[5px] border border-[var(--amber)] px-2.5 py-1.5 text-ui-12 text-[var(--amber)]"
+                  >
+                    Warning: agents can run commands and change files without
+                    confirmation.
+                  </p>
+                )}
+              </section>
 
               <section>
                 <label className="flex flex-col gap-1.5">

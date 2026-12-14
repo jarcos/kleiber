@@ -455,6 +455,7 @@ mod tests {
             mcp_catalog: &mcps,
             rtk_enabled: true,
             worktrees: None,
+            permission_mode: Default::default(),
         };
 
         let green = run_autonomous_batch(

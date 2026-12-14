@@ -11,6 +11,7 @@ use crate::application::ports::{
 use crate::domain::context_pack::{ContextPack, ContextPackBuilder, ContextPackInput};
 use crate::domain::handoff::handoff_prompt_section;
 use crate::domain::mcp::{McpSelection, McpServerSpec, ZeroBloatMcpSelector};
+use crate::domain::permission::TerminalPermissionMode;
 use crate::domain::project::ProjectKind;
 use crate::domain::routing::{ModelRecommendation, ProviderProfile, RoutingPolicy};
 use crate::domain::session::{
@@ -84,6 +85,8 @@ pub struct SessionUseCaseContext<'a> {
     pub rtk_enabled: bool,
     /// Git worktree isolation for concurrent sessions in one repository (`None` = disabled).
     pub worktrees: Option<&'a dyn WorktreeManager>,
+    /// Operator's default permission mode for new interactive terminals.
+    pub permission_mode: TerminalPermissionMode,
 }
 
 fn now_unix() -> u64 {
@@ -205,6 +208,7 @@ pub fn prepare_task_launch(
         provider_config_dir,
         resume,
         resume_message: trimmed_note,
+        permission_mode: ctx.permission_mode,
     };
     let spec = runner.build_command(&preview_req)?;
 
@@ -417,6 +421,7 @@ pub fn launch_with_handoff(
         provider_config_dir,
         resume: plan.resume,
         resume_message,
+        permission_mode: ctx.permission_mode,
     };
 
     let mut record = SessionRecord {
@@ -885,6 +890,7 @@ mod tests {
             mcp_catalog: &mcps,
             rtk_enabled: true,
             worktrees: None,
+            permission_mode: Default::default(),
         };
 
         let input = LaunchTaskInput {
@@ -959,6 +965,7 @@ mod tests {
             mcp_catalog: &mcps,
             rtk_enabled: false,
             worktrees: None,
+            permission_mode: Default::default(),
         };
 
         let bad_override = LaunchTaskInput {
@@ -1044,6 +1051,7 @@ mod tests {
             mcp_catalog: &mcps,
             rtk_enabled: true,
             worktrees: None,
+            permission_mode: Default::default(),
         };
 
         // Launch two Conductor sessions on different tasks of the same project.
@@ -1284,6 +1292,7 @@ mod tests {
             mcp_catalog: &mcps,
             rtk_enabled: false,
             worktrees: Some(&worktrees),
+            permission_mode: Default::default(),
         };
         let launch = |task_id: &str, mode| {
             launch_task_session(
@@ -1391,6 +1400,7 @@ mod tests {
             mcp_catalog: &mcps,
             rtk_enabled: false,
             worktrees: Some(&BrokenWorktrees),
+            permission_mode: Default::default(),
         };
         let launch = |task_id: &str, mode| {
             launch_task_session(
@@ -1609,6 +1619,7 @@ mod tests {
             mcp_catalog: &mcps,
             rtk_enabled: false,
             worktrees: None,
+            permission_mode: Default::default(),
         };
 
         let resumed = launch_task_session(

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_APPEARANCE } from "../domain/appearance";
@@ -16,6 +16,7 @@ const settings: AppSettings = {
   useRtk: true,
   ntfyTopic: null,
   ntfyServer: "https://ntfy.sh",
+  terminalPermissionMode: "ask",
 };
 
 function setup() {
@@ -118,6 +119,38 @@ describe("SettingsModal tabs", () => {
         preferredTerminal: "warp",
         defaultWorkspacesDir: "~/Sites",
       }),
+    );
+  });
+});
+
+describe("Default terminal permission mode", () => {
+  const select = () =>
+    screen.getByRole("combobox", {
+      name: "Default terminal permission mode",
+    });
+
+  it("offers the three modes and starts on the saved one", () => {
+    setup();
+    expect(select()).toHaveValue("ask");
+    expect(
+      within(select())
+        .getAllByRole("option")
+        .map((option) => option.getAttribute("value")),
+    ).toEqual(["ask", "auto", "skip"]);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("warns only while skip is selected and saves the choice", async () => {
+    const t = setup();
+    await t.user.selectOptions(select(), "auto");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await t.user.selectOptions(select(), "skip");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /run commands and change files without confirmation/i,
+    );
+    await t.user.click(screen.getByRole("button", { name: "Save Settings" }));
+    expect(t.onSave).toHaveBeenCalledWith(
+      expect.objectContaining({ terminalPermissionMode: "skip" }),
     );
   });
 });

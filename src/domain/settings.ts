@@ -10,6 +10,9 @@ export type PreferredTerminal =
   | "ghostty"
   | "warp";
 
+/** Provider-neutral permission mode of new interactive agent terminals. */
+export type TerminalPermissionMode = "ask" | "auto" | "skip";
+
 export type ProviderReadinessState =
   | "ready"
   | "sign_in_required"
@@ -69,6 +72,7 @@ export interface AppSettings {
   useRtk: boolean;
   ntfyTopic: string | null;
   ntfyServer: string;
+  terminalPermissionMode: TerminalPermissionMode;
 }
 
 export interface ProviderPreset {

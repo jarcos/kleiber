@@ -2,6 +2,7 @@ use crate::domain::appearance::FontFamily;
 use crate::domain::gate::GateEvaluation;
 use crate::domain::god_mode::InputRequest;
 use crate::domain::memory::WorkspaceSnapshot;
+use crate::domain::permission::TerminalPermissionMode;
 use crate::domain::project::{Project, ProjectKind};
 use crate::domain::quota::{QuotaReading, QuotaState};
 use crate::domain::readiness::ProviderReadiness;
@@ -99,6 +100,8 @@ pub struct SessionRequest {
     pub provider_config_dir: Option<String>,
     pub resume: bool,
     pub resume_message: Option<String>,
+    /// Honoured by interactive (Conductor) launches only.
+    pub permission_mode: TerminalPermissionMode,
 }
 
 /// Provider-agnostic runner port (Claude CLI, Antigravity CLI, Codex, OpenRouter, ACP, etc.).
