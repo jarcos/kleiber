@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::domain::conventions::WorkflowProfile;
 use crate::domain::project::{Project, ProjectKind, ProjectPhase};
 
 /// How a new project/workspace should be onboarded into Kleiber.
@@ -168,6 +169,9 @@ pub struct OnboardingRequest {
     pub phase: ProjectPhase,
     #[serde(default = "default_bootstrap_memory")]
     pub bootstrap_memory: bool,
+    /// Workflow written to the project's `KLEIBER.md`; `None` lets Kleiber infer it.
+    #[serde(default)]
+    pub workflow: Option<WorkflowProfile>,
 }
 
 fn default_phase() -> ProjectPhase {
@@ -190,6 +194,7 @@ pub struct ValidatedOnboardingPlan {
     pub init_git: bool,
     pub phase: ProjectPhase,
     pub bootstrap_memory: bool,
+    pub workflow: Option<WorkflowProfile>,
 }
 
 impl ValidatedOnboardingPlan {
@@ -232,6 +237,7 @@ impl ValidatedOnboardingPlan {
             init_git,
             phase: request.phase,
             bootstrap_memory: request.bootstrap_memory,
+            workflow: request.workflow,
         })
     }
 }
@@ -495,6 +501,12 @@ pub struct OnboardingReport {
     pub project: Project,
     pub analysis: WorkspaceAnalysis,
     pub memory_bootstrapped: bool,
+    /// Workflow recorded in `KLEIBER.md` (`None` for non-code workspaces).
+    #[serde(default)]
+    pub workflow: Option<WorkflowProfile>,
+    /// Whether onboarding wrote a fresh `KLEIBER.md` (an existing one is never overwritten).
+    #[serde(default)]
+    pub conventions_written: bool,
     pub steps: Vec<OnboardingStepResult>,
 }
 
@@ -593,10 +605,12 @@ mod tests {
             init_git: false,
             phase: ProjectPhase::Active,
             bootstrap_memory: true,
+            workflow: Some(WorkflowProfile::External),
         })
         .unwrap();
 
         assert_eq!(plan.name, "Backoffice");
+        assert_eq!(plan.workflow, Some(WorkflowProfile::External));
         assert_eq!(plan.preferred_kind, Some(ProjectKind::GitRepository));
         assert_eq!(
             plan.repository_url.as_ref().map(GitRemoteUrl::as_str),
@@ -613,6 +627,7 @@ mod tests {
             init_git: true,
             phase: ProjectPhase::Queue,
             bootstrap_memory: false,
+            workflow: None,
         })
         .unwrap();
         assert_eq!(local_new_git.explicit_id.as_deref(), Some("custom-id"));
@@ -631,6 +646,7 @@ mod tests {
             init_git: false,
             phase: ProjectPhase::Queue,
             bootstrap_memory: true,
+            workflow: None,
         })
         .unwrap();
         assert_eq!(local_existing.preferred_kind, None);
@@ -645,6 +661,7 @@ mod tests {
             init_git: false,
             phase: ProjectPhase::Queue,
             bootstrap_memory: true,
+            workflow: None,
         });
         assert_eq!(missing_url, Err(OnboardingError::EmptyRepositoryUrl));
 
@@ -658,6 +675,7 @@ mod tests {
             init_git: true,
             phase: ProjectPhase::Queue,
             bootstrap_memory: true,
+            workflow: None,
         });
         assert_eq!(empty_name, Err(OnboardingError::EmptyName));
 

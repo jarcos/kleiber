@@ -3,6 +3,7 @@ import type { Project } from "./portfolio";
 import {
   deriveFolderNameFromPath,
   deriveRepoNameFromUrl,
+  describeConventions,
   extractParentDirectory,
   inferDefaultWorkspacesDir,
   slugifyFolderName,
@@ -10,6 +11,8 @@ import {
   validateGitRepositoryUrl,
   validateOnboardingForm,
   validateTargetPath,
+  workflowChoiceApplies,
+  workflowFromChoice,
 } from "./onboarding";
 
 describe("onboarding domain helpers", () => {
@@ -158,5 +161,35 @@ describe("onboarding domain helpers", () => {
     expect(inferDefaultWorkspacesDir([], "git_repository", null)).toBe(
       "~/Projects",
     );
+  });
+
+  it("decides when the Git workflow choice applies and maps it to the request", () => {
+    expect(workflowChoiceApplies("git_clone", "non_code_workspace")).toBe(true);
+    expect(workflowChoiceApplies("local_new", "git_repository")).toBe(true);
+    expect(workflowChoiceApplies("local_new", "non_code_workspace")).toBe(false);
+    expect(workflowChoiceApplies("local_existing", "auto")).toBe(true);
+    expect(workflowChoiceApplies("local_existing", "non_code_workspace")).toBe(
+      false,
+    );
+
+    expect(workflowFromChoice("auto", true)).toBeNull();
+    expect(workflowFromChoice("trunk", true)).toBe("trunk");
+    expect(workflowFromChoice("external", true)).toBe("external");
+    expect(workflowFromChoice("external", false)).toBeNull();
+  });
+
+  it("describes the KLEIBER.md outcome of an onboarding report", () => {
+    expect(
+      describeConventions({ conventions_written: true, workflow: "external" }),
+    ).toBe("KLEIBER.md written (external workflow)");
+    expect(
+      describeConventions({ conventions_written: true, workflow: "trunk" }),
+    ).toBe("KLEIBER.md written (trunk workflow)");
+    expect(
+      describeConventions({ conventions_written: true, workflow: null }),
+    ).toBe("KLEIBER.md written (non-code workspace)");
+    expect(
+      describeConventions({ conventions_written: false, workflow: "trunk" }),
+    ).toBe("Existing KLEIBER.md preserved");
   });
 });

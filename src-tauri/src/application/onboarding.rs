@@ -1,6 +1,9 @@
 use crate::application::ports::{
-    DirectoryPicker, DirectoryState, MemoryStore, ProjectRepository, WorkspaceInspector,
-    WorkspaceProvisioner,
+    ConventionsStore, DirectoryPicker, DirectoryState, GitHostIdentity, MemoryStore,
+    ProjectRepository, WorkspaceInspector, WorkspaceProvisioner,
+};
+use crate::domain::conventions::{
+    infer_workflow, render_conventions, ConventionsProfile, WorkflowProfile, EXTERNAL_GIT_EXCLUDES,
 };
 use crate::domain::memory::MemoryDocument;
 use crate::domain::onboarding::{
@@ -18,6 +21,10 @@ pub struct OnboardingUseCaseContext<'a> {
     pub memory: &'a dyn MemoryStore,
     pub inspector: &'a dyn WorkspaceInspector,
     pub provisioner: &'a dyn WorkspaceProvisioner,
+    pub conventions: &'a dyn ConventionsStore,
+    pub identity: &'a dyn GitHostIdentity,
+    /// Canonical `KLEIBER.md` template whose profile block is filled per project.
+    pub conventions_template: &'a str,
     pub max_prioritized: usize,
 }
 
@@ -255,6 +262,30 @@ where
         detail: analysis_detail,
     });
 
+    let workflow = (resolved_kind == ProjectKind::GitRepository).then(|| {
+        plan.workflow.unwrap_or_else(|| {
+            let remote = plan
+                .repository_url
+                .as_ref()
+                .map(|url| url.as_str().to_string())
+                .or_else(|| snapshot.git_remote.clone());
+            match remote {
+                None => WorkflowProfile::Trunk,
+                Some(remote) => infer_workflow(Some(&remote), &ctx.identity.own_owners()),
+            }
+        })
+    });
+    let conventions_content = render_conventions(
+        ctx.conventions_template,
+        &ConventionsProfile {
+            kind: resolved_kind,
+            workflow,
+            gate_command: snapshot.gate_command.clone(),
+            stack: snapshot.detected_stack.clone(),
+        },
+    )
+    .map_err(|e| e.to_string())?;
+
     // Stage 4: Persist project in SQLite portfolio.
     emit(
         OnboardingStage::Persisting,
@@ -319,6 +350,40 @@ where
         (true, true)
     };
 
+    // Stage 5b: Write the profiled KLEIBER.md conventions without clobbering an existing one.
+    let workflow_detail = match workflow {
+        Some(profile) => format!("{} workflow", profile.label()),
+        None => "non-code workspace".to_string(),
+    };
+    let conventions_written = if ctx.conventions.has_conventions(target_path) {
+        steps.push(OnboardingStepResult {
+            stage: OnboardingStage::Bootstrapping,
+            label: "Write KLEIBER.md conventions".to_string(),
+            status: OnboardingStepStatus::Skipped,
+            detail: "Preserved existing KLEIBER.md in workspace".to_string(),
+        });
+        false
+    } else {
+        emit(
+            OnboardingStage::Bootstrapping,
+            5,
+            format!("Writing KLEIBER.md conventions ({workflow_detail})..."),
+        );
+        ctx.conventions
+            .write_conventions(target_path, &conventions_content)?;
+        steps.push(OnboardingStepResult {
+            stage: OnboardingStage::Bootstrapping,
+            label: "Write KLEIBER.md conventions".to_string(),
+            status: OnboardingStepStatus::Completed,
+            detail: format!("Created KLEIBER.md ({workflow_detail})"),
+        });
+        true
+    };
+    if workflow == Some(WorkflowProfile::External) {
+        ctx.conventions
+            .exclude_from_git(target_path, EXTERNAL_GIT_EXCLUDES)?;
+    }
+
     emit(
         OnboardingStage::Completed,
         TOTAL_ONBOARDING_STEPS,
@@ -346,6 +411,8 @@ where
         project,
         analysis,
         memory_bootstrapped,
+        workflow,
+        conventions_written,
         steps,
     })
 }
@@ -356,6 +423,7 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
+    use crate::domain::conventions::WorkflowProfile;
     use crate::domain::memory::WorkspaceSnapshot;
     use crate::domain::project::ProjectPhase;
 
@@ -420,6 +488,58 @@ mod tests {
     impl WorkspaceInspector for FakeInspector {
         fn inspect(&self, _: &str, _: ProjectKind) -> WorkspaceSnapshot {
             self.0.clone()
+        }
+    }
+
+    const TEMPLATE: &str =
+        "# KLEIBER.md\n<!-- kleiber:profile:start -->\n- placeholder\n<!-- kleiber:profile:end -->\n";
+
+    #[derive(Default)]
+    struct FakeConventions {
+        existing: Mutex<Vec<String>>,
+        written: Mutex<HashMap<String, String>>,
+        excluded: Mutex<Vec<(String, Vec<String>)>>,
+    }
+    impl ConventionsStore for FakeConventions {
+        fn has_conventions(&self, project_path: &str) -> bool {
+            self.existing
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|p| p == project_path)
+        }
+        fn write_conventions(&self, project_path: &str, content: &str) -> Result<(), String> {
+            self.written
+                .lock()
+                .unwrap()
+                .insert(project_path.to_string(), content.to_string());
+            Ok(())
+        }
+        fn exclude_from_git(&self, project_path: &str, patterns: &[&str]) -> Result<(), String> {
+            self.excluded.lock().unwrap().push((
+                project_path.to_string(),
+                patterns.iter().map(|p| p.to_string()).collect(),
+            ));
+            Ok(())
+        }
+    }
+
+    struct FakeIdentity {
+        owners: Vec<String>,
+        calls: Mutex<usize>,
+    }
+    impl FakeIdentity {
+        fn owners(list: &[&str]) -> Self {
+            Self {
+                owners: list.iter().map(|o| o.to_string()).collect(),
+                calls: Mutex::new(0),
+            }
+        }
+    }
+    impl GitHostIdentity for FakeIdentity {
+        fn own_owners(&self) -> Vec<String> {
+            *self.calls.lock().unwrap() += 1;
+            self.owners.clone()
         }
     }
 
@@ -491,11 +611,16 @@ mod tests {
             has_readme: true,
         });
         let provisioner = FakeProvisioner::with_state(DirectoryState::Missing, true);
+        let conventions = FakeConventions::default();
+        let identity = FakeIdentity::owners(&["jarcos"]);
         let ctx = OnboardingUseCaseContext {
             projects: &projects,
             memory: &memory,
             inspector: &inspector,
             provisioner: &provisioner,
+            conventions: &conventions,
+            identity: &identity,
+            conventions_template: TEMPLATE,
             max_prioritized: 3,
         };
 
@@ -512,6 +637,7 @@ mod tests {
                 init_git: false,
                 phase: ProjectPhase::Prioritized,
                 bootstrap_memory: true,
+                workflow: None,
             },
             |ev| progress_stages.push(ev.stage),
         )
@@ -525,7 +651,26 @@ mod tests {
         assert!(report.analysis.has_agents_md);
         assert!(report.analysis.has_memory_md);
         assert_eq!(report.analysis.stack, vec!["TypeScript", "React"]);
-        assert_eq!(report.steps.len(), 5);
+        assert_eq!(report.steps.len(), 6);
+        assert_eq!(report.workflow, Some(WorkflowProfile::External));
+        assert!(report.conventions_written);
+        assert_eq!(report.steps[5].status, OnboardingStepStatus::Completed);
+        assert!(report.steps[5].detail.contains("external"));
+        let kleiber_md = conventions.written.lock().unwrap()["~/Projects/backoffice"].clone();
+        assert!(kleiber_md.contains("- **Workflow**: external"));
+        assert!(kleiber_md.contains("Detected stack: TypeScript, React."));
+        assert!(!kleiber_md.contains("placeholder"));
+        assert_eq!(
+            conventions.excluded.lock().unwrap().as_slice(),
+            &[(
+                "~/Projects/backoffice".to_string(),
+                vec![
+                    "KLEIBER.md".to_string(),
+                    "MEMORY.md".to_string(),
+                    ".claude/skills/".to_string()
+                ]
+            )]
+        );
         assert_eq!(
             progress_stages,
             vec![
@@ -533,6 +678,7 @@ mod tests {
                 OnboardingStage::Provisioning,
                 OnboardingStage::Analyzing,
                 OnboardingStage::Persisting,
+                OnboardingStage::Bootstrapping,
                 OnboardingStage::Bootstrapping,
                 OnboardingStage::Completed,
             ]
@@ -566,11 +712,16 @@ mod tests {
         let memory = FakeMemoryStore::new();
         let inspector = FakeInspector(WorkspaceSnapshot::default());
         let provisioner = FakeProvisioner::with_state(DirectoryState::Missing, false);
+        let conventions = FakeConventions::default();
+        let identity = FakeIdentity::owners(&["jarcos"]);
         let ctx = OnboardingUseCaseContext {
             projects: &projects,
             memory: &memory,
             inspector: &inspector,
             provisioner: &provisioner,
+            conventions: &conventions,
+            identity: &identity,
+            conventions_template: TEMPLATE,
             max_prioritized: 1,
         };
 
@@ -587,6 +738,7 @@ mod tests {
                 init_git: false,
                 phase: ProjectPhase::Prioritized,
                 bootstrap_memory: true,
+                workflow: None,
             },
         )
         .unwrap_err();
@@ -606,6 +758,7 @@ mod tests {
                 init_git: false,
                 phase: ProjectPhase::Queue,
                 bootstrap_memory: false,
+                workflow: None,
             },
         )
         .unwrap_err();
@@ -624,6 +777,7 @@ mod tests {
                 init_git: false,
                 phase: ProjectPhase::Queue,
                 bootstrap_memory: false,
+                workflow: None,
             },
         )
         .unwrap_err();
@@ -643,6 +797,7 @@ mod tests {
                 init_git: false,
                 phase: ProjectPhase::Queue,
                 bootstrap_memory: true,
+                workflow: None,
             },
         )
         .unwrap_err();
@@ -662,6 +817,7 @@ mod tests {
                 init_git: false,
                 phase: ProjectPhase::Queue,
                 bootstrap_memory: true,
+                workflow: None,
             },
         )
         .unwrap_err();
@@ -682,6 +838,7 @@ mod tests {
                 init_git: false,
                 phase: ProjectPhase::Queue,
                 bootstrap_memory: true,
+                workflow: None,
             },
         )
         .unwrap_err();
@@ -695,11 +852,16 @@ mod tests {
         let memory = FakeMemoryStore::new();
         let inspector = FakeInspector(WorkspaceSnapshot::default());
         let provisioner = FakeProvisioner::with_state(DirectoryState::Missing, false);
+        let conventions = FakeConventions::default();
+        let identity = FakeIdentity::owners(&["jarcos"]);
         let ctx = OnboardingUseCaseContext {
             projects: &projects,
             memory: &memory,
             inspector: &inspector,
             provisioner: &provisioner,
+            conventions: &conventions,
+            identity: &identity,
+            conventions_template: TEMPLATE,
             max_prioritized: 3,
         };
 
@@ -716,6 +878,7 @@ mod tests {
                 init_git: true,
                 phase: ProjectPhase::Active,
                 bootstrap_memory: true,
+                workflow: None,
             },
         )
         .unwrap();
@@ -744,6 +907,7 @@ mod tests {
                 init_git: false,
                 phase: ProjectPhase::Queue,
                 bootstrap_memory: false,
+                workflow: None,
             },
         )
         .unwrap();
@@ -765,6 +929,7 @@ mod tests {
                 init_git: false,
                 phase: ProjectPhase::Queue,
                 bootstrap_memory: false,
+                workflow: None,
             },
         )
         .is_err());
@@ -781,6 +946,7 @@ mod tests {
                 init_git: false,
                 phase: ProjectPhase::Queue,
                 bootstrap_memory: false,
+                workflow: None,
             },
         )
         .is_err());
@@ -803,6 +969,7 @@ mod tests {
                 init_git: false,
                 phase: ProjectPhase::Active,
                 bootstrap_memory: true,
+                workflow: None,
             },
         )
         .unwrap();
@@ -832,6 +999,7 @@ mod tests {
                 init_git: false,
                 phase: ProjectPhase::Queue,
                 bootstrap_memory: false,
+                workflow: None,
             },
         )
         .unwrap();
@@ -851,6 +1019,7 @@ mod tests {
                 init_git: false,
                 phase: ProjectPhase::Queue,
                 bootstrap_memory: false,
+                workflow: None,
             },
         )
         .is_err());
@@ -868,9 +1037,195 @@ mod tests {
                 init_git: false,
                 phase: ProjectPhase::Queue,
                 bootstrap_memory: false,
+                workflow: None,
             },
         )
         .is_err());
+    }
+
+    #[test]
+    fn writes_trunk_conventions_for_own_and_local_repos_without_consulting_identity_needlessly() {
+        let projects = FakeProjectRepo(Mutex::new(vec![]));
+        let memory = FakeMemoryStore::new();
+        let inspector = FakeInspector(WorkspaceSnapshot::default());
+        let provisioner = FakeProvisioner::with_state(DirectoryState::Missing, false);
+        let conventions = FakeConventions::default();
+        let identity = FakeIdentity::owners(&["jarcos"]);
+        let ctx = OnboardingUseCaseContext {
+            projects: &projects,
+            memory: &memory,
+            inspector: &inspector,
+            provisioner: &provisioner,
+            conventions: &conventions,
+            identity: &identity,
+            conventions_template: TEMPLATE,
+            max_prioritized: 3,
+        };
+
+        // Own GitHub repository: trunk, no excludes.
+        let own = onboard_workspace(
+            &ctx,
+            OnboardingRequest {
+                id: None,
+                mode: OnboardingMode::GitClone,
+                name: "Own".into(),
+                target_path: "~/Projects/own".into(),
+                repository_url: Some("git@github.com:JArcos/own.git".into()),
+                kind: None,
+                init_git: false,
+                phase: ProjectPhase::Queue,
+                bootstrap_memory: false,
+                workflow: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(own.workflow, Some(WorkflowProfile::Trunk));
+        assert_eq!(*identity.calls.lock().unwrap(), 1);
+        assert!(
+            conventions.written.lock().unwrap()["~/Projects/own"].contains("- **Workflow**: trunk")
+        );
+
+        // New local repository: no remote, trunk without asking the Git host.
+        let local = onboard_workspace(
+            &ctx,
+            OnboardingRequest {
+                id: None,
+                mode: OnboardingMode::LocalNew,
+                name: "Local".into(),
+                target_path: "~/Projects/local".into(),
+                repository_url: None,
+                kind: None,
+                init_git: true,
+                phase: ProjectPhase::Queue,
+                bootstrap_memory: false,
+                workflow: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(local.workflow, Some(WorkflowProfile::Trunk));
+
+        // Explicit choice wins over inference and skips the identity lookup.
+        let forced = onboard_workspace(
+            &ctx,
+            OnboardingRequest {
+                id: None,
+                mode: OnboardingMode::GitClone,
+                name: "Forced".into(),
+                target_path: "~/Projects/forced".into(),
+                repository_url: Some("https://github.com/someone/else".into()),
+                kind: None,
+                init_git: false,
+                phase: ProjectPhase::Queue,
+                bootstrap_memory: false,
+                workflow: Some(WorkflowProfile::Trunk),
+            },
+        )
+        .unwrap();
+        assert_eq!(forced.workflow, Some(WorkflowProfile::Trunk));
+        assert_eq!(*identity.calls.lock().unwrap(), 1);
+        assert!(conventions.excluded.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn preserves_existing_conventions_and_handles_non_code_and_broken_templates() {
+        let projects = FakeProjectRepo(Mutex::new(vec![]));
+        let memory = FakeMemoryStore::new();
+        let inspector = FakeInspector(WorkspaceSnapshot {
+            git_remote: Some("https://github.com/ManuelSagorski/Backoffice".into()),
+            ..WorkspaceSnapshot::default()
+        });
+        let provisioner = FakeProvisioner::with_state(DirectoryState::NonEmptyDir, true);
+        let conventions = FakeConventions::default();
+        conventions
+            .existing
+            .lock()
+            .unwrap()
+            .push("~/Projects/backoffice".into());
+        let identity = FakeIdentity::owners(&["jarcos"]);
+        let ctx = OnboardingUseCaseContext {
+            projects: &projects,
+            memory: &memory,
+            inspector: &inspector,
+            provisioner: &provisioner,
+            conventions: &conventions,
+            identity: &identity,
+            conventions_template: TEMPLATE,
+            max_prioritized: 3,
+        };
+
+        // Existing external checkout with its own KLEIBER.md: kept, but still excluded.
+        let existing = onboard_workspace(
+            &ctx,
+            OnboardingRequest {
+                id: None,
+                mode: OnboardingMode::LocalExisting,
+                name: "Backoffice".into(),
+                target_path: "~/Projects/backoffice".into(),
+                repository_url: None,
+                kind: None,
+                init_git: false,
+                phase: ProjectPhase::Queue,
+                bootstrap_memory: false,
+                workflow: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(existing.workflow, Some(WorkflowProfile::External));
+        assert!(!existing.conventions_written);
+        assert_eq!(existing.steps[5].status, OnboardingStepStatus::Skipped);
+        assert!(existing.steps[5]
+            .detail
+            .contains("Preserved existing KLEIBER.md"));
+        assert!(conventions.written.lock().unwrap().is_empty());
+        assert_eq!(conventions.excluded.lock().unwrap().len(), 1);
+
+        // Non-code workspace: no workflow, no excludes, non-code profile.
+        *provisioner.is_git.lock().unwrap() = false;
+        let notes = onboard_workspace(
+            &ctx,
+            OnboardingRequest {
+                id: None,
+                mode: OnboardingMode::LocalExisting,
+                name: "Notes".into(),
+                target_path: "~/Docs/notes".into(),
+                repository_url: None,
+                kind: None,
+                init_git: false,
+                phase: ProjectPhase::Queue,
+                bootstrap_memory: false,
+                workflow: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(notes.workflow, None);
+        assert!(notes.conventions_written);
+        assert!(notes.steps[5].detail.contains("non-code"));
+        assert!(conventions.written.lock().unwrap()["~/Docs/notes"]
+            .contains("- **Kind**: non-code workspace"));
+        assert_eq!(conventions.excluded.lock().unwrap().len(), 1);
+
+        // A template without profile markers is a programming error surfaced to the user.
+        let broken_ctx = OnboardingUseCaseContext {
+            conventions_template: "# no markers\n",
+            ..ctx
+        };
+        let err = onboard_workspace(
+            &broken_ctx,
+            OnboardingRequest {
+                id: None,
+                mode: OnboardingMode::LocalExisting,
+                name: "Docs".into(),
+                target_path: "~/Docs/other".into(),
+                repository_url: None,
+                kind: None,
+                init_git: false,
+                phase: ProjectPhase::Queue,
+                bootstrap_memory: false,
+                workflow: None,
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("profile markers"));
     }
 
     #[test]

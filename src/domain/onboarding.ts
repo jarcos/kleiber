@@ -12,6 +12,12 @@ export type OnboardingStage =
 
 export type OnboardingStepStatus = "completed" | "skipped";
 
+/** How work reaches a Git project's history, recorded in its `KLEIBER.md`. */
+export type WorkflowProfile = "trunk" | "external";
+
+/** Wizard choice: let Kleiber infer the workflow, or force one. */
+export type WorkflowChoice = "auto" | WorkflowProfile;
+
 export interface OnboardingRequest {
   id?: string | null;
   mode: OnboardingMode;
@@ -22,6 +28,7 @@ export interface OnboardingRequest {
   init_git: boolean;
   phase: ProjectPhase;
   bootstrap_memory: boolean;
+  workflow?: WorkflowProfile | null;
 }
 
 export interface OnboardingProgressEvent {
@@ -57,7 +64,37 @@ export interface OnboardingReport {
   project: Project;
   analysis: WorkspaceAnalysis;
   memory_bootstrapped: boolean;
+  workflow: WorkflowProfile | null;
+  conventions_written: boolean;
   steps: OnboardingStepResult[];
+}
+
+/** The Git workflow only matters for Git projects; non-code workspaces have none. */
+export function workflowChoiceApplies(
+  mode: OnboardingMode,
+  kind: ProjectKind | "auto",
+): boolean {
+  return mode === "git_clone" || kind !== "non_code_workspace";
+}
+
+/** Maps the wizard choice to the request: `null` lets the backend infer it. */
+export function workflowFromChoice(
+  choice: WorkflowChoice,
+  applies: boolean,
+): WorkflowProfile | null {
+  return applies && choice !== "auto" ? choice : null;
+}
+
+export function describeConventions(
+  report: Pick<OnboardingReport, "conventions_written" | "workflow">,
+): string {
+  if (!report.conventions_written) {
+    return "Existing KLEIBER.md preserved";
+  }
+  const profile = report.workflow
+    ? `${report.workflow} workflow`
+    : "non-code workspace";
+  return `KLEIBER.md written (${profile})`;
 }
 
 export function validateGitRepositoryUrl(raw: string): string | null {

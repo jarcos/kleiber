@@ -238,6 +238,20 @@ pub trait WorkspaceProvisioner: Send + Sync {
     fn init_git_repository(&self, path: &str) -> Result<(), String>;
 }
 
+/// Narrow port for a project's `KLEIBER.md` conventions file and its local Git excludes.
+pub trait ConventionsStore: Send + Sync {
+    fn has_conventions(&self, project_path: &str) -> bool;
+    fn write_conventions(&self, project_path: &str, content: &str) -> Result<(), String>;
+    /// Lists `patterns` in the repository's `.git/info/exclude` (idempotent).
+    fn exclude_from_git(&self, project_path: &str, patterns: &[&str]) -> Result<(), String>;
+}
+
+/// Narrow port telling which Git hosting owners (users/organizations) belong to the user.
+pub trait GitHostIdentity: Send + Sync {
+    /// Own owner names; empty when they cannot be determined.
+    fn own_owners(&self) -> Vec<String>;
+}
+
 /// Narrow port for interactively picking a local directory from the OS file dialog.
 pub trait DirectoryPicker: Send + Sync {
     fn pick_directory(&self) -> Result<Option<String>, String>;

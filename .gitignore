@@ -26,3 +26,6 @@ src-tauri/gen/schemas/
 .vscode/
 *.swp
 *.swo
+
+# Session failover handoffs (transient, written per session by Kleiber)
+docs/handoffs/

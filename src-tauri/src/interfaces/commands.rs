@@ -30,10 +30,11 @@ use crate::application::portfolio::{
     change_project_phase, list_projects, register_project, RegisterProjectCommand,
 };
 use crate::application::ports::{
-    ClipboardWriter, DirectoryPicker, GateRunner, MemoryStore, Notifier, ProviderReadinessProbe,
-    QuotaProbe, RunnerResolver, SessionLivenessProbe, SessionLogStore, SessionRepository,
-    SkillSyncStore, SystemClock, SystemFontCatalog, TaskImporter, TaskRepository, TriageRunner,
-    WorkspaceInspector, WorkspaceProvisioner, WorktreeManager,
+    ClipboardWriter, ConventionsStore, DirectoryPicker, GateRunner, GitHostIdentity, MemoryStore,
+    Notifier, ProviderReadinessProbe, QuotaProbe, RunnerResolver, SessionLivenessProbe,
+    SessionLogStore, SessionRepository, SkillSyncStore, SystemClock, SystemFontCatalog,
+    TaskImporter, TaskRepository, TriageRunner, WorkspaceInspector, WorkspaceProvisioner,
+    WorktreeManager,
 };
 use crate::application::quota::{
     failover_session, list_provider_quotas, profiles_with_live_quotas, record_launch_quota,
@@ -89,6 +90,7 @@ use crate::infrastructure::clipboard::SystemClipboard;
 use crate::infrastructure::config::{appearance_from_json, expand_user_path, LocalConfig};
 use crate::infrastructure::fonts::SystemFonts;
 use crate::infrastructure::git::gate_runner::ShellGateRunner;
+use crate::infrastructure::git::host_identity::GhCliIdentity;
 use crate::infrastructure::git::workspace_provisioner::{
     FsGitWorkspaceProvisioner, OsDirectoryPicker,
 };
@@ -96,6 +98,9 @@ use crate::infrastructure::git::worktree_manager::GitWorktreeManager;
 use crate::infrastructure::importers::features_json::FeaturesJsonImporter;
 use crate::infrastructure::importers::markdown_kanban::MarkdownKanbanImporter;
 use crate::infrastructure::logs::jsonl_store::JsonlSessionLogStore;
+use crate::infrastructure::memory::conventions_store::{
+    FsConventionsStore, KLEIBER_CONVENTIONS_TEMPLATE,
+};
 use crate::infrastructure::memory::fs_store::FsMemoryStore;
 use crate::infrastructure::memory::inspector::FsWorkspaceInspector;
 use crate::infrastructure::notifications::fanout::FanoutNotifier;
@@ -113,12 +118,25 @@ pub enum ImportFormat {
     MarkdownKanban,
 }
 
+/// Test-only identity: no own owners and no `gh` process spawned.
+#[cfg(test)]
+struct NoGitHostIdentity;
+
+#[cfg(test)]
+impl GitHostIdentity for NoGitHostIdentity {
+    fn own_owners(&self) -> Vec<String> {
+        vec![]
+    }
+}
+
 /// Shared application state wired at Tauri's composition root.
 pub struct AppState {
     pub sqlite: Arc<SqliteRepository>,
     pub memory: Arc<dyn MemoryStore>,
     pub inspector: Arc<dyn WorkspaceInspector>,
     pub provisioner: Arc<dyn WorkspaceProvisioner>,
+    pub conventions: Arc<dyn ConventionsStore>,
+    pub git_identity: Arc<dyn GitHostIdentity>,
     pub directory_picker: Arc<dyn DirectoryPicker>,
     pub logs: Arc<dyn SessionLogStore>,
     pub runners: Arc<dyn RunnerResolver>,
@@ -155,6 +173,8 @@ impl AppState {
             memory: Arc::new(FsMemoryStore),
             inspector: Arc::new(FsWorkspaceInspector::system()),
             provisioner: Arc::new(FsGitWorkspaceProvisioner::system()),
+            conventions: Arc::new(FsConventionsStore),
+            git_identity: Arc::new(GhCliIdentity::system()),
             directory_picker: Arc::new(OsDirectoryPicker::system()),
             logs,
             runners,
@@ -191,6 +211,8 @@ impl AppState {
             memory: Arc::new(FsMemoryStore),
             inspector: Arc::new(FsWorkspaceInspector::system()),
             provisioner: Arc::new(FsGitWorkspaceProvisioner::system()),
+            conventions: Arc::new(FsConventionsStore),
+            git_identity: Arc::new(NoGitHostIdentity),
             directory_picker: Arc::new(OsDirectoryPicker::system()),
             logs: Arc::new(JsonlSessionLogStore::new(temp.join("logs"))),
             runners: Arc::new(AgentRunnerRegistry::with_reference_adapters(
@@ -349,6 +371,9 @@ impl AppState {
             memory: self.memory.as_ref(),
             inspector: self.inspector.as_ref(),
             provisioner: self.provisioner.as_ref(),
+            conventions: self.conventions.as_ref(),
+            identity: self.git_identity.as_ref(),
+            conventions_template: KLEIBER_CONVENTIONS_TEMPLATE,
             max_prioritized: self.current_config().max_prioritized_projects,
         };
         onboard_workspace_with_progress(&ctx, request, on_progress)
@@ -718,6 +743,8 @@ pub async fn cmd_onboard_workspace(
     let memory = state.memory.clone();
     let inspector = state.inspector.clone();
     let provisioner = state.provisioner.clone();
+    let conventions = state.conventions.clone();
+    let git_identity = state.git_identity.clone();
     let max_prioritized = state.current_config().max_prioritized_projects;
 
     tauri::async_runtime::spawn_blocking(move || {
@@ -726,6 +753,9 @@ pub async fn cmd_onboard_workspace(
             memory: memory.as_ref(),
             inspector: inspector.as_ref(),
             provisioner: provisioner.as_ref(),
+            conventions: conventions.as_ref(),
+            identity: git_identity.as_ref(),
+            conventions_template: KLEIBER_CONVENTIONS_TEMPLATE,
             max_prioritized,
         };
         onboard_workspace_with_progress(&ctx, request, |event| {
@@ -1848,6 +1878,7 @@ mod tests {
                     init_git: false,
                     phase: ProjectPhase::Active,
                     bootstrap_memory: true,
+                    workflow: None,
                 },
                 |ev| stages.push(ev.stage),
             )
@@ -1862,6 +1893,12 @@ mod tests {
         assert!(report.analysis.stack.contains(&"TypeScript".to_string()));
         assert_eq!(stages.last(), Some(&OnboardingStage::Completed));
         assert!(target.join("MEMORY.md").is_file());
+        assert!(report.conventions_written);
+        let kleiber_md = fs::read_to_string(target.join("KLEIBER.md")).unwrap();
+        assert!(kleiber_md.contains("- **Workflow**: external"));
+        assert!(kleiber_md.contains("## 8. Data and secrets"));
+        let exclude = fs::read_to_string(target.join(".git/info/exclude")).unwrap();
+        assert!(exclude.contains("KLEIBER.md\nMEMORY.md\n"));
         assert_eq!(list_projects(state.sqlite.as_ref()).unwrap().len(), 1);
 
         let _ = fs::remove_dir_all(&dir);

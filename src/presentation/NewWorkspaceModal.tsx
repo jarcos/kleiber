@@ -2,14 +2,18 @@ import { useEffect, useState, type FormEvent } from "react";
 import {
   deriveFolderNameFromPath,
   deriveRepoNameFromUrl,
+  describeConventions,
   inferDefaultWorkspacesDir,
   slugifyFolderName,
   suggestTargetPath,
   validateOnboardingForm,
+  workflowChoiceApplies,
+  workflowFromChoice,
   type OnboardingMode,
   type OnboardingProgressEvent,
   type OnboardingReport,
   type OnboardingRequest,
+  type WorkflowChoice,
 } from "../domain/onboarding";
 import {
   phaseLabel,
@@ -74,6 +78,7 @@ export function NewWorkspaceModal({
   const [newKind, setNewKind] = useState<ProjectKind>("git_repository");
   const [phase, setPhase] = useState<ProjectPhase>("queue");
   const [bootstrapMemory, setBootstrapMemory] = useState(true);
+  const [workflowChoice, setWorkflowChoice] = useState<WorkflowChoice>("auto");
 
   const [pickingDir, setPickingDir] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -229,6 +234,7 @@ export function NewWorkspaceModal({
       init_git: mode === "local_new" && newKind === "git_repository",
       phase,
       bootstrap_memory: bootstrapMemory,
+      workflow: workflowFromChoice(workflowChoice, workflowApplies),
     };
 
     try {
@@ -240,6 +246,11 @@ export function NewWorkspaceModal({
       setSubmitting(false);
     }
   }
+
+  const workflowApplies = workflowChoiceApplies(
+    mode,
+    mode === "local_new" ? newKind : existingKind,
+  );
 
   const activeTabHint =
     MODE_TABS.find((t) => t.id === mode)?.hint ?? "";
@@ -339,6 +350,7 @@ export function NewWorkspaceModal({
                       ? "Existing MEMORY.md preserved"
                       : "MEMORY.md skipped"}
                 </span>
+                <span>{describeConventions(report)}</span>
                 {report.analysis.has_agents_md && <span>AGENTS.md found</span>}
               </div>
             </div>
@@ -565,6 +577,39 @@ export function NewWorkspaceModal({
                 </select>
               </div>
             </div>
+
+            {workflowApplies && (
+              <div className="space-y-1">
+                <label
+                  htmlFor="onboard-workflow"
+                  className="block text-ui-11 font-medium text-[var(--ink-secondary)]"
+                >
+                  Git Workflow
+                </label>
+                <select
+                  id="onboard-workflow"
+                  aria-label="Git workflow"
+                  disabled={submitting}
+                  value={workflowChoice}
+                  onChange={(e) =>
+                    setWorkflowChoice(e.target.value as WorkflowChoice)
+                  }
+                  className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-2 text-ui-12 text-[var(--ink-secondary)]"
+                >
+                  <option value="auto">
+                    Auto: trunk for your own repos, external otherwise
+                  </option>
+                  <option value="trunk">Trunk: commit and push to main</option>
+                  <option value="external">
+                    External: branches + pull requests, never push main
+                  </option>
+                </select>
+                <p className="text-ui-10h text-[var(--ink-muted)]">
+                  Written to the project&apos;s KLEIBER.md (never overwrites an
+                  existing one).
+                </p>
+              </div>
+            )}
 
             <label className="flex cursor-pointer items-center gap-2 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-window)] px-3 py-2 text-ui-12 text-[var(--ink-secondary)]">
               <input

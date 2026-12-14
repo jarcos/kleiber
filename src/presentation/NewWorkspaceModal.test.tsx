@@ -32,6 +32,8 @@ function sampleReport(overrides?: Partial<OnboardingReport>): OnboardingReport {
       has_agents_md: true,
     },
     memory_bootstrapped: true,
+    workflow: "external",
+    conventions_written: true,
     steps: [
       {
         stage: "validating",
@@ -121,6 +123,7 @@ describe("NewWorkspaceModal", () => {
       init_git: false,
       phase: "active",
       bootstrap_memory: true,
+      workflow: null,
     });
 
     await waitFor(() => expect(emitProgress).not.toBeNull());
@@ -147,6 +150,9 @@ describe("NewWorkspaceModal", () => {
     expect(screen.getByText("TypeScript")).toBeInTheDocument();
     expect(screen.getByText("Next.js")).toBeInTheDocument();
     expect(screen.getByText("MEMORY.md bootstrapped")).toBeInTheDocument();
+    expect(
+      screen.getByText("KLEIBER.md written (external workflow)"),
+    ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Open Workspace" }));
     expect(onOpenProject).toHaveBeenCalledWith("backoffice");
@@ -182,6 +188,8 @@ describe("NewWorkspaceModal", () => {
             has_agents_md: false,
           },
           memory_bootstrapped: false,
+          workflow: null,
+          conventions_written: true,
           steps: [
             {
               stage: "bootstrapping",
@@ -221,12 +229,19 @@ describe("NewWorkspaceModal", () => {
       "existing-notes",
     );
 
+    // The Git workflow can be forced instead of inferred.
+    expect(screen.getByLabelText("Git workflow")).toHaveValue("auto");
+    await user.selectOptions(screen.getByLabelText("Git workflow"), "trunk");
+
     // Backend error displays inline alert and preserves inputs.
     await user.click(
       screen.getByRole("button", { name: "Connect & Analyze Workspace" }),
     );
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "target directory is not empty",
+    );
+    expect(onOnboard).toHaveBeenLastCalledWith(
+      expect.objectContaining({ mode: "local_existing", workflow: "trunk" }),
     );
 
     // Switch to New Local Workspace mode, create non-code workspace without MEMORY.md bootstrap.
@@ -238,6 +253,7 @@ describe("NewWorkspaceModal", () => {
       screen.getByLabelText("Workspace kind"),
       "non_code_workspace",
     );
+    expect(screen.queryByLabelText("Git workflow")).toBeNull();
     await user.click(screen.getByLabelText("Bootstrap MEMORY.md"));
     await user.click(screen.getByRole("button", { name: "Create Workspace" }));
 
@@ -249,6 +265,7 @@ describe("NewWorkspaceModal", () => {
         kind: "non_code_workspace",
         init_git: false,
         bootstrap_memory: false,
+        workflow: null,
       }),
     );
   });
