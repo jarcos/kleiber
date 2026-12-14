@@ -116,6 +116,28 @@ export interface FailoverResult {
   new_session: SessionRecord;
 }
 
+type ResumedSession = Pick<
+  SessionRecord,
+  "provider_id" | "provider_name" | "model"
+>;
+
+/** What to tell the operator after Resume, given the session it continued from. */
+export function resumeNotice(
+  record: ResumedSession,
+  previous: ResumedSession | null,
+  quotas: Pick<QuotaState, "provider_id" | "available_pct">[],
+): string {
+  if (previous && previous.provider_id !== record.provider_id) {
+    return `Started a fresh session on ${record.provider_name} (${record.model}); it does not continue the ${previous.provider_name} conversation.`;
+  }
+  const exhausted = quotas.some(
+    (q) => q.provider_id === record.provider_id && q.available_pct === 0,
+  );
+  return exhausted
+    ? `Session reopened on ${record.provider_name}, which has no quota left. Use Failover to continue on another provider.`
+    : `Session resumed on ${record.provider_name} (${record.model}).`;
+}
+
 export function canResumeSession(
   latestSession: SessionRecord | null,
   taskStatus: string,

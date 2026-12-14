@@ -131,6 +131,12 @@ pub trait SessionLogStore: Send + Sync {
     ) -> Result<Vec<SessionLogEntry>, String>;
 }
 
+/// Narrow port summarizing the uncommitted work of a repository working directory.
+pub trait RepositoryStateReader: Send + Sync {
+    /// Short status plus diff stat of `directory`.
+    fn working_state(&self, directory: &str) -> Result<String, String>;
+}
+
 /// Narrow persistence port for live subscription/provider quota accounting.
 pub trait QuotaRepository: Send + Sync {
     fn list(&self) -> Result<Vec<QuotaState>, String>;

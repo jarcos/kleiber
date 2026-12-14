@@ -9,6 +9,7 @@ use crate::application::ports::{
     SessionRepository, SessionRequest, TaskRepository, WorktreeManager,
 };
 use crate::domain::context_pack::{ContextPack, ContextPackBuilder, ContextPackInput};
+use crate::domain::handoff::handoff_prompt_section;
 use crate::domain::mcp::{McpSelection, McpServerSpec, ZeroBloatMcpSelector};
 use crate::domain::project::ProjectKind;
 use crate::domain::routing::{ModelRecommendation, ProviderProfile, RoutingPolicy};
@@ -55,7 +56,19 @@ pub struct LaunchPlan {
     pub context_pack: ContextPack,
     pub rtk_enabled: bool,
     pub command_preview: String,
+    /// True when the launch continues the previous CLI conversation (`--continue`).
+    #[serde(default)]
+    pub resume: bool,
 }
+
+/// Saved handoff that a fresh session on another provider continues from.
+pub struct SessionHandoff<'a> {
+    pub markdown: &'a str,
+    pub path: &'a str,
+}
+
+/// Log stream holding the notes the operator attached to a resume.
+pub const OPERATOR_STREAM: &str = "operator";
 
 /// Bundled dependencies for session orchestration use cases.
 pub struct SessionUseCaseContext<'a> {
@@ -121,29 +134,35 @@ pub fn prepare_task_launch(
         .find_by_id(task.project_id())?
         .ok_or_else(|| format!("project '{}' does not exist", task.project_id()))?;
 
-    let explicit_override = input
+    let picked = input
         .provider_override
         .as_deref()
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    let effective_override = if explicit_override.is_some() {
-        explicit_override
-    } else if input.resume {
-        ctx.sessions
-            .list(Some(project.id()))?
-            .into_iter()
-            .filter(|s| s.task_id == task.id())
-            .max_by_key(|s| s.started_at_unix)
-            .map(|s| s.provider_id)
-            .filter(|pid| ctx.providers.iter().any(|p| p.id == *pid && p.enabled))
+        .filter(|s| !s.is_empty());
+    let previous_provider = if input.resume {
+        latest_task_session(ctx.sessions, project.id(), task.id())?.map(|s| s.provider_id)
     } else {
         None
     };
-
-    let pool = select_providers_pool(ctx.providers, effective_override.as_deref())?;
-    let recommendation =
-        RoutingPolicy::recommend(task.complexity(), &pool).map_err(|e| e.to_string())?;
+    // Only the CLI that held a conversation can continue it.
+    let resume = input.resume
+        && previous_provider
+            .as_deref()
+            .map_or(true, |previous| picked.map_or(true, |id| id == previous));
+    let reopened = previous_provider
+        .as_deref()
+        .filter(|_| resume)
+        .and_then(|id| ctx.providers.iter().find(|p| p.id == id && p.enabled));
+    // Reopening ignores quota: the operator fails over from the reopened session if needed.
+    let (recommendation, resume) = match reopened {
+        Some(profile) => (RoutingPolicy::pin(task.complexity(), profile), true),
+        None => {
+            let pool = select_providers_pool(ctx.providers, picked)?;
+            let routed =
+                RoutingPolicy::recommend(task.complexity(), &pool).map_err(|e| e.to_string())?;
+            (routed, resume && previous_provider.is_none())
+        }
+    };
 
     let mcp_selection = ZeroBloatMcpSelector::select(&input.required_capabilities, ctx.mcp_catalog);
     let memory_doc = read_project_memory(ctx.projects, ctx.memory, project.id())?;
@@ -184,7 +203,7 @@ pub fn prepare_task_launch(
         rtk_enabled: ctx.rtk_enabled,
         provider_binary,
         provider_config_dir,
-        resume: input.resume,
+        resume,
         resume_message: trimmed_note,
     };
     let spec = runner.build_command(&preview_req)?;
@@ -201,7 +220,20 @@ pub fn prepare_task_launch(
         context_pack,
         rtk_enabled: ctx.rtk_enabled,
         command_preview: spec.command_preview,
+        resume,
     })
+}
+
+fn latest_task_session(
+    sessions: &dyn SessionRepository,
+    project_id: &str,
+    task_id: &str,
+) -> Result<Option<SessionRecord>, String> {
+    Ok(sessions
+        .list(Some(project_id))?
+        .into_iter()
+        .filter(|s| s.task_id == task_id)
+        .max_by_key(|s| s.started_at_unix))
 }
 
 fn next_unique_session_id(existing: &[SessionRecord], task_id: &str, started_at: u64) -> String {
@@ -224,6 +256,15 @@ fn next_unique_session_id(existing: &[SessionRecord], task_id: &str, started_at:
 pub fn launch_task_session(
     ctx: &SessionUseCaseContext<'_>,
     input: &LaunchTaskInput,
+) -> Result<SessionRecord, String> {
+    launch_with_handoff(ctx, input, None)
+}
+
+/// [`launch_task_session`] for a session that takes over another one's work.
+pub fn launch_with_handoff(
+    ctx: &SessionUseCaseContext<'_>,
+    input: &LaunchTaskInput,
+    handoff: Option<&SessionHandoff<'_>>,
 ) -> Result<SessionRecord, String> {
     let plan = prepare_task_launch(ctx, input)?;
 
@@ -252,7 +293,12 @@ pub fn launch_task_session(
     let mut working_dir = plan.working_dir.clone();
     let mut worktree_path = None;
     let mut isolation_notice = None;
-    if let (true, Some(manager)) = (concurrency.isolate_in_worktree, worktrees) {
+    // Continued work stays where it was left, even if nothing else is running any more.
+    let continues_in_worktree = (input.resume || handoff.is_some())
+        && latest_task_session(ctx.sessions, &plan.project_id, &plan.task_id)?
+            .is_some_and(|s| s.worktree_path.is_some());
+    let isolate = concurrency.isolate_in_worktree || continues_in_worktree;
+    if let (true, Some(manager)) = (isolate, worktrees) {
         let worktree_plan = WorktreePlan::for_task(&plan.project_id, &plan.task_id);
         match manager.ensure_worktree(&plan.working_dir, &worktree_plan) {
             Ok(path) => {
@@ -275,6 +321,11 @@ pub fn launch_task_session(
                 ));
             }
         }
+    }
+
+    if let Some(handoff) = handoff {
+        let section = handoff_prompt_section(&context_pack_md, handoff.markdown, handoff.path);
+        context_pack_md.push_str(&section);
     }
 
     // Move task to InProgress validating dependency invariants before spawning.
@@ -305,11 +356,7 @@ pub fn launch_task_session(
     let session_id = next_unique_session_id(&existing, &plan.task_id, started_at);
     let log_path = ctx.logs.log_path_for(&session_id);
 
-    let action_verb = if input.resume {
-        "Resuming"
-    } else {
-        "Launching"
-    };
+    let action_verb = if plan.resume { "Resuming" } else { "Launching" };
     ctx.logs.append(
         &session_id,
         &SessionLogEntry {
@@ -348,6 +395,16 @@ pub fn launch_task_session(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
+    if let Some(note) = resume_message.as_deref().filter(|_| input.resume) {
+        ctx.logs.append(
+            &session_id,
+            &SessionLogEntry {
+                timestamp_unix: started_at,
+                stream: OPERATOR_STREAM.to_string(),
+                message: note.to_string(),
+            },
+        )?;
+    }
     let request = SessionRequest {
         session_id: session_id.clone(),
         working_dir,
@@ -358,7 +415,7 @@ pub fn launch_task_session(
         rtk_enabled: plan.rtk_enabled,
         provider_binary,
         provider_config_dir,
-        resume: input.resume,
+        resume: plan.resume,
         resume_message,
     };
 

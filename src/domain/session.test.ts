@@ -6,6 +6,7 @@ import {
   formatResetCountdown,
   gateVerdictLabel,
   mapKeyboardEventToTmux,
+  resumeNotice,
   resolveCustomTerminalKeySequence,
   sessionStatusLabel,
   splitTextWithUrls,
@@ -192,5 +193,34 @@ describe("session domain labels", () => {
       canResumeSession(completedSession, "in_progress", "orchestrator"),
     ).toBe(false);
     expect(canResumeSession(null, "in_progress", "conductor")).toBe(false);
+  });
+});
+
+describe("resumeNotice", () => {
+  const session = (provider_id: string, provider_name: string) => ({
+    provider_id,
+    provider_name,
+    model: "sonnet",
+  });
+  const claude = session("claude-personal", "Claude Code (Claude Pro)");
+  const agy = session("antigravity", "Antigravity (Google AI Pro)");
+
+  it("confirms an ordinary resume", () => {
+    expect(resumeNotice(claude, claude, [])).toBe(
+      "Session resumed on Claude Code (Claude Pro) (sonnet).",
+    );
+  });
+
+  it("points to Failover when the reopened provider has no quota left", () => {
+    const quotas = [{ provider_id: "claude-personal", available_pct: 0 }];
+    expect(resumeNotice(claude, claude, quotas)).toBe(
+      "Session reopened on Claude Code (Claude Pro), which has no quota left. Use Failover to continue on another provider.",
+    );
+  });
+
+  it("says when another provider could not continue the conversation", () => {
+    expect(resumeNotice(agy, claude, [])).toBe(
+      "Started a fresh session on Antigravity (Google AI Pro) (sonnet); it does not continue the Claude Code (Claude Pro) conversation.",
+    );
   });
 });

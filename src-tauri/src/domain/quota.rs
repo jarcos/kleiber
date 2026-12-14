@@ -140,6 +140,19 @@ pub fn parse_agy_usage_json(raw: &str) -> Result<QuotaReading, String> {
     Ok(reading)
 }
 
+/// Formats a waiting time as `2d 7h`, `2h 15m` or `5m`.
+pub fn format_wait(secs: u64) -> String {
+    let minutes = secs.div_ceil(60).max(1);
+    let (days, hours, mins) = (minutes / 1440, (minutes % 1440) / 60, minutes % 60);
+    if days > 0 {
+        format!("{days}d {hours}h")
+    } else if hours > 0 {
+        format!("{hours}h {mins}m")
+    } else {
+        format!("{mins}m")
+    }
+}
+
 /// Pure domain service managing dual-window quota accounting across any number of providers.
 pub struct QuotaBalancer;
 
@@ -269,6 +282,25 @@ impl QuotaBalancer {
         next
     }
 
+    /// Earliest moment an exhausted provider recovers, when a reset time is known.
+    pub fn next_available_unix(states: &[QuotaState]) -> Option<u64> {
+        states
+            .iter()
+            .filter(|s| s.available_pct == 0)
+            .filter_map(|s| {
+                // Every exhausted window must reset before the provider is usable again.
+                let five = (s.window_5h_pct == 0).then_some(s.window_5h_reset_unix);
+                let week = (s.weekly_pct == 0).then_some(s.weekly_reset_unix);
+                let resets: Vec<u64> = [five, week].into_iter().flatten().collect();
+                if resets.contains(&0) {
+                    None
+                } else {
+                    resets.into_iter().max()
+                }
+            })
+            .min()
+    }
+
     /// Applies persisted effective live quotas onto static provider profiles before routing.
     pub fn apply_to_profiles(
         profiles: &[ProviderProfile],
@@ -295,6 +327,32 @@ impl QuotaBalancer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reports_when_the_first_exhausted_provider_becomes_available_again() {
+        let state =
+            |id: &str, five: u8, five_reset: u64, weekly: u8, weekly_reset: u64| QuotaState {
+                provider_id: id.into(),
+                available_pct: five.min(weekly),
+                window_5h_pct: five,
+                window_5h_reset_unix: five_reset,
+                weekly_pct: weekly,
+                weekly_reset_unix: weekly_reset,
+                sessions_launched: 0,
+                rate_limit_hits: 0,
+                last_updated_unix: 0,
+            };
+        // Both windows exhausted: the provider waits for the later one.
+        let states = [state("a", 0, 500, 0, 900), state("b", 0, 700, 40, 2_000)];
+        assert_eq!(QuotaBalancer::next_available_unix(&states), Some(700));
+        assert_eq!(
+            QuotaBalancer::next_available_unix(&[state("a", 0, 0, 50, 0)]),
+            None
+        );
+        assert_eq!(format_wait(8_100), "2h 15m");
+        assert_eq!(format_wait(30), "1m");
+        assert_eq!(format_wait(200_000), "2d 7h");
+    }
 
     #[test]
     fn tracks_5h_and_weekly_windows_and_auto_resets_when_deadlines_pass() {

@@ -38,7 +38,7 @@ use crate::application::ports::{
 };
 use crate::application::quota::{
     failover_session, list_provider_quotas, profiles_with_live_quotas, record_launch_quota,
-    set_provider_quota, sync_live_quotas, FailoverResult,
+    set_provider_quota, sync_live_quotas, FailoverResult, HandoffSources,
 };
 use crate::application::readiness::{
     build_signin_spec, check_providers_readiness, SignInLaunchSpec,
@@ -91,6 +91,7 @@ use crate::infrastructure::config::{appearance_from_json, expand_user_path, Loca
 use crate::infrastructure::fonts::SystemFonts;
 use crate::infrastructure::git::gate_runner::ShellGateRunner;
 use crate::infrastructure::git::host_identity::GhCliIdentity;
+use crate::infrastructure::git::state_reader::GitStateReader;
 use crate::infrastructure::git::workspace_provisioner::{
     FsGitWorkspaceProvisioner, OsDirectoryPicker,
 };
@@ -450,7 +451,12 @@ impl AppState {
             .and_then(|s| s.tmux_session);
         let live = self.live_providers(&cfg);
         let ctx = self.session_context(&cfg, &live);
-        let result = failover_session(&ctx, self.sqlite.as_ref(), session_id)?;
+        let repository = GitStateReader::system();
+        let sources = HandoffSources {
+            liveness: self.liveness.as_ref(),
+            repository: &repository,
+        };
+        let result = failover_session(&ctx, self.sqlite.as_ref(), &sources, session_id)?;
         if let Some(tmux) = old_tmux {
             if result.new_session.tmux_session.as_deref() != Some(tmux.as_str()) {
                 self.pty.detach(&tmux);

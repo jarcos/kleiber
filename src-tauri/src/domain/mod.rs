@@ -11,6 +11,7 @@ pub mod orchestrator;
 pub mod project;
 pub mod quota;
 pub mod readiness;
+pub mod redaction;
 pub mod routing;
 pub mod session;
 pub mod skills;

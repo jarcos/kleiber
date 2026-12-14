@@ -2,14 +2,17 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::application::ports::{QuotaProbe, QuotaRepository};
+use crate::application::ports::{
+    QuotaProbe, QuotaRepository, RepositoryStateReader, SessionLivenessProbe,
+};
 use crate::application::sessions::{
-    launch_task_session, LaunchTaskInput, ProviderRuntimeSettings, SessionUseCaseContext,
+    launch_with_handoff, LaunchTaskInput, ProviderRuntimeSettings, SessionHandoff,
+    SessionUseCaseContext, OPERATOR_STREAM,
 };
 use crate::domain::handoff::{render_handoff_markdown, HandoffDraft};
-use crate::domain::quota::{QuotaBalancer, QuotaState};
+use crate::domain::quota::{format_wait, QuotaBalancer, QuotaState};
 use crate::domain::routing::{ProviderProfile, RoutingPolicy, TaskComplexity};
-use crate::domain::session::{SessionRecord, SessionStatus};
+use crate::domain::session::{SessionLogEntry, SessionRecord, SessionStatus};
 
 /// Result of failing over a rate-limited or stalled session to another provider.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,6 +21,15 @@ pub struct FailoverResult {
     pub previous_provider: String,
     pub new_session: SessionRecord,
 }
+
+/// Where the handoff reads the previous session's context from.
+pub struct HandoffSources<'a> {
+    pub liveness: &'a dyn SessionLivenessProbe,
+    pub repository: &'a dyn RepositoryStateReader,
+}
+
+/// Log lines inspected when there is no live terminal pane to capture.
+const HANDOFF_LOG_ENTRIES: usize = 200;
 
 fn now_unix() -> u64 {
     SystemTime::now()
@@ -152,16 +164,51 @@ pub fn profiles_with_live_quotas(
     Ok(QuotaBalancer::apply_to_profiles(profiles, &quotas))
 }
 
-/// Fails over a rate-limited or failed session to the highest-quota alternate provider:
-/// 1. Marks the exhausted provider's quota to 0% and closes the old session status if needed.
-/// 2. Writes a Git-auditable Markdown handoff file under `docs/handoffs/`.
-/// 3. Launches a clean fresh-context session on the alternate subscription.
+/// The previous session's terminal pane while it is alive, otherwise its captured agent output.
+fn previous_output(
+    sources: &HandoffSources<'_>,
+    session: &SessionRecord,
+    entries: &[SessionLogEntry],
+) -> Option<String> {
+    let pane = session
+        .tmux_session
+        .as_deref()
+        .filter(|name| sources.liveness.is_tmux_session_alive(name))
+        .and_then(|name| sources.liveness.capture_tmux_pane(name).ok())
+        .filter(|text| !text.trim().is_empty());
+    pane.or_else(|| {
+        let lines: Vec<&str> = entries
+            .iter()
+            // Kleiber's own launch line says nothing about the agent's work.
+            .filter(|e| e.stream == "agent" && !e.message.starts_with("Started tmux session"))
+            .map(|e| e.message.as_str())
+            .collect();
+        (!lines.is_empty()).then(|| lines.join("\n"))
+    })
+}
+
+fn no_alternative_message(quotas: &[QuotaState], now: u64) -> String {
+    let reset = match QuotaBalancer::next_available_unix(quotas) {
+        Some(at) => format!(
+            "The earliest quota resets in {}.",
+            format_wait(at.saturating_sub(now))
+        ),
+        None => "No reset time is known yet.".to_string(),
+    };
+    format!("Failover is not possible: no other provider has quota left. {reset}")
+}
+
+/// Fails a session over to the other provider with the most remaining quota:
+/// 1. Picks the alternative first, so nothing changes when there is none.
+/// 2. Writes a Git-auditable Markdown handoff with the session's real context under `docs/handoffs/`.
+/// 3. Marks the replaced provider's quota to 0% and launches a fresh session that receives it.
 pub fn failover_session(
     ctx: &SessionUseCaseContext<'_>,
     quota_repo: &dyn QuotaRepository,
+    sources: &HandoffSources<'_>,
     session_id: &str,
 ) -> Result<FailoverResult, String> {
-    let mut old_session = ctx
+    let old_session = ctx
         .sessions
         .find_by_id(session_id)?
         .ok_or_else(|| format!("session '{session_id}' does not exist"))?;
@@ -176,38 +223,61 @@ pub fn failover_session(
         .find_by_id(&old_session.task_id)?
         .ok_or_else(|| format!("task '{}' does not exist", old_session.task_id))?;
 
-    // Mark exhausted provider's 5h window at 0% (preserving weekly remaining) and close session.
-    set_provider_quota(quota_repo, ctx.providers, &old_session.provider_id, 0, None)?;
-    if old_session.status == SessionStatus::Running {
-        old_session.status = SessionStatus::RateLimited;
-        old_session.finished_at_unix = Some(now_unix());
-        ctx.sessions.save(&old_session)?;
-    }
+    let quotas = list_provider_quotas(quota_repo, ctx.providers)?;
+    let live_profiles = QuotaBalancer::apply_to_profiles(ctx.providers, &quotas);
+    let others: Vec<ProviderProfile> = live_profiles
+        .iter()
+        .filter(|p| p.id != old_session.provider_id)
+        .cloned()
+        .collect();
+    let alternate = RoutingPolicy::recommend(task.complexity(), &others)
+        .map_err(|_| no_alternative_message(&quotas, now_unix()))?;
 
-    let live_profiles = profiles_with_live_quotas(quota_repo, ctx.providers)?;
-    let alternate = RoutingPolicy::recommend(task.complexity(), &live_profiles)
-        .map_err(|_| "no alternate provider has remaining quota for failover".to_string())?;
-
+    let entries = ctx.logs.read_recent(session_id, HANDOFF_LOG_ENTRIES)?;
+    let terminal_output = previous_output(sources, &old_session, &entries);
+    let repository_state = sources
+        .repository
+        .working_state(
+            old_session
+                .worktree_path
+                .as_deref()
+                .unwrap_or(project.relative_path()),
+        )
+        .ok();
     let handoff_md = render_handoff_markdown(&HandoffDraft {
         project_name: project.name(),
         task_id: task.id(),
         task_title: task.title(),
         from_provider: &old_session.provider_name,
         to_provider: &alternate.provider_name,
-        reason: "Automatic failover after rate limit / session stop",
-        output_summary: &old_session.output_summary,
+        reason: "Failover: the previous provider ran out of quota or stopped",
+        terminal_output: terminal_output.as_deref(),
+        repository_state: repository_state.as_deref(),
+        operator_note: entries
+            .iter()
+            .rev()
+            .find(|e| e.stream == OPERATOR_STREAM)
+            .map(|e| e.message.as_str()),
     });
     let filename = format!("{}-failover-{}.md", task.id(), now_unix());
     let handoff_path =
         ctx.memory
             .save_handoff_md(project.relative_path(), &filename, &handoff_md)?;
 
+    // Mark exhausted provider's 5h window at 0% (preserving weekly remaining) and close session.
+    set_provider_quota(quota_repo, ctx.providers, &old_session.provider_id, 0, None)?;
+    if old_session.status == SessionStatus::Running {
+        let mut closed = old_session.clone();
+        closed.status = SessionStatus::RateLimited;
+        closed.finished_at_unix = Some(now_unix());
+        ctx.sessions.save(&closed)?;
+    }
+
     let live_ctx = SessionUseCaseContext {
         providers: &live_profiles,
         ..*ctx
     };
-
-    let new_session = launch_task_session(
+    let launched = launch_with_handoff(
         &live_ctx,
         &LaunchTaskInput {
             task_id: task.id().to_string(),
@@ -216,6 +286,37 @@ pub fn failover_session(
             provider_override: Some(alternate.provider_id.clone()),
             initial_message: None,
             resume: false,
+        },
+        Some(&SessionHandoff {
+            markdown: &handoff_md,
+            path: &handoff_path,
+        }),
+    )
+    .and_then(|session| match session.status {
+        SessionStatus::Failed => Err(session.output_summary),
+        _ => Ok(session),
+    });
+    let new_session = match launched {
+        Ok(session) => session,
+        Err(error) => {
+            // The previous agent is still there; do not leave it marked as closed.
+            ctx.sessions.save(&old_session)?;
+            return Err(format!(
+                "Failover to {} failed: {error} (handoff: {handoff_path})",
+                alternate.provider_name
+            ));
+        }
+    };
+
+    ctx.logs.append(
+        &new_session.id,
+        &SessionLogEntry {
+            timestamp_unix: now_unix(),
+            stream: "system".to_string(),
+            message: format!(
+                "Failover: {} replaced by {}. Handoff: {handoff_path}",
+                old_session.provider_name, new_session.provider_name
+            ),
         },
     )?;
 
@@ -242,7 +343,8 @@ mod tests {
     use super::*;
     use crate::application::ports::{
         AgentCommandSpec, AgentRunner, MemoryStore, ProjectRepository, RunnerResolver,
-        SessionLogStore, SessionOutcome, SessionRepository, SessionRequest, TaskRepository,
+        SessionLivenessProbe, SessionLogStore, SessionOutcome, SessionRepository, SessionRequest,
+        TaskRepository,
     };
     use crate::domain::mcp::ZeroBloatMcpSelector;
     use crate::domain::project::{Project, ProjectKind, ProjectPhase};
@@ -332,6 +434,18 @@ mod tests {
             g.retain(|s| s.id != r.id);
             g.push(r.clone());
             Ok(())
+        }
+    }
+
+    struct FakeHost;
+    impl SessionLivenessProbe for FakeHost {
+        fn is_tmux_session_alive(&self, _: &str) -> bool {
+            false
+        }
+    }
+    impl RepositoryStateReader for FakeHost {
+        fn working_state(&self, _: &str) -> Result<String, String> {
+            Ok(String::new())
         }
     }
 
@@ -505,7 +619,11 @@ mod tests {
             worktrees: None,
         };
 
-        let res = failover_session(&ctx, &quota_repo, "s-old").unwrap();
+        let sources = HandoffSources {
+            liveness: &FakeHost,
+            repository: &FakeHost,
+        };
+        let res = failover_session(&ctx, &quota_repo, &sources, "s-old").unwrap();
         assert!(res.handoff_path.contains("docs/handoffs/t1-failover-"));
         assert_eq!(res.new_session.provider_id, "claude-personal");
         assert_eq!(
@@ -667,7 +785,11 @@ mod tests {
             worktrees: None,
         };
 
-        let res = failover_session(&ctx, &quota_repo, "s1").unwrap();
+        let sources = HandoffSources {
+            liveness: &FakeHost,
+            repository: &FakeHost,
+        };
+        let res = failover_session(&ctx, &quota_repo, &sources, "s1").unwrap();
         assert_eq!(res.new_session.task_id, "t1");
         assert_eq!(res.new_session.provider_id, "claude-personal");
         assert_eq!(res.new_session.status, SessionStatus::Running);

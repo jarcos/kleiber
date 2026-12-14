@@ -1166,10 +1166,61 @@ describe("Kleiber 3-Pane Conductor App", () => {
       expect.objectContaining({
         task_id: "t1",
         mode: "conductor",
-        provider_override: "claude-personal",
+        provider_override: null,
         resume: true,
       }),
     );
+  });
+
+  it("reopens a session on an exhausted provider and points to Failover", async () => {
+    const system = createInMemorySystem();
+    const ended = {
+      id: "sess-old",
+      project_id: "p1",
+      task_id: "t1",
+      provider_id: "claude-personal",
+      provider_name: "Claude Code (Claude Pro)",
+      provider_kind: "claude_cli" as const,
+      model: "sonnet",
+      effort: "medium" as const,
+      mode: "conductor" as const,
+      status: "rate_limited" as const,
+      allowed_mcps: [],
+      estimated_mcp_tokens_saved: 0,
+      rtk_enabled: false,
+      log_path: "~/.kleiber/logs/sess-old.jsonl",
+      tmux_session: null,
+      command_preview: "claude",
+      started_at_unix: 1000,
+      finished_at_unix: 2000,
+      exit_code: null,
+      output_summary: "Usage limit reached.",
+    };
+    system.listSessions = vi.fn().mockResolvedValue([ended]);
+    system.listQuotas = vi.fn().mockResolvedValue([
+      {
+        provider_id: "claude-personal",
+        available_pct: 0,
+        window_5h_pct: 0,
+        window_5h_reset_unix: 0,
+        weekly_pct: 50,
+        weekly_reset_unix: 0,
+        sessions_launched: 1,
+        rate_limit_hits: 1,
+        last_updated_unix: 2000,
+      },
+    ]);
+    system.launchTaskSession = vi
+      .fn()
+      .mockResolvedValue({ ...ended, id: "sess-new", status: "running" });
+
+    render(<App system={system} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Resume" }));
+
+    expect(
+      await screen.findByText(/no quota left\. Use Failover/),
+    ).toBeInTheDocument();
   });
 
   it("shows blocking loading spinner, locks action buttons while Run .gate is executing, and keeps Mark Done accessible on live sessions", async () => {

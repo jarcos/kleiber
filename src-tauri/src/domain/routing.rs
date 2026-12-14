@@ -135,22 +135,36 @@ impl RoutingPolicy {
             .max_by_key(|p| p.available_quota_pct)
             .ok_or(RoutingError::NoQuotaAvailable)?;
 
+        Ok(Self::pin(complexity, selected))
+    }
+
+    /// Routes to `selected` whatever its remaining quota, e.g. to reopen its own conversation.
+    pub fn pin(complexity: TaskComplexity, selected: &ProviderProfile) -> ModelRecommendation {
         let (model, effort, reason) = selected.model_for(complexity);
 
-        Ok(ModelRecommendation {
+        ModelRecommendation {
             provider_id: selected.id.clone(),
             provider_name: selected.display_name.clone(),
             provider_kind: selected.kind.clone(),
             model: model.to_string(),
             effort,
             reason: reason.to_string(),
-        })
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pins_a_provider_regardless_of_its_remaining_quota() {
+        let mut profile = ProviderProfile::default_reference_profiles().remove(1);
+        profile.available_quota_pct = 0;
+        let pinned = RoutingPolicy::pin(TaskComplexity::Deep, &profile);
+        assert_eq!(pinned.provider_id, "claude-personal");
+        assert_eq!(pinned.model, "opus");
+    }
 
     #[test]
     fn fails_when_no_enabled_provider_has_quota() {

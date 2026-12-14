@@ -1,4 +1,6 @@
 pub mod appearance;
+#[cfg(test)]
+mod failover_tests;
 pub mod god_mode;
 pub mod improvement;
 pub mod kanban;

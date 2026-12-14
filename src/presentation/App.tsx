@@ -38,6 +38,7 @@ import type {
 } from "../domain/portfolio";
 import {
   extractErrorMessage,
+  resumeNotice,
   type ExecutionMode,
   type LaunchPlan,
   type QuotaState,
@@ -592,7 +593,7 @@ export function App({ system }: AppProps) {
 
   async function resumeSession(initialMessage?: string) {
     if (!selectedTaskId) return;
-    const prevProviderId = activeRow?.latestSession?.provider_id ?? null;
+    const previous = activeRow?.latestSession ?? null;
     await runBusyAction("resume", "Resuming previous session...", async () => {
       setLaunching(true);
       try {
@@ -600,14 +601,12 @@ export function App({ system }: AppProps) {
           task_id: selectedTaskId,
           mode: rhythm,
           required_capabilities: parseCapabilities(),
-          provider_override: providerOverride || prevProviderId,
+          provider_override: providerOverride || null,
           initial_message: initialMessage?.trim() || null,
           resume: true,
         });
         clearExitedIndicator(record.tmux_session);
-        setNotice(
-          `Session resumed on ${record.provider_name} (${record.model}).`,
-        );
+        setNotice(resumeNotice(record, previous, quotas));
         await reloadAll();
         setSessionLogs(await system.readSessionLogs(record.id, 100));
       } finally {
