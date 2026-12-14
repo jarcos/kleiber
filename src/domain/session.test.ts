@@ -89,13 +89,71 @@ describe("session domain labels", () => {
 
     expect(
       resolveCustomTerminalKeySequence("keydown", "Enter", true, false, false),
-    ).toEqual({ handled: true, sequence: "\x1b\r" });
+    ).toEqual({ handled: true, sequence: "\x1b\r", copySelection: false });
     expect(
       resolveCustomTerminalKeySequence("keypress", "Enter", true, false, false),
-    ).toEqual({ handled: true, sequence: null });
+    ).toEqual({ handled: true, sequence: null, copySelection: false });
     expect(
       resolveCustomTerminalKeySequence("keydown", "Enter", false, false, false),
-    ).toEqual({ handled: false, sequence: null });
+    ).toEqual({ handled: false, sequence: null, copySelection: false });
+
+    // ⌘C copies active xterm selection on keydown and never leaks to the PTY when empty.
+    expect(
+      resolveCustomTerminalKeySequence(
+        "keydown",
+        "c",
+        false,
+        false,
+        true,
+        false,
+        true,
+      ),
+    ).toEqual({ handled: true, sequence: null, copySelection: true });
+    expect(
+      resolveCustomTerminalKeySequence(
+        "keyup",
+        "C",
+        false,
+        false,
+        true,
+        false,
+        true,
+      ),
+    ).toEqual({ handled: true, sequence: null, copySelection: false });
+    expect(
+      resolveCustomTerminalKeySequence(
+        "keydown",
+        "c",
+        false,
+        false,
+        true,
+        false,
+        false,
+      ),
+    ).toEqual({ handled: true, sequence: null, copySelection: false });
+    // Ctrl+C and ⌘V remain unhandled by the custom interceptor so SIGINT and paste work.
+    expect(
+      resolveCustomTerminalKeySequence(
+        "keydown",
+        "c",
+        false,
+        true,
+        false,
+        false,
+        true,
+      ),
+    ).toEqual({ handled: false, sequence: null, copySelection: false });
+    expect(
+      resolveCustomTerminalKeySequence(
+        "keydown",
+        "v",
+        false,
+        false,
+        true,
+        false,
+        false,
+      ),
+    ).toEqual({ handled: false, sequence: null, copySelection: false });
 
     const completedSession = {
       id: "s1",

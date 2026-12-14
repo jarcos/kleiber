@@ -491,6 +491,7 @@ function createInMemorySystem(
     tmuxSendSpecialKey: vi.fn().mockResolvedValue(undefined),
     tmuxOpenInTerminal: vi.fn().mockResolvedValue(undefined),
     openExternalUrl: vi.fn().mockResolvedValue(undefined),
+    writeClipboardText: vi.fn().mockResolvedValue(undefined),
     checkUpdate: vi.fn().mockResolvedValue({
       available: true,
       current_version: "0.1.1",

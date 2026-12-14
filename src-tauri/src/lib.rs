@@ -238,6 +238,7 @@ pub fn run() {
             interfaces::commands::cmd_check_providers_readiness,
             interfaces::commands::cmd_pty_attach_signin,
             interfaces::commands::cmd_open_external_url,
+            interfaces::commands::cmd_write_clipboard_text,
             interfaces::commands::cmd_check_update,
             interfaces::commands::cmd_install_update,
             interfaces::commands::cmd_tmux_open_in_terminal,

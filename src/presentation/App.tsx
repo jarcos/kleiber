@@ -681,6 +681,10 @@ export function App({ system }: AppProps) {
     (url: string) => system.openExternalUrl(url),
     [system],
   );
+  const writeClipboardText = useCallback(
+    (text: string) => system.writeClipboardText(text),
+    [system],
+  );
   const ptySubscribeData = useCallback(
     (handler: (session: string, data: string) => void) =>
       system.onPtyData(handler),
@@ -1176,6 +1180,7 @@ export function App({ system }: AppProps) {
               onPtyResize={ptyResize}
               onPtyDetach={ptyDetach}
               onOpenUrl={openExternalUrl}
+              onCopyText={writeClipboardText}
               onPtySubscribeData={ptySubscribeData}
               onPtySubscribeExit={ptySubscribeExit}
             onSubscribeFileDrop={subscribeFileDrop}
@@ -1246,6 +1251,7 @@ export function App({ system }: AppProps) {
             onPtyResize={ptyResize}
             onPtyDetach={ptyDetach}
             onOpenUrl={openExternalUrl}
+            onCopyText={writeClipboardText}
             onPtySubscribeData={ptySubscribeData}
             onPtySubscribeExit={ptySubscribeExit}
             onSubscribeFileDrop={subscribeFileDrop}

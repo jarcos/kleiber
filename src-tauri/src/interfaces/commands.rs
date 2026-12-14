@@ -30,10 +30,10 @@ use crate::application::portfolio::{
     change_project_phase, list_projects, register_project, RegisterProjectCommand,
 };
 use crate::application::ports::{
-    DirectoryPicker, GateRunner, MemoryStore, Notifier, ProviderReadinessProbe, QuotaProbe,
-    RunnerResolver, SessionLivenessProbe, SessionLogStore, SessionRepository, SkillSyncStore,
-    SystemClock, SystemFontCatalog, TaskImporter, TaskRepository, TriageRunner, WorkspaceInspector,
-    WorkspaceProvisioner, WorktreeManager,
+    ClipboardWriter, DirectoryPicker, GateRunner, MemoryStore, Notifier, ProviderReadinessProbe,
+    QuotaProbe, RunnerResolver, SessionLivenessProbe, SessionLogStore, SessionRepository,
+    SkillSyncStore, SystemClock, SystemFontCatalog, TaskImporter, TaskRepository, TriageRunner,
+    WorkspaceInspector, WorkspaceProvisioner, WorktreeManager,
 };
 use crate::application::quota::{
     failover_session, list_provider_quotas, profiles_with_live_quotas, record_launch_quota,
@@ -66,7 +66,9 @@ use crate::domain::project::{Project, ProjectPhase};
 use crate::domain::quota::QuotaState;
 use crate::domain::readiness::{ProviderReadiness, UpdateInfo};
 use crate::domain::routing::{ModelRecommendation, ProviderProfile, TaskComplexity};
-use crate::domain::session::{InputPromptWatcher, SessionLogEntry, SessionRecord, SessionStatus};
+use crate::domain::session::{
+    validate_clipboard_write, InputPromptWatcher, SessionLogEntry, SessionRecord, SessionStatus,
+};
 use crate::domain::task::{KanbanStatus, NewTaskInput, Task};
 use crate::domain::telemetry::ImprovementProposal;
 use crate::infrastructure::agents::executor::SystemProcessExecutor;
@@ -83,6 +85,7 @@ use crate::infrastructure::agents::tmux::{
     TmuxLivenessProbe,
 };
 use crate::infrastructure::agents::triage_runner::CliTriageRunner;
+use crate::infrastructure::clipboard::SystemClipboard;
 use crate::infrastructure::config::{appearance_from_json, expand_user_path, LocalConfig};
 use crate::infrastructure::fonts::SystemFonts;
 use crate::infrastructure::git::gate_runner::ShellGateRunner;
@@ -127,6 +130,7 @@ pub struct AppState {
     pub gate_runner: Arc<dyn GateRunner>,
     pub skills: Arc<dyn SkillSyncStore>,
     pub fonts: Arc<dyn SystemFontCatalog>,
+    pub clipboard: Arc<dyn ClipboardWriter>,
     pub config: Mutex<LocalConfig>,
     pub config_path: PathBuf,
     pub worktrees: Arc<dyn WorktreeManager>,
@@ -162,6 +166,7 @@ impl AppState {
             gate_runner: Arc::new(ShellGateRunner::system()),
             skills: Arc::new(FsSkillSyncStore),
             fonts: Arc::new(SystemFonts),
+            clipboard: Arc::new(SystemClipboard),
             config: Mutex::new(cfg.clone()),
             config_path: LocalConfig::default_config_path(),
             worktrees: Arc::new(GitWorktreeManager::system(cfg.worktrees_dir())),
@@ -173,6 +178,12 @@ impl AppState {
 
     #[cfg(test)]
     pub fn in_memory() -> Self {
+        struct NoopClipboard;
+        impl ClipboardWriter for NoopClipboard {
+            fn write_text(&self, _text: &str) -> Result<(), String> {
+                Ok(())
+            }
+        }
         let temp = std::env::temp_dir().join(format!("kleiber-state-test-{}", std::process::id()));
         let cfg = LocalConfig::default();
         Self {
@@ -193,6 +204,7 @@ impl AppState {
             gate_runner: Arc::new(ShellGateRunner::system()),
             skills: Arc::new(FsSkillSyncStore),
             fonts: Arc::new(SystemFonts),
+            clipboard: Arc::new(NoopClipboard),
             config: Mutex::new(cfg),
             config_path: temp.join("config.json"),
             worktrees: Arc::new(GitWorktreeManager::system(temp.join("worktrees"))),
@@ -344,6 +356,11 @@ impl AppState {
 
     pub fn pick_workspace_directory(&self) -> Result<Option<String>, String> {
         pick_workspace_directory(self.directory_picker.as_ref())
+    }
+
+    pub fn write_clipboard_text(&self, text: &str) -> Result<(), String> {
+        let valid = validate_clipboard_write(text)?;
+        self.clipboard.write_text(valid)
     }
 
     pub fn triage_turn(
@@ -1041,6 +1058,11 @@ pub async fn cmd_pty_attach_signin(
 #[tauri::command]
 pub async fn cmd_open_external_url(url: String) -> Result<(), String> {
     open_external_url(&SystemProcessExecutor, &url)
+}
+
+#[tauri::command]
+pub fn cmd_write_clipboard_text(state: State<'_, AppState>, text: String) -> Result<(), String> {
+    state.write_clipboard_text(&text)
 }
 
 #[tauri::command]
@@ -1959,5 +1981,51 @@ mod tests {
         assert!(state.answer_input("missing", "answer").is_err());
         assert!(notified.lock().unwrap().is_empty());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn writes_validated_clipboard_text_through_narrow_clipboard_port() {
+        struct RecordingClipboard {
+            writes: Mutex<Vec<String>>,
+            fail: bool,
+        }
+        impl crate::application::ports::ClipboardWriter for RecordingClipboard {
+            fn write_text(&self, text: &str) -> Result<(), String> {
+                if self.fail {
+                    return Err("pasteboard unavailable".into());
+                }
+                self.writes.lock().unwrap().push(text.to_string());
+                Ok(())
+            }
+        }
+
+        let mut state = AppState::in_memory();
+        let recorder = Arc::new(RecordingClipboard {
+            writes: Mutex::new(Vec::new()),
+            fail: false,
+        });
+        state.clipboard = recorder.clone();
+
+        state
+            .write_clipboard_text("Línea 1: café 🚀\nLínea 2: niño ✨")
+            .unwrap();
+        assert_eq!(
+            *recorder.writes.lock().unwrap(),
+            vec!["Línea 1: café 🚀\nLínea 2: niño ✨".to_string()]
+        );
+
+        assert!(state.write_clipboard_text("").is_err());
+        let huge = "a".repeat(crate::domain::session::MAX_CLIPBOARD_TEXT_BYTES + 1);
+        assert!(state.write_clipboard_text(&huge).is_err());
+        assert_eq!(recorder.writes.lock().unwrap().len(), 1);
+
+        state.clipboard = Arc::new(RecordingClipboard {
+            writes: Mutex::new(Vec::new()),
+            fail: true,
+        });
+        assert_eq!(
+            state.write_clipboard_text("hi").unwrap_err(),
+            "pasteboard unavailable"
+        );
     }
 }

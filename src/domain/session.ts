@@ -245,12 +245,16 @@ export function mapKeyboardEventToTmux(
 export interface CustomTerminalKeyDecision {
   handled: boolean;
   sequence: string | null;
+  copySelection: boolean;
 }
 
 /**
- * Intercepts terminal key combos that xterm.js does not distinguish by default.
- * Shift+Enter emits ESC+CR (`\x1b\r`, universal multiline newline in Claude/agy/Ink TUIs)
- * while suppressing the subsequent keypress/keyup so the prompt is never submitted.
+ * Intercepts terminal key combos that xterm.js does not handle natively on macOS:
+ * - Shift+Enter emits ESC+CR (`\x1b\r`, universal multiline newline in Claude/agy/Ink TUIs)
+ *   while suppressing the subsequent keypress/keyup so the prompt is never submitted.
+ * - Cmd+C (`⌘C`) copies an active xterm.js selection (e.g. from Option+drag) on keydown,
+ *   and when no selection exists suppresses the key event so nothing is typed into or
+ *   interrupts the running agent. Ctrl+C remains untouched so SIGINT (`\x03`) still works.
  */
 export function resolveCustomTerminalKeySequence(
   eventType: string,
@@ -258,14 +262,30 @@ export function resolveCustomTerminalKeySequence(
   shiftKey: boolean,
   ctrlKey: boolean,
   metaKey: boolean,
+  altKey = false,
+  hasSelection = false,
 ): CustomTerminalKeyDecision {
-  if (key === "Enter" && shiftKey && !ctrlKey && !metaKey) {
+  if (key === "Enter" && shiftKey && !ctrlKey && !metaKey && !altKey) {
     return {
       handled: true,
       sequence: eventType === "keydown" ? "\x1b\r" : null,
+      copySelection: false,
     };
   }
-  return { handled: false, sequence: null };
+  if (
+    metaKey &&
+    !ctrlKey &&
+    !altKey &&
+    !shiftKey &&
+    key.toLowerCase() === "c"
+  ) {
+    return {
+      handled: true,
+      sequence: null,
+      copySelection: eventType === "keydown" && hasSelection,
+    };
+  }
+  return { handled: false, sequence: null, copySelection: false };
 }
 
 export interface TextSegment {

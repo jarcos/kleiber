@@ -9,6 +9,7 @@ import {
   type TerminalAppearance,
 } from "../domain/appearance";
 import { resolveCustomTerminalKeySequence } from "../domain/session";
+import { decodeOsc52Write } from "../domain/terminalClipboard";
 import { formatDroppedPaths, type FileDropEvent } from "../domain/terminalDrop";
 import { TerminalAppearanceContext } from "./appearanceContext";
 
@@ -20,6 +21,7 @@ export interface EmbeddedTerminalProps {
   onResize: (tmuxSession: string, cols: number, rows: number) => Promise<void>;
   onDetach: (tmuxSession: string) => Promise<void>;
   onOpenUrl: (url: string) => Promise<void>;
+  onCopyText: (text: string) => Promise<void>;
   onSubscribeData: (
     handler: (session: string, data: string) => void,
   ) => Promise<() => void>;
@@ -45,6 +47,7 @@ export function EmbeddedTerminal({
   onResize,
   onDetach,
   onOpenUrl,
+  onCopyText,
   onSubscribeData,
   onSubscribeExit,
   onSubscribeFileDrop,
@@ -60,6 +63,7 @@ export function EmbeddedTerminal({
     onResize,
     onDetach,
     onOpenUrl,
+    onCopyText,
     onSubscribeData,
     onSubscribeExit,
     onSubscribeFileDrop,
@@ -70,6 +74,7 @@ export function EmbeddedTerminal({
     onResize,
     onDetach,
     onOpenUrl,
+    onCopyText,
     onSubscribeData,
     onSubscribeExit,
     onSubscribeFileDrop,
@@ -162,6 +167,7 @@ export function EmbeddedTerminal({
       scrollback: 5000,
       ...typography(prefs),
       minimumContrastRatio: 4.5,
+      macOptionClickForcesSelection: true,
       theme: palette,
       allowProposedApi: false,
     });
@@ -187,15 +193,40 @@ export function EmbeddedTerminal({
       void callbacksRef.current.onWrite(tmuxSession, chunk).catch(() => {});
     });
 
+    const osc52Disposable = term.parser.registerOscHandler(52, (data) => {
+      const decoded = decodeOsc52Write(data);
+      if (decoded !== null) {
+        void callbacksRef.current.onCopyText(decoded).catch(() => {});
+      }
+      return true;
+    });
+
+    const handleDomCopy = (event: ClipboardEvent) => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const selectedText = term.hasSelection() ? term.getSelection() : "";
+      if (selectedText.length > 0) {
+        event.clipboardData?.setData("text/plain", selectedText);
+        void callbacksRef.current.onCopyText(selectedText).catch(() => {});
+      }
+    };
+    container.addEventListener("copy", handleDomCopy, true);
+
     term.attachCustomKeyEventHandler((event) => {
+      const selectedText = term.hasSelection() ? term.getSelection() : "";
       const decision = resolveCustomTerminalKeySequence(
         event.type,
         event.key,
         event.shiftKey,
         event.ctrlKey,
         event.metaKey,
+        event.altKey,
+        selectedText.length > 0,
       );
       if (decision.handled) {
+        if (decision.copySelection && selectedText.length > 0) {
+          void callbacksRef.current.onCopyText(selectedText).catch(() => {});
+        }
         if (decision.sequence) {
           void callbacksRef.current
             .onWrite(tmuxSession, decision.sequence)
@@ -282,6 +313,8 @@ export function EmbeddedTerminal({
     return () => {
       disposed = true;
       observer?.disconnect();
+      container.removeEventListener("copy", handleDomCopy, true);
+      osc52Disposable.dispose();
       dataDisposable.dispose();
       unlistenData?.();
       unlistenExit?.();

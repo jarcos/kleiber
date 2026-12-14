@@ -109,6 +109,7 @@ export interface SystemPort {
   tmuxSendSpecialKey(tmuxSession: string, key: string): Promise<void>;
   tmuxOpenInTerminal(tmuxSession: string): Promise<void>;
   openExternalUrl(url: string): Promise<void>;
+  writeClipboardText(text: string): Promise<void>;
   checkUpdate(): Promise<UpdateInfo>;
   installUpdate(): Promise<boolean>;
   ptyAttach(tmuxSession: string, cols: number, rows: number): Promise<void>;

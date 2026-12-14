@@ -16,6 +16,11 @@ pub trait SystemFontCatalog: Send + Sync {
     fn installed_faces(&self) -> Result<Vec<FontFamily>, String>;
 }
 
+/// Narrow port writing plain UTF-8 text to the host operating system clipboard.
+pub trait ClipboardWriter: Send + Sync {
+    fn write_text(&self, text: &str) -> Result<(), String>;
+}
+
 /// Narrow persistence port for the project portfolio.
 pub trait ProjectRepository: Send + Sync {
     fn list(&self) -> Result<Vec<Project>, String>;

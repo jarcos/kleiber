@@ -27,6 +27,17 @@ vi.mock("@xterm/xterm", () => ({
     focus() {}
     write() {}
     dispose() {}
+    hasSelection() {
+      return false;
+    }
+    getSelection() {
+      return "";
+    }
+    parser = {
+      registerOscHandler() {
+        return { dispose() {} };
+      },
+    };
     onData() {
       return { dispose() {} };
     }
@@ -68,6 +79,7 @@ function view(
         onResize={onResize}
         onDetach={onDetach}
         onOpenUrl={vi.fn()}
+        onCopyText={vi.fn()}
         onSubscribeData={noop}
         onSubscribeExit={noop}
         onSubscribeFileDrop={noop}
@@ -109,6 +121,7 @@ describe("EmbeddedTerminal appearance", () => {
       fontSize: 15,
       lineHeight: 1.5,
       minimumContrastRatio: 4.5,
+      macOptionClickForcesSelection: true,
       theme: { background: "#fffbeb" },
     });
   });

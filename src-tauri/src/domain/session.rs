@@ -351,6 +351,23 @@ pub fn validate_external_url(raw: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
+/// 1 MiB ceiling on plain-text clipboard writes originating from an embedded terminal.
+pub const MAX_CLIPBOARD_TEXT_BYTES: usize = 1_048_576;
+
+/// Validates a terminal clipboard write payload before handing it to the OS clipboard port.
+pub fn validate_clipboard_write(text: &str) -> Result<&str, String> {
+    if text.is_empty() {
+        return Err("clipboard write payload cannot be empty".to_string());
+    }
+    if text.len() > MAX_CLIPBOARD_TEXT_BYTES {
+        return Err(format!(
+            "clipboard payload ({} bytes) exceeds maximum ({MAX_CLIPBOARD_TEXT_BYTES} bytes)",
+            text.len()
+        ));
+    }
+    Ok(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -415,6 +432,22 @@ mod tests {
         assert!(validate_external_url("javascript:alert(1)").is_err());
         assert!(validate_external_url("file:///etc/passwd").is_err());
         assert!(validate_external_url("https://example.com/a b").is_err());
+    }
+
+    #[test]
+    fn bounds_clipboard_writes_to_non_empty_payloads_up_to_one_mebibyte() {
+        assert_eq!(
+            validate_clipboard_write("Línea 1: café 🚀\nLínea 2").unwrap(),
+            "Línea 1: café 🚀\nLínea 2"
+        );
+        assert!(validate_clipboard_write("").is_err());
+        let exact = "x".repeat(MAX_CLIPBOARD_TEXT_BYTES);
+        assert_eq!(
+            validate_clipboard_write(&exact).unwrap().len(),
+            MAX_CLIPBOARD_TEXT_BYTES
+        );
+        let oversized = "x".repeat(MAX_CLIPBOARD_TEXT_BYTES + 1);
+        assert!(validate_clipboard_write(&oversized).is_err());
     }
 
     fn make_session(

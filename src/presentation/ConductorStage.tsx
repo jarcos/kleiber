@@ -67,6 +67,7 @@ interface ConductorStageProps {
   ) => Promise<void>;
   onPtyDetach: (tmuxSession: string) => Promise<void>;
   onOpenUrl: (url: string) => Promise<void>;
+  onCopyText: (text: string) => Promise<void>;
   onPtySubscribeData: (
     handler: (session: string, data: string) => void,
   ) => Promise<() => void>;
@@ -112,6 +113,7 @@ export function ConductorStage({
   onPtyResize,
   onPtyDetach,
   onOpenUrl,
+  onCopyText,
   onPtySubscribeData,
   onPtySubscribeExit,
   onSubscribeFileDrop,
@@ -537,6 +539,7 @@ export function ConductorStage({
               onResize={onPtyResize}
               onDetach={onPtyDetach}
               onOpenUrl={onOpenUrl}
+              onCopyText={onCopyText}
               onSubscribeData={onPtySubscribeData}
               onSubscribeExit={onPtySubscribeExit}
               onSubscribeFileDrop={onSubscribeFileDrop}

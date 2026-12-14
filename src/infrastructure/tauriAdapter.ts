@@ -265,6 +265,10 @@ export class TauriSystemAdapter implements SystemPort {
     return this.call<void>("cmd_open_external_url", { url });
   }
 
+  writeClipboardText(text: string): Promise<void> {
+    return this.call<void>("cmd_write_clipboard_text", { text });
+  }
+
   checkUpdate(): Promise<UpdateInfo> {
     return this.call<UpdateInfo>("cmd_check_update");
   }

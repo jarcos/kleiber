@@ -43,6 +43,7 @@ function setup() {
       onPtyResize={noop}
       onPtyDetach={noop}
       onOpenUrl={noop}
+      onCopyText={noop}
       onPtySubscribeData={subscribe}
       onPtySubscribeExit={subscribe}
       onSubscribeFileDrop={subscribe}

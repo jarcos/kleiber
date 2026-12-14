@@ -42,13 +42,28 @@ pub struct PtySessionManager {
 }
 
 /// Builds the `tmux` argument list used to attach an interactive PTY client cleanly.
+///
+/// Option scoping:
+/// - `-T clipboard` enables the `Ms` (OSC 52) terminal feature strictly for this attached client.
+/// - `status off` and `mouse on` are scoped strictly to `tmux_session` (`-t`).
+/// - `escape-time` and `set-clipboard` are server options (`-s`, the only scope tmux provides).
+///   tmux's default `set-clipboard external` already emits OSC 52 for copy-mode and
+///   `load-buffer -w`, so it is restored only when it is `off`. `on` is deliberately never set:
+///   it would let any program in any of the user's sessions write the host clipboard.
 pub fn build_tmux_attach_args(tmux_session: &str) -> Vec<String> {
     vec![
         "-u".to_string(),
+        "-T".to_string(),
+        "clipboard".to_string(),
         "set-option".to_string(),
         "-s".to_string(),
         "escape-time".to_string(),
         "10".to_string(),
+        ";".to_string(),
+        "if-shell".to_string(),
+        "-F".to_string(),
+        "#{==:#{set-clipboard},off}".to_string(),
+        "set-option -s set-clipboard external".to_string(),
         ";".to_string(),
         "set-option".to_string(),
         "-t".to_string(),
@@ -369,6 +384,178 @@ mod tests {
         assert!(tmux_args.contains(&"escape-time".to_string()));
         assert!(tmux_args.contains(&"attach-session".to_string()));
         assert!(tmux_args.contains(&"kleiber-s1".to_string()));
+    }
+
+    #[test]
+    fn configures_tmux_attach_for_osc52_clipboard_and_session_scoped_mouse() {
+        let args = build_tmux_attach_args("kleiber-s1");
+        let joined = args.join(" ");
+        assert!(
+            joined.starts_with("-u -T clipboard "),
+            "client-scoped clipboard terminal feature missing: {joined}"
+        );
+        assert!(
+            args.windows(4).any(|w| w
+                == [
+                    "if-shell",
+                    "-F",
+                    "#{==:#{set-clipboard},off}",
+                    "set-option -s set-clipboard external",
+                ]),
+            "OSC 52 emission must be restored only when it is disabled: {joined}"
+        );
+        assert!(
+            !joined.contains("set-clipboard on"),
+            "must not let other sessions' programs write the clipboard: {joined}"
+        );
+        assert!(
+            joined.contains("set-option -t kleiber-s1 status off"),
+            "status off must stay scoped to Kleiber session: {joined}"
+        );
+        assert!(
+            joined.contains("set-option -t kleiber-s1 mouse on"),
+            "mouse on must stay scoped to Kleiber session: {joined}"
+        );
+        assert!(
+            !args.contains(&"-g".to_string()),
+            "must never mutate global (-g) session/window options: {joined}"
+        );
+        assert!(
+            joined.ends_with("attach-session -t kleiber-s1"),
+            "must attach to target session at end: {joined}"
+        );
+    }
+
+    /// Attaches through `build_tmux_attach_args` to an isolated tmux server whose
+    /// `set-clipboard` starts at `initial`, returning the client output after `act`.
+    fn attach_isolated_tmux(
+        label: &str,
+        initial: &str,
+        pane_command: &str,
+        expected: &str,
+        act: impl Fn(&PtySessionManager),
+    ) -> Option<(String, String, String)> {
+        use std::process::Command;
+
+        Command::new("tmux").arg("-V").output().ok()?;
+        let socket = format!("kleiber-osc52-{label}-{}", std::process::id());
+        let tmux = |args: &[&str]| {
+            let mut full = vec!["-L", socket.as_str(), "-f", "/dev/null"];
+            full.extend_from_slice(args);
+            let out = Command::new("tmux").args(full).output().expect("run tmux");
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        let _ = tmux(&["kill-server"]);
+        tmux(&["new-session", "-d", "-s", "user-other", "sleep 20"]);
+        tmux(&["set-option", "-s", "set-clipboard", initial]);
+        tmux(&["new-session", "-d", "-s", "kleiber-s1", pane_command]);
+
+        let mgr = PtySessionManager::new();
+        let output = Arc::new(Mutex::new(String::new()));
+        let out_clone = Arc::clone(&output);
+        let mut args = vec!["-L".to_string(), socket.clone()];
+        args.extend(build_tmux_attach_args("kleiber-s1"));
+        mgr.attach_command(
+            label,
+            "tmux",
+            &args,
+            80,
+            24,
+            Arc::new(move |chunk| out_clone.lock().unwrap().push_str(&chunk)),
+            Arc::new(|| {}),
+        )
+        .unwrap();
+
+        let wait_for = |needle: &str| {
+            for _ in 0..60 {
+                if output.lock().unwrap().contains(needle) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(30));
+            }
+        };
+        wait_for("ready");
+        act(&mgr);
+        wait_for(expected);
+
+        let captured = output.lock().unwrap().clone();
+        let server = tmux(&["show-options", "-s", "set-clipboard"]);
+        let other = tmux(&["show-options", "-t", "user-other"]);
+        mgr.detach(label);
+        let _ = tmux(&["kill-server"]);
+        Some((captured, server.trim().to_string(), other))
+    }
+
+    fn drag_first_row(mgr: &PtySessionManager, session: &str) {
+        for event in ["\x1b[<0;1;1M", "\x1b[<32;20;1M", "\x1b[<0;20;1m"] {
+            mgr.write(session, event).unwrap();
+            thread::sleep(Duration::from_millis(60));
+        }
+    }
+
+    // "ready café 🚀" in UTF-8 base64.
+    const DRAGGED_OSC52: &str = "\x1b]52;;cmVhZHkgY2Fmw6kg8J+agA==\x07";
+    const DRAG_PANE: &str = "printf 'ready café 🚀\\n'; sleep 20";
+
+    #[test]
+    fn emits_osc52_on_mouse_drag_without_touching_other_sessions() {
+        let Some((output, server, other)) =
+            attach_isolated_tmux("drag", "external", DRAG_PANE, DRAGGED_OSC52, |mgr| {
+                drag_first_row(mgr, "drag")
+            })
+        else {
+            return;
+        };
+        assert!(output.contains(DRAGGED_OSC52), "no OSC 52 in: {output:?}");
+        assert_eq!(server, "set-clipboard external");
+        assert!(
+            !other.contains("mouse on") && !other.contains("status off"),
+            "Kleiber session options leaked into user-other: {other}"
+        );
+    }
+
+    #[test]
+    fn restores_osc52_emission_when_the_server_disabled_it() {
+        let Some((output, server, _)) =
+            attach_isolated_tmux("off", "off", DRAG_PANE, DRAGGED_OSC52, |mgr| {
+                drag_first_row(mgr, "off")
+            })
+        else {
+            return;
+        };
+        assert!(output.contains(DRAGGED_OSC52), "no OSC 52 in: {output:?}");
+        assert_eq!(server, "set-clipboard external");
+    }
+
+    #[test]
+    fn forwards_copies_made_by_mouse_capturing_tuis_through_load_buffer() {
+        // Full-screen agent TUIs own the drag and copy with `tmux load-buffer -w`.
+        // The pane waits for a key so the client is attached before it copies.
+        let pane = "printf 'ready\\n'; read _; printf 'from tui' | tmux load-buffer -w -; sleep 20";
+        let expected = "\x1b]52;;ZnJvbSB0dWk=\x07";
+        let Some((output, server, _)) =
+            attach_isolated_tmux("tui", "external", pane, expected, |mgr| {
+                mgr.write("tui", "\r").unwrap();
+            })
+        else {
+            return;
+        };
+        assert!(output.contains(expected), "no OSC 52 in: {output:?}");
+        assert_eq!(server, "set-clipboard external");
+    }
+
+    #[test]
+    fn keeps_a_server_that_already_allows_clipboard_writes() {
+        let Some((_, server, _)) = attach_isolated_tmux("on", "on", DRAG_PANE, "ready", |_| {})
+        else {
+            return;
+        };
+        assert_eq!(server, "set-clipboard on");
+    }
+
+    #[test]
+    fn defaults_pty_locale_and_guards_rapid_reattach() {
+        let mgr = PtySessionManager::new();
 
         // Finder-launched processes omit LANG/LC_ALL; PTY must default them to UTF-8.
         let locale_out = Arc::new(Mutex::new(String::new()));

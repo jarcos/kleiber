@@ -1,13 +1,16 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { Terminal } from "@xterm/xterm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileDropEvent } from "../domain/terminalDrop";
 import { EmbeddedTerminal } from "./EmbeddedTerminal";
 
 function setup() {
   let emitDrop: (event: FileDropEvent) => void = () => {};
+  let emitData: (session: string, data: string) => void = () => {};
   let emitExit: (session: string) => void = () => {};
   const stopDrop = vi.fn();
   const onWrite = vi.fn().mockResolvedValue(undefined);
+  const onCopyText = vi.fn().mockResolvedValue(undefined);
   const onAttach = vi.fn().mockResolvedValue(undefined);
   const onSubscribeFileDrop = vi.fn(
     async (handler: (event: FileDropEvent) => void) => {
@@ -24,7 +27,11 @@ function setup() {
       onResize={vi.fn().mockResolvedValue(undefined)}
       onDetach={vi.fn().mockResolvedValue(undefined)}
       onOpenUrl={vi.fn().mockResolvedValue(undefined)}
-      onSubscribeData={async () => () => {}}
+      onCopyText={onCopyText}
+      onSubscribeData={async (handler) => {
+        emitData = handler;
+        return () => {};
+      }}
       onSubscribeExit={async (handler) => {
         emitExit = handler;
         return () => {};
@@ -37,8 +44,11 @@ function setup() {
     ...view,
     terminal,
     onWrite,
+    onCopyText,
     stopDrop,
     emit: (event: FileDropEvent) => act(() => emitDrop(event)),
+    data: (chunk: string, session = "kleiber-s1") =>
+      act(() => emitData(session, chunk)),
     exit: () => act(() => emitExit("kleiber-s1")),
     // Ready once attached AND the drop listener registered (a later effect).
     live: () => waitFor(() => expect(onSubscribeFileDrop).toHaveBeenCalled()),
@@ -170,6 +180,7 @@ describe("EmbeddedTerminal file drag-and-drop", () => {
       onResize: vi.fn().mockResolvedValue(undefined),
       onDetach,
       onOpenUrl: vi.fn().mockResolvedValue(undefined),
+      onCopyText: vi.fn().mockResolvedValue(undefined),
       onSubscribeData: async () => () => {},
       onSubscribeExit: async () => () => {},
       onSubscribeFileDrop,
@@ -192,5 +203,150 @@ describe("EmbeddedTerminal file drag-and-drop", () => {
 
     expect(onWrite).toHaveBeenCalledTimes(1);
     expect(onWrite).toHaveBeenCalledWith("kleiber-s2", "/tmp/spec.md ");
+  });
+});
+
+function encodeUtf8Base64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary);
+}
+
+describe("EmbeddedTerminal OSC 52 and clipboard shortcuts", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("forwards valid tmux and TUI OSC 52 writes to onCopyText including multi-line Unicode", async () => {
+    const t = setup();
+    await t.live();
+
+    const multiline = "Línea 1: café 🚀\nLínea 2: niño ✨";
+    t.data(`\x1b]52;;${encodeUtf8Base64(multiline)}\x07`);
+    await waitFor(() => expect(t.onCopyText).toHaveBeenCalledWith(multiline));
+
+    t.data(`\x1b]52;c;${encodeUtf8Base64("from-agent-tui")}\x1b\\`);
+    await waitFor(() =>
+      expect(t.onCopyText).toHaveBeenCalledWith("from-agent-tui"),
+    );
+    expect(t.onWrite).not.toHaveBeenCalled();
+  });
+
+  it("ignores OSC 52 read requests, oversized payloads, and malformed base64 without replying to the PTY", async () => {
+    const t = setup();
+    await t.live();
+
+    t.data("\x1b]52;c;?\x07");
+    t.data("\x1b]52;;?\x07");
+    t.data("\x1b]52;c;!!!not-base64!!!\x07");
+    t.data(`\x1b]52;c;${"QUFB".repeat(350_000)}\x07`); // > 1 MiB decoded
+    // Feed a valid write afterwards so we know xterm flushed the earlier sequences.
+    t.data(`\x1b]52;c;${encodeUtf8Base64("sentinel")}\x07`);
+
+    await waitFor(() => expect(t.onCopyText).toHaveBeenCalledTimes(1));
+    expect(t.onCopyText).toHaveBeenCalledWith("sentinel");
+    expect(t.onWrite).not.toHaveBeenCalled();
+  });
+
+  it("ignores empty Cmd+C without interrupting the agent while preserving Ctrl+C and Shift+Enter", async () => {
+    let customKeyHandler: ((event: KeyboardEvent) => boolean) | null = null;
+    const origAttach = Terminal.prototype.attachCustomKeyEventHandler;
+    vi.spyOn(
+      Terminal.prototype,
+      "attachCustomKeyEventHandler",
+    ).mockImplementation(function (this: Terminal, handler) {
+      customKeyHandler = handler;
+      origAttach.call(this, handler);
+    });
+
+    const t = setup();
+    await t.live();
+    expect(customKeyHandler).not.toBeNull();
+    const host = t.terminal.querySelector(".kleiber-xterm-host")!;
+
+    // ⌘C with no selection: handled (returns false to xterm), neither copies nor writes to PTY.
+    const emptyCmdC = new KeyboardEvent("keydown", {
+      key: "c",
+      metaKey: true,
+    });
+    expect(customKeyHandler!(emptyCmdC)).toBe(false);
+    const copyEvent = new Event("copy", { bubbles: true, cancelable: true });
+    act(() => {
+      host.dispatchEvent(copyEvent);
+    });
+    expect(copyEvent.defaultPrevented).toBe(true);
+    expect(t.onCopyText).not.toHaveBeenCalled();
+    expect(t.onWrite).not.toHaveBeenCalled();
+
+    // Shift+Enter still sends ESC+CR and suppresses xterm default handling.
+    expect(
+      customKeyHandler!(
+        new KeyboardEvent("keydown", { key: "Enter", shiftKey: true }),
+      ),
+    ).toBe(false);
+    expect(t.onWrite).toHaveBeenCalledWith("kleiber-s1", "\x1b\r");
+
+    // Ctrl+C returns true so xterm.js handles it normally and emits ETX (\x03).
+    expect(
+      customKeyHandler!(
+        new KeyboardEvent("keydown", { key: "c", ctrlKey: true }),
+      ),
+    ).toBe(true);
+  });
+
+  it("copies an active xterm selection on Cmd+C and native copy events without writing to the PTY", async () => {
+    let customKeyHandler: ((event: KeyboardEvent) => boolean) | null = null;
+    const origAttach = Terminal.prototype.attachCustomKeyEventHandler;
+    vi.spyOn(
+      Terminal.prototype,
+      "attachCustomKeyEventHandler",
+    ).mockImplementation(function (this: Terminal, handler) {
+      customKeyHandler = handler;
+      origAttach.call(this, handler);
+    });
+    vi.spyOn(Terminal.prototype, "hasSelection").mockReturnValue(true);
+    vi.spyOn(Terminal.prototype, "getSelection").mockReturnValue(
+      "Option-drag fallback\nSecond line 🚀",
+    );
+
+    const t = setup();
+    await t.live();
+    const host = t.terminal.querySelector(".kleiber-xterm-host")!;
+
+    expect(
+      customKeyHandler!(
+        new KeyboardEvent("keydown", { key: "c", metaKey: true }),
+      ),
+    ).toBe(false);
+    expect(
+      customKeyHandler!(
+        new KeyboardEvent("keyup", { key: "c", metaKey: true }),
+      ),
+    ).toBe(false);
+    expect(t.onCopyText).toHaveBeenCalledTimes(1);
+    expect(t.onCopyText).toHaveBeenCalledWith(
+      "Option-drag fallback\nSecond line 🚀",
+    );
+
+    t.onCopyText.mockClear();
+    const setData = vi.fn();
+    const copyEvent = Object.assign(
+      new Event("copy", { bubbles: true, cancelable: true }),
+      { clipboardData: { setData } },
+    );
+    act(() => {
+      host.dispatchEvent(copyEvent);
+    });
+    expect(copyEvent.defaultPrevented).toBe(true);
+    expect(setData).toHaveBeenCalledWith(
+      "text/plain",
+      "Option-drag fallback\nSecond line 🚀",
+    );
+    expect(t.onCopyText).toHaveBeenCalledWith(
+      "Option-drag fallback\nSecond line 🚀",
+    );
+    expect(t.onWrite).not.toHaveBeenCalled();
   });
 });
