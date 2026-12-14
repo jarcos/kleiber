@@ -1,6 +1,6 @@
 /**
  * Global keyboard shortcuts. Only Command chords are claimed: Control and Option
- * sequences belong to the embedded terminal's PTY.
+ * sequences without Command belong to the embedded terminal's PTY.
  */
 import type { TaskRowPresentation } from "./conductorStage";
 
@@ -31,7 +31,7 @@ export interface ShortcutReference {
 
 export const SHORTCUT_REFERENCE: ShortcutReference[] = [
   { keys: "⌘1 – ⌘9", label: "Select project 1–9 in sidebar order" },
-  { keys: "⌘⇧1 – ⌘⇧9", label: "Select tab 1–9 of the active project" },
+  { keys: "⌘⌃1 – ⌘⌃9", label: "Select tab 1–9 of the active project" },
   { keys: "⌘⇧[", label: "Previous tab" },
   { keys: "⌘⇧]", label: "Next tab" },
   { keys: "⌘T", label: "Start the selected task, or create a new one" },
@@ -51,16 +51,18 @@ const LETTER_ACTIONS: Record<string, ShortcutAction> = {
 };
 
 export function matchShortcut(chord: KeyChord): ShortcutAction | null {
-  if (!chord.metaKey || chord.ctrlKey || chord.altKey) return null;
+  if (!chord.metaKey || chord.altKey) return null;
 
   // Physical codes keep digits and brackets working across keyboard layouts.
   const digit = /^Digit([1-9])$/.exec(chord.code)?.[1];
-  if (digit) {
+  // Shift+digit is left alone: macOS takes it for screenshots.
+  if (digit && !chord.shiftKey) {
     return {
-      type: chord.shiftKey ? "select_tab" : "select_project",
+      type: chord.ctrlKey ? "select_tab" : "select_project",
       index: Number(digit) - 1,
     };
   }
+  if (chord.ctrlKey) return null;
   if (chord.shiftKey && chord.code === "BracketLeft") {
     return { type: "cycle_tab", step: -1 };
   }

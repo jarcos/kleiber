@@ -1674,10 +1674,10 @@ describe("Global keyboard shortcuts", () => {
     });
     return !notCancelled;
   }
-  const digit = (n: number, shiftKey = false) => ({
+  const digit = (n: number, ctrlKey = false) => ({
     key: String(n),
     code: `Digit${n}`,
-    shiftKey,
+    ctrlKey,
   });
   const bracket = (step: -1 | 1) => ({
     key: step === 1 ? "}" : "{",
@@ -1852,7 +1852,7 @@ describe("Global keyboard shortcuts", () => {
     expect(dialog("Settings")).not.toBeInTheDocument();
 
     press({ key: "/" });
-    expect(dialog("Keyboard Shortcuts")).toHaveTextContent("⌘⇧1 – ⌘⇧9");
+    expect(dialog("Keyboard Shortcuts")).toHaveTextContent("⌘⌃1 – ⌘⌃9");
     await user.keyboard("{Escape}");
     expect(dialog("Keyboard Shortcuts")).not.toBeInTheDocument();
 

@@ -23,17 +23,26 @@ function chord(overrides: Partial<KeyChord>): KeyChord {
 }
 
 describe("matchShortcut", () => {
-  it("selects projects with Cmd+1..9 and tabs with Cmd+Shift+1..9 by physical key", () => {
+  it("selects projects with Cmd+1..9 and tabs with Cmd+Ctrl+1..9 by physical key", () => {
     for (let n = 1; n <= 9; n += 1) {
       expect(
         matchShortcut(chord({ key: String(n), code: `Digit${n}` })),
       ).toEqual({ type: "select_project", index: n - 1 });
-      // Shift turns the digit into a layout-dependent symbol; the code is stable.
       expect(
         matchShortcut(
-          chord({ key: "!", code: `Digit${n}`, shiftKey: true }),
+          chord({ key: String(n), code: `Digit${n}`, ctrlKey: true }),
         ),
       ).toEqual({ type: "select_tab", index: n - 1 });
+      // macOS keeps Cmd+Shift+digit for screenshots.
+      expect(
+        matchShortcut(chord({ key: "!", code: `Digit${n}`, shiftKey: true })),
+      ).toBeNull();
+      // Without Command the chord belongs to the PTY.
+      expect(
+        matchShortcut(
+          chord({ code: `Digit${n}`, metaKey: false, ctrlKey: true }),
+        ),
+      ).toBeNull();
     }
     expect(matchShortcut(chord({ key: "0", code: "Digit0" }))).toBeNull();
   });
@@ -63,6 +72,12 @@ describe("matchShortcut", () => {
     expect(matchShortcut(chord({ key: "?", shiftKey: true }))).toEqual({
       type: "toggle_shortcuts",
     });
+  });
+
+  it("reads Cmd+/ typed as Shift+7 on a Spanish keyboard", () => {
+    expect(
+      matchShortcut(chord({ key: "/", code: "Digit7", shiftKey: true })),
+    ).toEqual({ type: "toggle_shortcuts" });
   });
 
   it("never claims Ctrl or Option chords, so the PTY receives them", () => {
@@ -138,7 +153,7 @@ describe("SHORTCUT_REFERENCE", () => {
     const keys = SHORTCUT_REFERENCE.map((entry) => entry.keys);
     expect(new Set(keys).size).toBe(keys.length);
     expect(keys).toEqual(
-      expect.arrayContaining(["⌘1 – ⌘9", "⌘⇧1 – ⌘⇧9", "⌘K", "⌘/"]),
+      expect.arrayContaining(["⌘1 – ⌘9", "⌘⌃1 – ⌘⌃9", "⌘K", "⌘/"]),
     );
   });
 });
