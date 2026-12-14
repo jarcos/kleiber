@@ -7,6 +7,8 @@ use std::thread;
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use serde::{Deserialize, Serialize};
 
+use crate::infrastructure::shell_env;
+
 /// Event payload emitted whenever an attached PTY produces terminal output.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PtyDataEvent {
@@ -158,8 +160,10 @@ impl PtySessionManager {
         }
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
-        cmd.env("LANG", "en_US.UTF-8");
-        cmd.env("LC_ALL", "en_US.UTF-8");
+        if shell_env::process_needs_utf8_ctype() {
+            cmd.env_remove("LC_ALL");
+            cmd.env("LC_CTYPE", shell_env::FALLBACK_CTYPE);
+        }
         for (key, value) in env {
             cmd.env(key, value);
         }
@@ -557,23 +561,20 @@ mod tests {
     fn defaults_pty_locale_and_guards_rapid_reattach() {
         let mgr = PtySessionManager::new();
 
-        // Finder-launched processes omit LANG/LC_ALL; PTY must default them to UTF-8.
+        // Finder-launched processes have no locale; the PTY must still be UTF-8.
         let locale_out = Arc::new(Mutex::new(String::new()));
         let locale_clone = Arc::clone(&locale_out);
         mgr.attach_command(
             "test-pty-locale",
             "sh",
-            &[
-                "-c".into(),
-                "printf 'lang=%s|lc=%s\\n' \"$LANG\" \"$LC_ALL\"".into(),
-            ],
+            &["-c".into(), "locale charmap".into()],
             80,
             24,
             Arc::new(move |chunk| locale_clone.lock().unwrap().push_str(&chunk)),
             Arc::new(|| {}),
         )
         .unwrap();
-        for _ in 0..20 {
+        for _ in 0..40 {
             if locale_out.lock().unwrap().contains("UTF-8") {
                 break;
             }
@@ -581,11 +582,7 @@ mod tests {
         }
         let locale_captured = locale_out.lock().unwrap().clone();
         assert!(
-            locale_captured.contains("lang=en_US.UTF-8") || locale_captured.contains("UTF-8"),
-            "locale_captured={locale_captured:?}"
-        );
-        assert!(
-            locale_captured.contains("lc=en_US.UTF-8") || locale_captured.contains("UTF-8"),
+            locale_captured.contains("UTF-8"),
             "locale_captured={locale_captured:?}"
         );
         mgr.detach("test-pty-locale");

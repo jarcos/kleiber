@@ -39,6 +39,15 @@ fn restore_search_path() {
     );
 }
 
+/// Gives every child process (Orchestrator runs, a new tmux server) a UTF-8 character locale;
+/// must run before any thread spawns.
+fn restore_utf8_locale() {
+    if shell_env::process_needs_utf8_ctype() {
+        std::env::remove_var("LC_ALL");
+        std::env::set_var("LC_CTYPE", shell_env::FALLBACK_CTYPE);
+    }
+}
+
 /// God Mode runtime: ticks the scheduler, runs each dispatched task on its own worker thread,
 /// and mirrors the status in the tray menu, tooltip, and a `god-mode-changed` UI event.
 fn spawn_god_mode_scheduler(
@@ -81,6 +90,7 @@ fn spawn_god_mode_scheduler(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     restore_search_path();
+    restore_utf8_locale();
     let config = LocalConfig::load_or_default();
     let state =
         AppState::from_config(&config).expect("failed to initialize Kleiber local SQLite database");

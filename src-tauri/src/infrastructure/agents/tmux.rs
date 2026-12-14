@@ -7,6 +7,7 @@ use crate::infrastructure::agents::executor::{
     shell_quote, ProcessExecutor, SystemProcessExecutor,
 };
 use crate::infrastructure::config::{expand_user_path, PreferredTerminal};
+use crate::infrastructure::shell_env::UTF8_PANE_GUARD;
 
 const ALLOWED_SPECIAL_KEYS: &[&str] = &[
     "Up", "Down", "Left", "Right", "Enter", "Escape", "Tab", "BTab", "BSpace", "Space", "C-c",
@@ -42,7 +43,12 @@ pub fn wrap_in_tmux_command(
     for arg in &inner.args {
         shell_cmd.push(shell_quote(arg));
     }
-    let joined = shell_cmd.join(" ");
+    // `/bin/sh` keeps the guard independent of the user's `default-shell` (fish, csh, ...).
+    let joined = format!(
+        "/bin/sh -c {} kleiber {}",
+        shell_quote(UTF8_PANE_GUARD),
+        shell_cmd.join(" ")
+    );
 
     let expanded_dir = expand_user_path(&inner.working_dir).display().to_string();
     let args = vec![
@@ -463,6 +469,84 @@ mod tests {
                 stderr: self.stderr.clone(),
             })
         }
+    }
+
+    /// Launches a pane through `wrap_in_tmux_command` on an isolated, already running tmux
+    /// server that was started with only `server_env` as locale, and reports what the pane sees.
+    fn pane_locale(label: &str, server_env: &[(&str, &str)]) -> Option<String> {
+        use std::process::Command;
+        use std::time::Duration;
+
+        Command::new("tmux").arg("-V").output().ok()?;
+        let socket = format!("kleiber-locale-{label}-{}", std::process::id());
+        let report = std::env::temp_dir().join(&socket);
+        let _ = std::fs::remove_file(&report);
+        let tmux = |args: &[String]| {
+            let status = Command::new("tmux")
+                .env_clear()
+                .env("PATH", std::env::var("PATH").unwrap_or_default())
+                .envs(server_env.iter().copied())
+                .args(["-L", socket.as_str(), "-f", "/dev/null"])
+                .args(args)
+                .status()
+                .expect("run tmux");
+            assert!(status.success(), "tmux {args:?} failed");
+        };
+        tmux(&["new-session", "-d", "-s", "pre-existing", "sleep 20"].map(String::from));
+
+        let inner = AgentCommandSpec {
+            program: "sh".into(),
+            args: vec![
+                "-c".into(),
+                "printf '%s|%s|%s|%s|%s' \"$(locale charmap)\" \"$LANG\" \"$LC_ALL\" \
+                 \"$LC_CTYPE\" \"$KLEIBER_X\" > \"$1.tmp\"; mv \"$1.tmp\" \"$1\""
+                    .into(),
+                "sh".into(),
+                report.display().to_string(),
+            ],
+            env: vec![("KLEIBER_X".into(), "it's set".into())],
+            working_dir: std::env::temp_dir().display().to_string(),
+            command_preview: "sh".into(),
+        };
+        tmux(&wrap_in_tmux_command(label, &inner).1.args);
+        for _ in 0..100 {
+            if report.exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        let seen = std::fs::read_to_string(&report).expect("pane wrote its locale");
+        let _ = std::fs::remove_file(&report);
+        tmux(&["kill-server".to_string()]);
+        Some(seen)
+    }
+
+    #[test]
+    fn panes_get_a_utf8_character_locale_on_a_server_without_one() {
+        let Some(seen) = pane_locale("none", &[]) else {
+            return;
+        };
+        assert_eq!(seen, "UTF-8|||en_US.UTF-8|it's set");
+    }
+
+    #[test]
+    fn panes_drop_a_non_utf8_override() {
+        let Some(seen) = pane_locale("posix", &[("LC_ALL", "C")]) else {
+            return;
+        };
+        assert_eq!(seen, "UTF-8|||en_US.UTF-8|it's set");
+    }
+
+    #[test]
+    fn panes_keep_the_users_utf8_locale() {
+        let Some(seen) = pane_locale("lang", &[("LANG", "es_ES.UTF-8")]) else {
+            return;
+        };
+        assert_eq!(seen, "UTF-8|es_ES.UTF-8|||it's set");
+        let Some(seen) = pane_locale("all", &[("LC_ALL", "es_ES.UTF-8")]) else {
+            return;
+        };
+        assert_eq!(seen, "UTF-8||es_ES.UTF-8||it's set");
     }
 
     #[test]
