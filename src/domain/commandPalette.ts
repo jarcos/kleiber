@@ -67,6 +67,22 @@ const NAVIGATION_ITEMS: PaletteItem[] = [
     badge: "⌘,",
     targetId: "settings",
   },
+  {
+    id: "nav-shortcuts",
+    kind: "navigate",
+    title: "Keyboard Shortcuts",
+    subtitle: "Reference of every global shortcut",
+    badge: "⌘/",
+    targetId: "shortcuts",
+  },
+  {
+    id: "nav-toggle-sidebar",
+    kind: "navigate",
+    title: "Toggle Sidebar",
+    subtitle: "Show or hide the project sidebar",
+    badge: "⌘B",
+    targetId: "toggle_sidebar",
+  },
 ];
 
 function buildGodModeItems(godMode: GodModeSnapshot | null): PaletteItem[] {
@@ -96,6 +112,7 @@ function buildGodModeItems(godMode: GodModeSnapshot | null): PaletteItem[] {
   return items;
 }
 
+/** `projects` come in sidebar order, which is what ⌘1–⌘9 follow. */
 export function buildPaletteItems(
   projects: Project[],
   tasks: Task[],
@@ -104,12 +121,12 @@ export function buildPaletteItems(
 ): PaletteItem[] {
   const projectMap = new Map(projects.map((p) => [p.id, p.name]));
 
-  const projectItems: PaletteItem[] = projects.map((project) => ({
+  const projectItems: PaletteItem[] = projects.map((project, index) => ({
     id: `proj-${project.id}`,
     kind: "select_project",
     title: project.name,
     subtitle: project.relative_path,
-    badge: "Project",
+    badge: index < 9 ? `Project · ⌘${index + 1}` : "Project",
     targetId: project.id,
   }));
 

@@ -130,6 +130,14 @@ body,
   background: var(--bg-window);
 }
 
+.kleiber-shell.kleiber-shell-no-sidebar {
+  grid-template-columns: 320px 1fr;
+}
+
+.kleiber-shell-wide.kleiber-shell-no-sidebar {
+  grid-template-columns: 1fr;
+}
+
 .kleiber-xterm-host {
   height: 100%;
   width: 100%;

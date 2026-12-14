@@ -1,4 +1,11 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { SystemPort } from "../application/systemPort";
@@ -1653,5 +1660,263 @@ describe("Kleiber 3-Pane Conductor App", () => {
       await screen.findByRole("button", { name: "Turn God Mode On" }),
     );
     expect(await screen.findByText(/no providers/)).toBeInTheDocument();
+  });
+});
+
+describe("Global keyboard shortcuts", () => {
+  function press(
+    init: KeyboardEventInit,
+    target: Element = document.body,
+  ): boolean {
+    let notCancelled = true;
+    act(() => {
+      notCancelled = fireEvent.keyDown(target, { metaKey: true, ...init });
+    });
+    return !notCancelled;
+  }
+  const digit = (n: number, shiftKey = false) => ({
+    key: String(n),
+    code: `Digit${n}`,
+    shiftKey,
+  });
+  const bracket = (step: -1 | 1) => ({
+    key: step === 1 ? "}" : "{",
+    code: step === 1 ? "BracketRight" : "BracketLeft",
+    shiftKey: true,
+  });
+  const dialog = (name: string) => screen.queryByRole("dialog", { name });
+  const heading = (name: string) => screen.queryByRole("heading", { name });
+
+  const task = (id: string, projectId: string, title: string): Task => ({
+    id,
+    project_id: projectId,
+    external_code: id,
+    title,
+    description: "",
+    status: "todo",
+    priority: "medium",
+    complexity: "standard",
+    verification_command: null,
+    depends_on: [],
+    blocked_by: null,
+  });
+  const liveSession = (n: number): SessionRecord => ({
+    id: `sess-${n}`,
+    project_id: "p1",
+    task_id: `t${n}`,
+    provider_id: "claude-personal",
+    provider_name: "Claude Code (Claude Pro)",
+    provider_kind: "claude_cli",
+    model: "opus",
+    effort: "high",
+    mode: "conductor",
+    status: "running",
+    allowed_mcps: [],
+    estimated_mcp_tokens_saved: 0,
+    rtk_enabled: true,
+    log_path: `~/.kleiber/logs/sess-${n}.jsonl`,
+    tmux_session: `kleiber-sess-${n}`,
+    command_preview: "claude",
+    started_at_unix: 1000 + n,
+    finished_at_unix: null,
+    exit_code: null,
+    output_summary: "Active in tmux",
+  });
+
+  async function renderWithTabs() {
+    const system = createInMemorySystem();
+    const exitHandlers: Array<(session: string) => void> = [];
+    const tasks = [task("t1", "p1", "Alpha"), task("t2", "p1", "Beta")];
+    const sessions = [liveSession(1), liveSession(2)];
+    system.listTasks = vi.fn().mockImplementation(async () => [...tasks]);
+    system.listSessions = vi.fn().mockImplementation(async () => [...sessions]);
+    system.onPtyExit = vi.fn().mockImplementation(async (cb) => {
+      exitHandlers.push(cb);
+      return () => {};
+    });
+    render(<App system={system} />);
+    await screen.findByRole("tablist", { name: "Live terminal sessions" });
+    const activeTab = () =>
+      within(
+        screen.getByRole("tablist", { name: "Live terminal sessions" }),
+      ).getByRole("tab", { selected: true }).textContent;
+    const exit = async (n: number) => {
+      sessions[n - 1]!.status = "completed";
+      await act(async () => {
+        exitHandlers.forEach((handler) => handler(`kleiber-sess-${n}`));
+      });
+    };
+    return { system, activeTab, exit };
+  }
+
+  it("selects projects by sidebar position and ignores out-of-range numbers", async () => {
+    render(<App system={createInMemorySystem()} />);
+    await screen.findByText("Choose weak ref or teardown");
+
+    expect(press(digit(2))).toBe(true);
+    expect(heading("UOC Studies")).toBeInTheDocument();
+
+    press(digit(9));
+    expect(heading("UOC Studies")).toBeInTheDocument();
+
+    press(digit(1));
+    expect(heading("Kona Coach")).toBeInTheDocument();
+  });
+
+  it("selects and cycles the live tabs of the active project", async () => {
+    const { activeTab } = await renderWithTabs();
+    expect(activeTab()).toContain("Alpha");
+
+    press(digit(2, true));
+    expect(activeTab()).toContain("Beta");
+    press(digit(7, true));
+    expect(activeTab()).toContain("Beta");
+
+    press(bracket(1));
+    expect(activeTab()).toContain("Alpha");
+    press(bracket(-1));
+    expect(activeTab()).toContain("Beta");
+    press(digit(1, true));
+    expect(activeTab()).toContain("Alpha");
+  });
+
+  it("never closes a running session with Cmd+W, and dismisses an exited tab", async () => {
+    const { system, exit } = await renderWithTabs();
+
+    expect(press({ key: "w" })).toBe(true);
+    expect(
+      await screen.findByText(/Session is still running/),
+    ).toBeInTheDocument();
+    expect(system.moveTask).not.toHaveBeenCalled();
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
+
+    await exit(1);
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    press({ key: "w" });
+    expect(screen.getAllByRole("tab")).toHaveLength(1);
+  });
+
+  it("starts the selected idle task with Cmd+T and otherwise opens the new task dialog", async () => {
+    const system = createInMemorySystem();
+    system.listTasks = vi
+      .fn()
+      .mockResolvedValue([task("t1", "p1", "Alpha")]);
+    render(<App system={system} />);
+    await screen.findByRole("button", { name: /Alpha/ });
+
+    press({ key: "t", repeat: true });
+    expect(system.launchTaskSession).not.toHaveBeenCalled();
+
+    press({ key: "t" });
+    await waitFor(() => {
+      expect(system.launchTaskSession).toHaveBeenCalledTimes(1);
+    });
+    await screen.findByTestId("embedded-pty-terminal");
+
+    press({ key: "t" });
+    expect(screen.getByLabelText("Semantic task prompt")).toBeInTheDocument();
+    expect(system.launchTaskSession).toHaveBeenCalledTimes(1);
+
+    // Navigation is inert behind a dialog; Cmd+W closes the dialog.
+    press(digit(2));
+    expect(heading("Kona Coach")).toBeInTheDocument();
+    press({ key: "w" });
+    expect(
+      screen.queryByLabelText("Semantic task prompt"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("toggles the sidebar with Cmd+B", async () => {
+    render(<App system={createInMemorySystem()} />);
+    await screen.findByText("Choose weak ref or teardown");
+    const settingsButton = () =>
+      screen.queryByRole("button", { name: /Settings & Subscriptions/ });
+
+    press({ key: "b" });
+    expect(settingsButton()).not.toBeInTheDocument();
+    // Project shortcuts keep working without the sidebar.
+    press(digit(2));
+    expect(heading("UOC Studies")).toBeInTheDocument();
+    press({ key: "b" });
+    expect(settingsButton()).toBeInTheDocument();
+  });
+
+  it("opens Settings, the palette and the shortcut reference, one dialog closing at a time", async () => {
+    const user = userEvent.setup();
+    render(<App system={createInMemorySystem()} />);
+    await screen.findByText("Choose weak ref or teardown");
+
+    press({ key: "," });
+    expect(await screen.findByRole("dialog", { name: "Settings" })).toBeVisible();
+    press({ key: "," });
+    expect(dialog("Settings")).not.toBeInTheDocument();
+
+    press({ key: "/" });
+    expect(dialog("Keyboard Shortcuts")).toHaveTextContent("⌘⇧1 – ⌘⇧9");
+    await user.keyboard("{Escape}");
+    expect(dialog("Keyboard Shortcuts")).not.toBeInTheDocument();
+
+    press({ key: "?", shiftKey: true });
+    await user.click(screen.getByRole("button", { name: "Esc" }));
+    expect(dialog("Keyboard Shortcuts")).not.toBeInTheDocument();
+
+    press({ key: "k" });
+    press({ key: "/" });
+    expect(dialog("Command Palette")).not.toBeInTheDocument();
+    press({ key: "w" });
+    expect(dialog("Keyboard Shortcuts")).not.toBeInTheDocument();
+
+    press({ key: "k" });
+    await user.click(
+      screen.getByRole("button", { name: /Keyboard Shortcuts/ }),
+    );
+    expect(dialog("Keyboard Shortcuts")).toBeInTheDocument();
+    press({ key: "/" });
+    press({ key: "k" });
+    await user.type(
+      screen.getByLabelText("Command Palette search"),
+      "sidebar",
+    );
+    await user.click(screen.getByRole("button", { name: /Toggle Sidebar/ }));
+    expect(
+      screen.queryByRole("button", { name: /Settings & Subscriptions/ }),
+    ).not.toBeInTheDocument();
+
+    press({ key: "k" });
+    press({ key: "w" });
+    expect(dialog("Command Palette")).not.toBeInTheDocument();
+  });
+
+  it("intercepts Command chords before a focused terminal and leaves Control chords to it", async () => {
+    render(<App system={createInMemorySystem()} />);
+    await screen.findByText("Choose weak ref or teardown");
+
+    // Behaves like xterm's textarea, which consumes the keys it sees.
+    const terminal = document.createElement("textarea");
+    const received = vi.fn((event: Event) => event.stopPropagation());
+    terminal.addEventListener("keydown", received);
+    document.body.appendChild(terminal);
+    terminal.focus();
+
+    expect(press(digit(2), terminal)).toBe(true);
+    expect(heading("UOC Studies")).toBeInTheDocument();
+    expect(received).not.toHaveBeenCalled();
+
+    for (const key of ["k", "w", "b", "t"]) {
+      expect(press({ key, metaKey: false, ctrlKey: true }, terminal)).toBe(
+        false,
+      );
+    }
+    expect(received).toHaveBeenCalledTimes(4);
+    expect(dialog("Command Palette")).not.toBeInTheDocument();
+
+    for (const key of ["q", "h", "m", "c", "v"]) {
+      expect(press({ key }, terminal)).toBe(false);
+    }
+
+    // A dialog takes focus away so typing no longer reaches the PTY.
+    press({ key: "/" }, terminal);
+    expect(terminal).not.toHaveFocus();
+    terminal.remove();
   });
 });

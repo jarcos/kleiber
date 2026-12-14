@@ -17,6 +17,12 @@ import {
   type TaskListTab,
   isWideScope,
 } from "../domain/conductorStage";
+import {
+  cycleIndex,
+  matchShortcut,
+  resolveNewTabIntent,
+  type ShortcutAction,
+} from "../domain/shortcuts";
 import type { HealthSummary } from "../domain/health";
 import type {
   OnboardingProgressEvent,
@@ -58,6 +64,7 @@ import type {
 import { TerminalAppearanceContext } from "./appearanceContext";
 import { CommandPalette } from "./CommandPalette";
 import { ConductorStage } from "./ConductorStage";
+import { KeyboardShortcutsModal } from "./KeyboardShortcutsModal";
 import { NewWorkspaceModal } from "./NewWorkspaceModal";
 import { OrchestratorView } from "./OrchestratorView";
 import { SettingsModal } from "./SettingsModal";
@@ -102,6 +109,8 @@ export function App({ system }: AppProps) {
   const [runningBatch, setRunningBatch] = useState(false);
 
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [sidebarHidden, setSidebarHidden] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [readiness, setReadiness] = useState<ProviderReadiness[]>([]);
@@ -313,14 +322,9 @@ export function App({ system }: AppProps) {
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        setPaletteOpen((open) => !open);
-      } else if ((event.metaKey || event.ctrlKey) && event.key === ",") {
-        event.preventDefault();
-        setSettingsOpen((open) => !open);
-      } else if (event.key === "Escape") {
+      if (event.key === "Escape") {
         setPaletteOpen(false);
+        setShortcutsOpen(false);
         setSettingsOpen(false);
         setRegisterModalOpen(false);
         setNewTaskModalOpen(false);
@@ -329,6 +333,21 @@ export function App({ system }: AppProps) {
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
+
+  // Capture phase: app shortcuts win over a focused terminal or text input.
+  const shortcutRef = useRef<(action: ShortcutAction) => void>(() => {});
+  useEffect(() => {
+    function handleShortcut(event: KeyboardEvent) {
+      const action = matchShortcut(event);
+      if (!action) return;
+      event.preventDefault();
+      event.stopPropagation();
+      // Holding a key down must not launch or close things repeatedly.
+      if (!event.repeat) shortcutRef.current(action);
+    }
+    window.addEventListener("keydown", handleShortcut, true);
+    return () => window.removeEventListener("keydown", handleShortcut, true);
   }, []);
 
   const { focused, parked } = useMemo(
@@ -950,7 +969,11 @@ export function App({ system }: AppProps) {
     setPaletteOpen(false);
     switch (item.kind) {
       case "navigate":
-        if (item.targetId === "settings") {
+        if (item.targetId === "shortcuts") {
+          setShortcutsOpen(true);
+        } else if (item.targetId === "toggle_sidebar") {
+          setSidebarHidden((hidden) => !hidden);
+        } else if (item.targetId === "settings") {
           setSettingsOpen(true);
         } else if (item.targetId === "new_workspace") {
           setRegisterModalOpen(true);
@@ -1044,6 +1067,107 @@ export function App({ system }: AppProps) {
     setActiveTaskId(tab.taskId);
   }
 
+  const sidebarProjects = [...focused, ...parked].map((item) => item.project);
+
+  /** Takes the keyboard away from the terminal before a dialog covers it. */
+  function releaseFocus() {
+    (document.activeElement as HTMLElement | null)?.blur();
+  }
+
+  function closeTopDialog(): boolean {
+    if (shortcutsOpen) setShortcutsOpen(false);
+    else if (paletteOpen) setPaletteOpen(false);
+    else if (drawerProjectId) setDrawerProjectId(null);
+    else if (newTaskModalOpen) setNewTaskModalOpen(false);
+    else if (registerModalOpen) setRegisterModalOpen(false);
+    else if (settingsOpen) setSettingsOpen(false);
+    else return false;
+    return true;
+  }
+
+  function closeActiveTab() {
+    const tab = liveSessionTabs.find(
+      (t) => t.sessionId === activeRow?.latestSession?.id,
+    );
+    if (!tab) return;
+    if (tab.state === "exited") {
+      clearExitedIndicator(tab.tmuxSession);
+    } else {
+      setNotice("Session is still running. Use Mark Done to close it.");
+    }
+  }
+
+  function selectTabAt(index: number | null) {
+    const tab = index === null ? undefined : liveSessionTabs[index];
+    if (tab) selectLiveTab(tab);
+  }
+
+  function runShortcut(action: ShortcutAction) {
+    switch (action.type) {
+      case "toggle_palette":
+        setShortcutsOpen(false);
+        setPaletteOpen((open) => !open);
+        return;
+      case "toggle_settings":
+        releaseFocus();
+        setSettingsOpen((open) => !open);
+        return;
+      case "toggle_shortcuts":
+        releaseFocus();
+        setPaletteOpen(false);
+        setShortcutsOpen((open) => !open);
+        return;
+      case "close_tab":
+        if (!closeTopDialog()) closeActiveTab();
+        return;
+    }
+    const dialogOpen =
+      shortcutsOpen ||
+      paletteOpen ||
+      settingsOpen ||
+      registerModalOpen ||
+      newTaskModalOpen ||
+      drawerProjectId !== null;
+    if (dialogOpen || busyState) return;
+
+    switch (action.type) {
+      case "select_project": {
+        const project = sidebarProjects[action.index];
+        if (project) {
+          setScope({ kind: "project", projectId: project.id });
+          setListTab("now");
+        }
+        return;
+      }
+      case "select_tab":
+        selectTabAt(action.index);
+        return;
+      case "cycle_tab":
+        selectTabAt(
+          cycleIndex(
+            liveSessionTabs.findIndex(
+              (t) => t.sessionId === activeRow?.latestSession?.id,
+            ),
+            action.step,
+            liveSessionTabs.length,
+          ),
+        );
+        return;
+      case "new_tab":
+        if (resolveNewTabIntent(activeRow, stageProjectId) === "launch") {
+          void launchSession();
+        } else {
+          releaseFocus();
+          setNewTaskModalOpen(true);
+        }
+        return;
+      case "toggle_sidebar":
+        setSidebarHidden((hidden) => !hidden);
+        return;
+    }
+  }
+  shortcutRef.current = runShortcut;
+
   const drawerProject =
     projects.find((p) => p.id === drawerProjectId) ?? null;
 
@@ -1060,38 +1184,40 @@ export function App({ system }: AppProps) {
   return (
     <TerminalAppearanceContext.Provider value={appearance.terminal}>
       <div
-        className={
+        className={`${
           isWideScope(scope) ? "kleiber-shell-wide" : "kleiber-shell"
-        }
+        }${sidebarHidden ? " kleiber-shell-no-sidebar" : ""}`}
       >
-        <Sidebar
-          version={health?.version ?? null}
-          focused={focused}
-          parked={parked}
-          totalProjects={projects.length}
-          scope={scope}
-          decisionCount={decisionCount}
-          readyCount={readyCount}
-          pendingProposalCount={pendingProposalCount}
-          godMode={buildGodModeIndicator(godMode?.snapshot ?? null)}
-          godModeWaitingCount={godMode?.waiting.length ?? 0}
-          providers={health?.configured_providers ?? []}
-          quotas={quotas}
-          readiness={readiness}
-          updateInfo={updateInfo}
-          installingUpdate={installingUpdate}
-          busyKey={busyState?.key ?? null}
-          onSelectScope={(next) => {
-            setScope(next);
-            setListTab("now");
-          }}
-          onOpenCommandPalette={() => setPaletteOpen(true)}
-          onOpenRegisterProject={() => setRegisterModalOpen(true)}
-          onOpenSettings={() => setSettingsOpen(true)}
-          onInstallUpdate={() => void installAvailableUpdate()}
-          onSyncQuotas={() => void syncQuotas()}
-          onResetQuota={resetQuota}
-        />
+        {!sidebarHidden && (
+          <Sidebar
+            version={health?.version ?? null}
+            focused={focused}
+            parked={parked}
+            totalProjects={projects.length}
+            scope={scope}
+            decisionCount={decisionCount}
+            readyCount={readyCount}
+            pendingProposalCount={pendingProposalCount}
+            godMode={buildGodModeIndicator(godMode?.snapshot ?? null)}
+            godModeWaitingCount={godMode?.waiting.length ?? 0}
+            providers={health?.configured_providers ?? []}
+            quotas={quotas}
+            readiness={readiness}
+            updateInfo={updateInfo}
+            installingUpdate={installingUpdate}
+            busyKey={busyState?.key ?? null}
+            onSelectScope={(next) => {
+              setScope(next);
+              setListTab("now");
+            }}
+            onOpenCommandPalette={() => setPaletteOpen(true)}
+            onOpenRegisterProject={() => setRegisterModalOpen(true)}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onInstallUpdate={() => void installAvailableUpdate()}
+            onSyncQuotas={() => void syncQuotas()}
+            onResetQuota={resetQuota}
+          />
+        )}
 
         {scope.kind === "god_mode" ? (
           <GodModeView
@@ -1323,10 +1449,14 @@ export function App({ system }: AppProps) {
           </div>
         )}
 
+        {shortcutsOpen && (
+          <KeyboardShortcutsModal onClose={() => setShortcutsOpen(false)} />
+        )}
+
         {paletteOpen && (
           <CommandPalette
             items={buildPaletteItems(
-              projects,
+              sidebarProjects,
               tasks,
               sessions,
               godMode?.snapshot ?? null,
