@@ -1674,11 +1674,7 @@ describe("Global keyboard shortcuts", () => {
     });
     return !notCancelled;
   }
-  const digit = (n: number, ctrlKey = false) => ({
-    key: String(n),
-    code: `Digit${n}`,
-    ctrlKey,
-  });
+  const digit = (n: number) => ({ key: String(n), code: `Digit${n}` });
   const bracket = (step: -1 | 1) => ({
     key: step === 1 ? "}" : "{",
     code: step === 1 ? "BracketRight" : "BracketLeft",
@@ -1749,34 +1745,31 @@ describe("Global keyboard shortcuts", () => {
     return { system, activeTab, exit };
   }
 
-  it("selects projects by sidebar position and ignores out-of-range numbers", async () => {
+  it("switches project from the command palette", async () => {
+    const user = userEvent.setup();
     render(<App system={createInMemorySystem()} />);
     await screen.findByText("Choose weak ref or teardown");
 
-    expect(press(digit(2))).toBe(true);
+    press({ key: "k" });
+    await user.type(screen.getByLabelText("Command Palette search"), "UOC");
+    await user.click(screen.getByRole("button", { name: /UOC Studies/ }));
     expect(heading("UOC Studies")).toBeInTheDocument();
-
-    press(digit(9));
-    expect(heading("UOC Studies")).toBeInTheDocument();
-
-    press(digit(1));
-    expect(heading("Kona Coach")).toBeInTheDocument();
   });
 
   it("selects and cycles the live tabs of the active project", async () => {
     const { activeTab } = await renderWithTabs();
     expect(activeTab()).toContain("Alpha");
 
-    press(digit(2, true));
+    press(digit(2));
     expect(activeTab()).toContain("Beta");
-    press(digit(7, true));
+    press(digit(7));
     expect(activeTab()).toContain("Beta");
 
     press(bracket(1));
     expect(activeTab()).toContain("Alpha");
     press(bracket(-1));
     expect(activeTab()).toContain("Beta");
-    press(digit(1, true));
+    press(digit(1));
     expect(activeTab()).toContain("Alpha");
   });
 
@@ -1818,8 +1811,10 @@ describe("Global keyboard shortcuts", () => {
     expect(system.launchTaskSession).toHaveBeenCalledTimes(1);
 
     // Navigation is inert behind a dialog; Cmd+W closes the dialog.
-    press(digit(2));
-    expect(heading("Kona Coach")).toBeInTheDocument();
+    press({ key: "b" });
+    expect(
+      screen.getByRole("button", { name: /Settings & Subscriptions/ }),
+    ).toBeInTheDocument();
     press({ key: "w" });
     expect(
       screen.queryByLabelText("Semantic task prompt"),
@@ -1834,9 +1829,6 @@ describe("Global keyboard shortcuts", () => {
 
     press({ key: "b" });
     expect(settingsButton()).not.toBeInTheDocument();
-    // Project shortcuts keep working without the sidebar.
-    press(digit(2));
-    expect(heading("UOC Studies")).toBeInTheDocument();
     press({ key: "b" });
     expect(settingsButton()).toBeInTheDocument();
   });
@@ -1852,7 +1844,7 @@ describe("Global keyboard shortcuts", () => {
     expect(dialog("Settings")).not.toBeInTheDocument();
 
     press({ key: "/" });
-    expect(dialog("Keyboard Shortcuts")).toHaveTextContent("⌘⌃1 – ⌘⌃9");
+    expect(dialog("Keyboard Shortcuts")).toHaveTextContent("⌘1 – ⌘9");
     await user.keyboard("{Escape}");
     expect(dialog("Keyboard Shortcuts")).not.toBeInTheDocument();
 
@@ -1898,8 +1890,10 @@ describe("Global keyboard shortcuts", () => {
     document.body.appendChild(terminal);
     terminal.focus();
 
-    expect(press(digit(2), terminal)).toBe(true);
-    expect(heading("UOC Studies")).toBeInTheDocument();
+    expect(press({ key: "b" }, terminal)).toBe(true);
+    expect(
+      screen.queryByRole("button", { name: /Settings & Subscriptions/ }),
+    ).not.toBeInTheDocument();
     expect(received).not.toHaveBeenCalled();
 
     for (const key of ["k", "w", "b", "t"]) {

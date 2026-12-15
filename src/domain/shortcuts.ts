@@ -5,7 +5,6 @@
 import type { TaskRowPresentation } from "./conductorStage";
 
 export type ShortcutAction =
-  | { type: "select_project"; index: number }
   | { type: "select_tab"; index: number }
   | { type: "cycle_tab"; step: 1 | -1 }
   | { type: "new_tab" }
@@ -30,14 +29,13 @@ export interface ShortcutReference {
 }
 
 export const SHORTCUT_REFERENCE: ShortcutReference[] = [
-  { keys: "⌘1 – ⌘9", label: "Select project 1–9 in sidebar order" },
-  { keys: "⌘⌃1 – ⌘⌃9", label: "Select tab 1–9 of the active project" },
+  { keys: "⌘1 – ⌘9", label: "Select session tab 1–9 of the active project" },
   { keys: "⌘⇧[", label: "Previous tab" },
   { keys: "⌘⇧]", label: "Next tab" },
   { keys: "⌘T", label: "Start the selected task, or create a new one" },
   { keys: "⌘W", label: "Close the dialog or the exited tab" },
   { keys: "⌘B", label: "Show or hide the sidebar" },
-  { keys: "⌘K", label: "Command Palette" },
+  { keys: "⌘K", label: "Command Palette: switch project, task or session" },
   { keys: "⌘,", label: "Settings" },
   { keys: "⌘/", label: "Keyboard shortcuts (also ⌘?)" },
 ];
@@ -51,18 +49,14 @@ const LETTER_ACTIONS: Record<string, ShortcutAction> = {
 };
 
 export function matchShortcut(chord: KeyChord): ShortcutAction | null {
-  if (!chord.metaKey || chord.altKey) return null;
+  if (!chord.metaKey || chord.ctrlKey || chord.altKey) return null;
 
   // Physical codes keep digits and brackets working across keyboard layouts.
   const digit = /^Digit([1-9])$/.exec(chord.code)?.[1];
   // Shift+digit is left alone: macOS takes it for screenshots.
   if (digit && !chord.shiftKey) {
-    return {
-      type: chord.ctrlKey ? "select_tab" : "select_project",
-      index: Number(digit) - 1,
-    };
+    return { type: "select_tab", index: Number(digit) - 1 };
   }
-  if (chord.ctrlKey) return null;
   if (chord.shiftKey && chord.code === "BracketLeft") {
     return { type: "cycle_tab", step: -1 };
   }

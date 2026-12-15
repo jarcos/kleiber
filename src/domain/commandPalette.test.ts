@@ -103,15 +103,8 @@ describe("commandPalette domain search", () => {
   it("surfaces keyboard shortcuts next to their commands", () => {
     const items = buildPaletteItems(projects, tasks, sessions);
     const badge = (id: string) => items.find((i) => i.id === id)?.badge;
-    expect(badge("proj-p1")).toBe("Project · ⌘1");
+    expect(badge("proj-p1")).toBe("Project");
     expect(badge("nav-shortcuts")).toBe("⌘/");
     expect(badge("nav-toggle-sidebar")).toBe("⌘B");
-
-    const many = Array.from({ length: 10 }, (_, n) => ({
-      ...projects[0]!,
-      id: `m${n}`,
-    }));
-    const numbered = buildPaletteItems(many, [], []);
-    expect(numbered.find((i) => i.id === "proj-m9")?.badge).toBe("Project");
   });
 });

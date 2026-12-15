@@ -23,21 +23,21 @@ function chord(overrides: Partial<KeyChord>): KeyChord {
 }
 
 describe("matchShortcut", () => {
-  it("selects projects with Cmd+1..9 and tabs with Cmd+Ctrl+1..9 by physical key", () => {
+  it("selects tabs with Cmd+1..9 by physical key", () => {
     for (let n = 1; n <= 9; n += 1) {
       expect(
         matchShortcut(chord({ key: String(n), code: `Digit${n}` })),
-      ).toEqual({ type: "select_project", index: n - 1 });
-      expect(
-        matchShortcut(
-          chord({ key: String(n), code: `Digit${n}`, ctrlKey: true }),
-        ),
       ).toEqual({ type: "select_tab", index: n - 1 });
       // macOS keeps Cmd+Shift+digit for screenshots.
       expect(
         matchShortcut(chord({ key: "!", code: `Digit${n}`, shiftKey: true })),
       ).toBeNull();
-      // Without Command the chord belongs to the PTY.
+      // Ctrl+digit belongs to the PTY, with or without Command.
+      expect(
+        matchShortcut(
+          chord({ key: String(n), code: `Digit${n}`, ctrlKey: true }),
+        ),
+      ).toBeNull();
       expect(
         matchShortcut(
           chord({ code: `Digit${n}`, metaKey: false, ctrlKey: true }),
@@ -153,7 +153,7 @@ describe("SHORTCUT_REFERENCE", () => {
     const keys = SHORTCUT_REFERENCE.map((entry) => entry.keys);
     expect(new Set(keys).size).toBe(keys.length);
     expect(keys).toEqual(
-      expect.arrayContaining(["⌘1 – ⌘9", "⌘⌃1 – ⌘⌃9", "⌘K", "⌘/"]),
+      expect.arrayContaining(["⌘1 – ⌘9", "⌘1 – ⌘9", "⌘K", "⌘/"]),
     );
   });
 });

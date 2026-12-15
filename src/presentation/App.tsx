@@ -1131,14 +1131,6 @@ export function App({ system }: AppProps) {
     if (dialogOpen || busyState) return;
 
     switch (action.type) {
-      case "select_project": {
-        const project = sidebarProjects[action.index];
-        if (project) {
-          setScope({ kind: "project", projectId: project.id });
-          setListTab("now");
-        }
-        return;
-      }
       case "select_tab":
         selectTabAt(action.index);
         return;
