@@ -41,7 +41,7 @@ impl RunnerResolver for AgentRunnerRegistry {
             .map(|r| r.as_ref())
             .ok_or_else(|| {
                 format!(
-                    "no runner adapter registered yet for provider kind '{kind:?}' (plug one into AgentRunnerRegistry)"
+                    "No launch adapter is registered for provider kind '{kind:?}' in this version of Kleiber. Use a Claude Code or Antigravity provider instead."
                 )
             })
     }
@@ -68,7 +68,13 @@ mod tests {
                 .provider_kind(),
             ProviderKind::AgyCli
         );
-        assert!(registry.resolve(&ProviderKind::CodexCli).is_err());
+        let err = registry.resolve(&ProviderKind::CodexCli).err().unwrap();
+        assert!(
+            err.contains("CodexCli") && err.contains("Claude Code"),
+            "{err}"
+        );
+        assert!(!registry.supports(&ProviderKind::CodexCli));
+        assert!(registry.supports(&ProviderKind::ClaudeCli));
         assert!(registry.resolve(&ProviderKind::Acp).is_err());
     }
 }

@@ -98,6 +98,7 @@ fn now_unix() -> u64 {
 
 fn select_providers_pool(
     providers: &[ProviderProfile],
+    runners: &dyn RunnerResolver,
     provider_override: Option<&str>,
 ) -> Result<Vec<ProviderProfile>, String> {
     if let Some(id) = provider_override.filter(|s| !s.trim().is_empty()) {
@@ -106,9 +107,27 @@ fn select_providers_pool(
             .find(|p| p.id == id && p.enabled)
             .cloned()
             .ok_or_else(|| format!("provider '{id}' is not configured or enabled"))?;
+        if !runners.supports(&found.kind) {
+            return Err(format!(
+                "{} has no launch adapter in this version of Kleiber, so it cannot start sessions yet. Pick Claude Code or Antigravity for this task.",
+                found.display_name
+            ));
+        }
         return Ok(vec![found]);
     }
-    Ok(providers.to_vec())
+    // Providers without an adapter stay configured but are never routed to.
+    let launchable: Vec<ProviderProfile> = providers
+        .iter()
+        .filter(|p| runners.supports(&p.kind))
+        .cloned()
+        .collect();
+    if launchable.iter().all(|p| !p.enabled) {
+        return Err(
+            "No enabled provider can launch sessions yet. Enable Claude Code or Antigravity in Settings → Providers."
+                .to_string(),
+        );
+    }
+    Ok(launchable)
 }
 
 fn runtime_for(
@@ -160,7 +179,7 @@ pub fn prepare_task_launch(
     let (recommendation, resume) = match reopened {
         Some(profile) => (RoutingPolicy::pin(task.complexity(), profile), true),
         None => {
-            let pool = select_providers_pool(ctx.providers, picked)?;
+            let pool = select_providers_pool(ctx.providers, ctx.runners, picked)?;
             let routed =
                 RoutingPolicy::recommend(task.complexity(), &pool).map_err(|e| e.to_string())?;
             (routed, resume && previous_provider.is_none())
@@ -941,6 +960,70 @@ mod tests {
         assert_eq!(reconciled[0].status, SessionStatus::Completed);
         assert!(reconciled[0].finished_at_unix.is_some());
         assert!(launch_task_session(&ctx, &input).is_ok());
+    }
+
+    #[test]
+    fn a_provider_without_a_launch_adapter_is_skipped_or_explained_never_opaque() {
+        let (projects, tasks, memory, sessions, logs, resolver, mut providers, mcps) =
+            setup_fixture(SessionOutcome {
+                status: SessionStatus::Running,
+                exit_code: None,
+                tmux_session: Some("kleiber-t1".into()),
+                output_summary: String::new(),
+                raw_lines: vec![],
+            });
+        let mut codex = providers[0].clone();
+        codex.id = "codex".into();
+        codex.display_name = "Codex CLI".into();
+        codex.kind = ProviderKind::CodexCli;
+        codex.available_quota_pct = 100;
+        providers
+            .iter_mut()
+            .for_each(|p| p.available_quota_pct = 30);
+        providers.push(codex);
+        let ctx = SessionUseCaseContext {
+            projects: &projects,
+            tasks: &tasks,
+            memory: &memory,
+            sessions: &sessions,
+            logs: &logs,
+            runners: &resolver,
+            providers: &providers,
+            runtime_settings: &[],
+            mcp_catalog: &mcps,
+            rtk_enabled: false,
+            worktrees: None,
+            permission_mode: Default::default(),
+        };
+        let mut input = LaunchTaskInput {
+            task_id: "t1".into(),
+            mode: ExecutionMode::Conductor,
+            required_capabilities: vec![],
+            provider_override: None,
+            initial_message: None,
+            resume: false,
+        };
+
+        let plan = prepare_task_launch(&ctx, &input).unwrap();
+        assert_ne!(plan.recommendation.provider_id, "codex");
+
+        input.provider_override = Some("codex".into());
+        let err = prepare_task_launch(&ctx, &input).unwrap_err();
+        assert!(err.contains("Codex CLI"), "{err}");
+        assert!(err.contains("no launch adapter"), "{err}");
+
+        let only_codex: Vec<ProviderProfile> = providers
+            .iter()
+            .filter(|p| p.id == "codex")
+            .cloned()
+            .collect();
+        let ctx = SessionUseCaseContext {
+            providers: &only_codex,
+            ..ctx
+        };
+        input.provider_override = None;
+        let err = prepare_task_launch(&ctx, &input).unwrap_err();
+        assert!(err.contains("Claude Code or Antigravity"), "{err}");
     }
 
     #[test]

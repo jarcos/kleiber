@@ -114,6 +114,11 @@ pub trait AgentRunner: Send + Sync {
 /// Extensible registry resolving the concrete adapter for a given ProviderKind.
 pub trait RunnerResolver: Send + Sync {
     fn resolve(&self, kind: &ProviderKind) -> Result<&dyn AgentRunner, String>;
+
+    /// Whether an adapter is registered for `kind`.
+    fn supports(&self, kind: &ProviderKind) -> bool {
+        self.resolve(kind).is_ok()
+    }
 }
 
 /// Narrow persistence port for session metadata (full output lives in append-only `.jsonl`).
@@ -219,6 +224,10 @@ pub trait ProviderReadinessProbe: Send + Sync {
 
 /// Narrow port running a single fast, zero-MCP scoping turn against a configured provider CLI.
 pub trait TriageRunner: Send + Sync {
+    /// Whether this runner can scope tasks through `kind`; unsupported providers are skipped.
+    fn supports(&self, _kind: &ProviderKind) -> bool {
+        true
+    }
     fn run_scoping_prompt(
         &self,
         working_dir: &str,

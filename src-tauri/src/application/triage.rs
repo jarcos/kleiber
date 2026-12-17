@@ -55,6 +55,7 @@ fn now_unix_millis() -> u128 {
 
 fn select_scoping_recommendation(
     profiles: &[ProviderProfile],
+    runner: &dyn TriageRunner,
     provider_override: Option<&str>,
 ) -> Result<ModelRecommendation, String> {
     if let Some(pid) = provider_override.map(str::trim).filter(|s| !s.is_empty()) {
@@ -62,6 +63,12 @@ fn select_scoping_recommendation(
             .iter()
             .find(|p| p.id == pid && p.enabled)
             .ok_or_else(|| format!("provider '{pid}' is not enabled"))?;
+        if !runner.supports(&profile.kind) {
+            return Err(format!(
+                "{} cannot scope tasks yet: its adapter is not available in this version of Kleiber. Pick Claude Code or Antigravity for this task.",
+                profile.display_name
+            ));
+        }
         return Ok(ModelRecommendation {
             provider_id: profile.id.clone(),
             provider_name: profile.display_name.clone(),
@@ -71,7 +78,19 @@ fn select_scoping_recommendation(
             reason: "Manual provider selection for task scoping".to_string(),
         });
     }
-    RoutingPolicy::recommend(TaskComplexity::Light, profiles).map_err(|e| e.to_string())
+    // Providers without a scoping adapter stay configured but never block task creation.
+    let capable: Vec<ProviderProfile> = profiles
+        .iter()
+        .filter(|p| runner.supports(&p.kind))
+        .cloned()
+        .collect();
+    if capable.iter().all(|p| !p.enabled) {
+        return Err(
+            "No enabled provider can scope tasks yet. Enable Claude Code or Antigravity in Settings → Providers."
+                .to_string(),
+        );
+    }
+    RoutingPolicy::recommend(TaskComplexity::Light, &capable).map_err(|e| e.to_string())
 }
 
 /// Runs a semantic task-creation or task-refinement turn with a project-aware agent.
@@ -106,8 +125,11 @@ pub fn run_triage_turn(
     });
 
     let live_profiles = profiles_with_live_quotas(ctx.quotas, ctx.providers)?;
-    let recommendation =
-        select_scoping_recommendation(&live_profiles, request.provider_override.as_deref())?;
+    let recommendation = select_scoping_recommendation(
+        &live_profiles,
+        ctx.triage_runner,
+        request.provider_override.as_deref(),
+    )?;
     let runtime = ctx
         .runtime_settings
         .iter()
@@ -193,6 +215,7 @@ mod tests {
     use super::*;
     use crate::domain::project::{Project, ProjectKind, ProjectPhase};
     use crate::domain::quota::QuotaState;
+    use crate::domain::routing::ProviderKind;
     use crate::domain::task::KanbanStatus;
 
     struct FakeProjects(Vec<Project>);
@@ -386,5 +409,147 @@ mod tests {
         assert_eq!(refined.task.id(), first.task.id());
         assert_eq!(refined.task.status(), KanbanStatus::InProgress);
         assert_eq!(tasks.list_all().unwrap().len(), 1);
+    }
+
+    struct LimitedTriageRunner {
+        reply: String,
+        used: Mutex<Vec<String>>,
+    }
+    impl TriageRunner for LimitedTriageRunner {
+        fn supports(&self, kind: &ProviderKind) -> bool {
+            matches!(kind, ProviderKind::ClaudeCli | ProviderKind::AgyCli)
+        }
+        fn run_scoping_prompt(
+            &self,
+            _: &str,
+            recommendation: &ModelRecommendation,
+            _: Option<&str>,
+            _: Option<&str>,
+            _: &str,
+        ) -> Result<String, String> {
+            self.used
+                .lock()
+                .unwrap()
+                .push(recommendation.provider_id.clone());
+            Ok(self.reply.clone())
+        }
+    }
+
+    fn codex_profile(quota: u8) -> ProviderProfile {
+        let mut profile = ProviderProfile::default_reference_profiles().remove(0);
+        profile.id = "codex".into();
+        profile.display_name = "Codex CLI".into();
+        profile.kind = ProviderKind::CodexCli;
+        profile.available_quota_pct = quota;
+        profile
+    }
+
+    fn kleiber_project() -> FakeProjects {
+        FakeProjects(vec![Project::new(
+            "kleiber",
+            "Kleiber",
+            "~/Projects/kleiber",
+            ProjectKind::GitRepository,
+            ProjectPhase::Prioritized,
+        )
+        .unwrap()])
+    }
+
+    fn scoping_request(provider_override: Option<&str>) -> TriageSessionRequest {
+        TriageSessionRequest {
+            project_id: "kleiber".into(),
+            existing_task_id: None,
+            user_prompt: "Fix the login bug".into(),
+            history: vec![],
+            provider_override: provider_override.map(str::to_string),
+        }
+    }
+
+    const SCOPED_REPLY: &str = r#"{"title":"Fix login","description":"d","priority":"high","complexity":"standard","verification_command":"sh .gate","blocked_by":null,"started_execution":false,"assistant_reply":"ok","follow_up_questions":[]}"#;
+
+    #[test]
+    fn a_configured_provider_without_a_triage_runner_never_blocks_task_creation() {
+        let projects = kleiber_project();
+        let tasks = FakeTasks(Mutex::new(vec![]));
+        let quotas = FakeQuotas(Mutex::new(HashMap::new()));
+        let mut profiles = ProviderProfile::default_reference_profiles();
+        profiles.push(codex_profile(100));
+        profiles.iter_mut().for_each(|p| {
+            if p.kind != ProviderKind::CodexCli {
+                p.available_quota_pct = 40;
+            }
+        });
+        let runner = LimitedTriageRunner {
+            reply: SCOPED_REPLY.into(),
+            used: Mutex::new(vec![]),
+        };
+        let ctx = TriageUseCaseContext {
+            projects: &projects,
+            tasks: &tasks,
+            memory: &FakeMemory,
+            quotas: &quotas,
+            triage_runner: &runner,
+            providers: &profiles,
+            runtime_settings: &[],
+        };
+
+        let response = run_triage_turn(&ctx, &scoping_request(None)).unwrap();
+
+        assert!(response.created);
+        assert_eq!(tasks.list_all().unwrap().len(), 1);
+        assert_ne!(runner.used.lock().unwrap()[0], "codex");
+    }
+
+    #[test]
+    fn explicitly_picking_a_provider_without_a_triage_runner_explains_what_is_missing() {
+        let projects = kleiber_project();
+        let tasks = FakeTasks(Mutex::new(vec![]));
+        let quotas = FakeQuotas(Mutex::new(HashMap::new()));
+        let mut profiles = ProviderProfile::default_reference_profiles();
+        profiles.push(codex_profile(100));
+        let runner = LimitedTriageRunner {
+            reply: SCOPED_REPLY.into(),
+            used: Mutex::new(vec![]),
+        };
+        let ctx = TriageUseCaseContext {
+            projects: &projects,
+            tasks: &tasks,
+            memory: &FakeMemory,
+            quotas: &quotas,
+            triage_runner: &runner,
+            providers: &profiles,
+            runtime_settings: &[],
+        };
+
+        let err = run_triage_turn(&ctx, &scoping_request(Some("codex"))).unwrap_err();
+
+        assert!(err.contains("Codex CLI"), "{err}");
+        assert!(err.contains("cannot scope tasks yet"), "{err}");
+        assert!(tasks.list_all().unwrap().is_empty());
+    }
+
+    #[test]
+    fn when_no_enabled_provider_can_scope_tasks_the_error_says_so() {
+        let projects = kleiber_project();
+        let tasks = FakeTasks(Mutex::new(vec![]));
+        let quotas = FakeQuotas(Mutex::new(HashMap::new()));
+        let profiles = vec![codex_profile(100)];
+        let runner = LimitedTriageRunner {
+            reply: SCOPED_REPLY.into(),
+            used: Mutex::new(vec![]),
+        };
+        let ctx = TriageUseCaseContext {
+            projects: &projects,
+            tasks: &tasks,
+            memory: &FakeMemory,
+            quotas: &quotas,
+            triage_runner: &runner,
+            providers: &profiles,
+            runtime_settings: &[],
+        };
+
+        let err = run_triage_turn(&ctx, &scoping_request(None)).unwrap_err();
+
+        assert!(err.contains("Claude Code or Antigravity"), "{err}");
     }
 }

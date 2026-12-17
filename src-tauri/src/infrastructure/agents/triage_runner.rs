@@ -101,6 +101,10 @@ impl CliTriageRunner {
 }
 
 impl TriageRunner for CliTriageRunner {
+    fn supports(&self, kind: &ProviderKind) -> bool {
+        matches!(kind, ProviderKind::ClaudeCli | ProviderKind::AgyCli)
+    }
+
     fn run_scoping_prompt(
         &self,
         working_dir: &str,
@@ -178,6 +182,10 @@ mod tests {
         assert!(ok_runner
             .run_scoping_prompt(".", &agy_rec, Some("agy"), None, "Scope")
             .is_ok());
+
+        assert!(ok_runner.supports(&ProviderKind::ClaudeCli));
+        assert!(ok_runner.supports(&ProviderKind::AgyCli));
+        assert!(!ok_runner.supports(&ProviderKind::CodexCli));
 
         let unsupported = ModelRecommendation {
             provider_kind: ProviderKind::Acp,
