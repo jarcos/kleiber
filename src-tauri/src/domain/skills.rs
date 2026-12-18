@@ -63,12 +63,12 @@ impl SkillCatalog {
             PortableSkill {
                 slug: "kleiber-handoff".into(),
                 title: "Fresh-Context Handoff".into(),
-                description: "Distill active session progress into docs/handoffs/ and refresh MEMORY.md before context grows large or switches providers.".into(),
+                description: "Distill active session progress into a local handoff under ~/.kleiber/handoffs/ and refresh MEMORY.md before context grows large or switches providers.".into(),
                 markdown_body: "\
 # Kleiber — Handoff
 
 1. Summarize what is completed, verified, and remaining in <= 15 lines.
-2. Save the handoff under `docs/handoffs/<task-id>.md`.
+2. Save the handoff outside the repository, under `~/.kleiber/handoffs/<project-id>/<task-id>-handoff-<unix-ts>.md`; Kleiber feeds the latest one for the task into the next session's brief.
 3. Update `MEMORY.md` (keep <= 80 lines) so the next agent or subscription resumes from 0 chat history.".into(),
             },
             PortableSkill {

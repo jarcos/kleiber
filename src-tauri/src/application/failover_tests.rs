@@ -133,7 +133,7 @@ impl MemoryStore for World {
     }
     fn save_handoff_md(&self, _: &str, name: &str, content: &str) -> Result<String, String> {
         self.handoffs.lock().unwrap().push(content.to_string());
-        Ok(format!("docs/handoffs/{name}"))
+        Ok(format!("handoffs/{name}"))
     }
 }
 

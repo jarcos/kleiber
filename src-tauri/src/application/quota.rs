@@ -9,7 +9,7 @@ use crate::application::sessions::{
     launch_with_handoff, LaunchTaskInput, ProviderRuntimeSettings, SessionHandoff,
     SessionUseCaseContext, OPERATOR_STREAM,
 };
-use crate::domain::handoff::{render_handoff_markdown, HandoffDraft};
+use crate::domain::handoff::{handoff_filename, render_handoff_markdown, HandoffDraft};
 use crate::domain::quota::{format_wait, QuotaBalancer, QuotaState};
 use crate::domain::routing::{ProviderProfile, RoutingPolicy, TaskComplexity};
 use crate::domain::session::{SessionLogEntry, SessionRecord, SessionStatus};
@@ -200,7 +200,7 @@ fn no_alternative_message(quotas: &[QuotaState], now: u64) -> String {
 
 /// Fails a session over to the other provider with the most remaining quota:
 /// 1. Picks the alternative first, so nothing changes when there is none.
-/// 2. Writes a Git-auditable Markdown handoff with the session's real context under `docs/handoffs/`.
+/// 2. Writes a Markdown handoff with the session's real context under `~/.kleiber/handoffs/`, outside the project tree.
 /// 3. Marks the replaced provider's quota to 0% and launches a fresh session that receives it.
 pub fn failover_session(
     ctx: &SessionUseCaseContext<'_>,
@@ -259,10 +259,10 @@ pub fn failover_session(
             .find(|e| e.stream == OPERATOR_STREAM)
             .map(|e| e.message.as_str()),
     });
-    let filename = format!("{}-failover-{}.md", task.id(), now_unix());
-    let handoff_path =
-        ctx.memory
-            .save_handoff_md(project.relative_path(), &filename, &handoff_md)?;
+    let filename = handoff_filename(task.id(), "failover", now_unix());
+    let handoff_path = ctx
+        .memory
+        .save_handoff_md(project.id(), &filename, &handoff_md)?;
 
     // Mark exhausted provider's 5h window at 0% (preserving weekly remaining) and close session.
     set_provider_quota(quota_repo, ctx.providers, &old_session.provider_id, 0, None)?;
@@ -625,7 +625,7 @@ mod tests {
             repository: &FakeHost,
         };
         let res = failover_session(&ctx, &quota_repo, &sources, "s-old").unwrap();
-        assert!(res.handoff_path.contains("docs/handoffs/t1-failover-"));
+        assert!(res.handoff_path.contains("t1-failover-"));
         assert_eq!(res.new_session.provider_id, "claude-personal");
         assert_eq!(
             quota_repo

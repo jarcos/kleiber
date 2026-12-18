@@ -133,6 +133,52 @@ pub fn handoff_prompt_section(base_prompt: &str, handoff_md: &str, handoff_path:
     )
 }
 
+/// A handoff previously saved for a task, ready to be fed to the next session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredHandoff {
+    pub path: String,
+    pub markdown: String,
+}
+
+/// File name of a handoff: `<task-id>-<reason>-<unix-ts>.md` (reason reduced to `[a-z0-9]`).
+pub fn handoff_filename(task_id: &str, reason: &str, timestamp_unix: u64) -> String {
+    let slug: String = reason
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    let slug = if slug.is_empty() { "handoff" } else { &slug };
+    format!("{task_id}-{slug}-{timestamp_unix}.md")
+}
+
+/// Timestamp of a handoff file when it belongs to `task_id` (`<task>-<reason>-<ts>.md`, or the
+/// legacy `<task>.md` which counts as the oldest). Task ids may contain hyphens, so a file of
+/// task `t1-2` never matches task `t1`.
+pub fn handoff_file_timestamp(task_id: &str, file_name: &str) -> Option<u64> {
+    let stem = file_name.strip_suffix(".md")?;
+    if stem == task_id {
+        return Some(0);
+    }
+    let rest = stem.strip_prefix(task_id)?.strip_prefix('-')?;
+    let (reason, ts) = rest.rsplit_once('-')?;
+    if reason.is_empty() || !reason.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    ts.parse().ok()
+}
+
+/// The most recent handoff file name for a task among `file_names`.
+pub fn latest_handoff_file<'a>(
+    task_id: &str,
+    file_names: impl IntoIterator<Item = &'a str>,
+) -> Option<&'a str> {
+    file_names
+        .into_iter()
+        .filter_map(|name| handoff_file_timestamp(task_id, name).map(|ts| (ts, name)))
+        .max()
+        .map(|(_, name)| name)
+}
+
 /// Appends a concise 1-line milestone to `MEMORY.md` without duplicating the heading.
 pub fn append_milestone_to_memory(
     current_memory: &str,
@@ -265,5 +311,31 @@ mod tests {
         let third = append_milestone_to_memory(bare, None, "Init", "Claude", true);
         assert!(third.contains("## Recent Milestones"));
         assert!(third.contains("- **Init** — Claude (gate green)"));
+    }
+
+    #[test]
+    fn names_handoff_files_and_finds_the_latest_one_for_the_task() {
+        assert_eq!(
+            handoff_filename("kleiber-t1", "Fail over!", 1_700),
+            "kleiber-t1-failover-1700.md"
+        );
+        assert_eq!(handoff_filename("t1", "", 5), "t1-handoff-5.md");
+
+        let names = [
+            "t1-failover-100.md",
+            "t1-failover-300.md",
+            "t1-failover-200.md",
+            "t1-2-failover-900.md",
+            "t1.md",
+            "notes.txt",
+        ];
+        assert_eq!(latest_handoff_file("t1", names), Some("t1-failover-300.md"));
+        assert_eq!(
+            latest_handoff_file("t1-2", names),
+            Some("t1-2-failover-900.md")
+        );
+        assert_eq!(latest_handoff_file("t1", ["t1.md"]), Some("t1.md"));
+        assert_eq!(latest_handoff_file("t9", names), None);
+        assert_eq!(handoff_file_timestamp("t1", "t1-failover-x.md"), None);
     }
 }

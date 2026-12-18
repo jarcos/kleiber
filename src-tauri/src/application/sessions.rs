@@ -197,6 +197,15 @@ pub fn prepare_task_launch(
         .filter(|s| !s.is_empty())
         .map(str::to_string);
 
+    // A reopened conversation already holds its own context; any other launch resumes from the
+    // task's latest handoff, wherever it runs (shared tree or worktree).
+    let prior_handoff = if resume {
+        None
+    } else {
+        ctx.memory
+            .latest_handoff_md(project.id(), project.relative_path(), task.id())?
+    };
+
     let mut context_pack = ContextPackBuilder::build(ContextPackInput {
         project: &project,
         task: &task,
@@ -204,6 +213,7 @@ pub fn prepare_task_launch(
         has_agents_md,
         allowed_mcps: &mcp_selection.selected_servers,
         rtk_enabled: ctx.rtk_enabled,
+        handoff: prior_handoff.as_ref(),
     });
     if let Some(note) = trimmed_note.as_deref() {
         context_pack
@@ -346,7 +356,8 @@ pub fn launch_with_handoff(
         }
     }
 
-    if let Some(handoff) = handoff {
+    // The brief already carries the handoff when the store returned the one just saved.
+    if let Some(handoff) = handoff.filter(|h| !context_pack_md.contains(h.path)) {
         let section = handoff_prompt_section(&context_pack_md, handoff.markdown, handoff.path);
         context_pack_md.push_str(&section);
     }
@@ -669,6 +680,7 @@ mod tests {
 
     use super::*;
     use crate::application::ports::{AgentCommandSpec, AgentRunner, SessionOutcome};
+    use crate::domain::handoff::StoredHandoff;
     use crate::domain::project::{Project, ProjectKind, ProjectPhase};
     use crate::domain::routing::{ProviderKind, TaskComplexity};
     use crate::domain::task::{NewTaskInput, Task, TaskPriority};
@@ -960,6 +972,96 @@ mod tests {
         assert_eq!(reconciled[0].status, SessionStatus::Completed);
         assert!(reconciled[0].finished_at_unix.is_some());
         assert!(launch_task_session(&ctx, &input).is_ok());
+    }
+
+    struct HandoffMemory;
+    impl MemoryStore for HandoffMemory {
+        fn read_memory(&self, _: &str) -> Result<Option<String>, String> {
+            Ok(Some("# MEMORY.md".into()))
+        }
+        fn save_memory(&self, _: &str, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn save_kanban_md(&self, _: &str, _: &str) -> Result<String, String> {
+            Ok("kanban.md".into())
+        }
+        fn latest_handoff_md(
+            &self,
+            project_id: &str,
+            _: &str,
+            task_id: &str,
+        ) -> Result<Option<StoredHandoff>, String> {
+            assert_eq!((project_id, task_id), ("p1", "t1"));
+            Ok(Some(StoredHandoff {
+                path: "~/.kleiber/handoffs/p1/t1-failover-7.md".into(),
+                markdown: "RESUME-FROM-HERE".into(),
+            }))
+        }
+    }
+
+    #[test]
+    fn the_brief_carries_the_latest_handoff_unless_the_conversation_is_reopened() {
+        let (projects, tasks, _, sessions, logs, resolver, providers, mcps) =
+            setup_fixture(SessionOutcome {
+                status: SessionStatus::Running,
+                exit_code: None,
+                tmux_session: Some("kleiber-t1".into()),
+                output_summary: String::new(),
+                raw_lines: vec![],
+            });
+        let memory = HandoffMemory;
+        let ctx = SessionUseCaseContext {
+            projects: &projects,
+            tasks: &tasks,
+            memory: &memory,
+            sessions: &sessions,
+            logs: &logs,
+            runners: &resolver,
+            providers: &providers,
+            runtime_settings: &[],
+            mcp_catalog: &mcps,
+            rtk_enabled: false,
+            worktrees: None,
+            permission_mode: Default::default(),
+        };
+        let input = LaunchTaskInput {
+            task_id: "t1".into(),
+            mode: ExecutionMode::Conductor,
+            required_capabilities: vec![],
+            provider_override: None,
+            initial_message: None,
+            resume: false,
+        };
+        let fresh = prepare_task_launch(&ctx, &input).unwrap();
+        let brief = &fresh.context_pack.prompt_markdown;
+        assert!(brief.contains("RESUME-FROM-HERE"));
+        assert!(brief.contains("t1-failover-7.md"));
+
+        // Failover hands over the file it just saved: it must appear once, not twice.
+        let record = launch_with_handoff(
+            &ctx,
+            &input,
+            Some(&SessionHandoff {
+                markdown: "RESUME-FROM-HERE",
+                path: "~/.kleiber/handoffs/p1/t1-failover-7.md",
+            }),
+        )
+        .unwrap();
+        assert_eq!(record.status, SessionStatus::Running);
+
+        let reopened = prepare_task_launch(
+            &ctx,
+            &LaunchTaskInput {
+                resume: true,
+                ..input
+            },
+        )
+        .unwrap();
+        assert!(reopened.resume);
+        assert!(!reopened
+            .context_pack
+            .prompt_markdown
+            .contains("RESUME-FROM-HERE"));
     }
 
     #[test]

@@ -27,5 +27,5 @@ src-tauri/gen/schemas/
 *.swp
 *.swo
 
-# Session failover handoffs (transient, written per session by Kleiber)
+# Legacy session failover handoffs (now stored in ~/.kleiber/handoffs/)
 docs/handoffs/

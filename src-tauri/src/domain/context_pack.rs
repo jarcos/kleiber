@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::domain::handoff::{handoff_prompt_section, StoredHandoff};
 use crate::domain::memory::{MemoryDocument, MEMORY_L0_LINE_LIMIT};
 use crate::domain::project::Project;
 use crate::domain::task::Task;
@@ -12,6 +13,8 @@ pub struct ContextPackInput<'a> {
     pub has_agents_md: bool,
     pub allowed_mcps: &'a [String],
     pub rtk_enabled: bool,
+    /// Latest saved handoff for the task, so the session resumes from it without reading the repo.
+    pub handoff: Option<&'a StoredHandoff>,
 }
 
 /// Deterministic fresh-context prompt pack injected into a brand-new agent session.
@@ -71,7 +74,7 @@ impl ContextPackBuilder {
             input.task.description()
         };
 
-        let prompt_markdown = format!(
+        let mut prompt_markdown = format!(
             "# Fresh-Context Task Brief — {project_name}\n\n\
              ## Task\n\
              - **ID**: `{task_id}`\n\
@@ -97,6 +100,12 @@ impl ContextPackBuilder {
             complexity = input.task.complexity(),
             memory_body = input.memory.content.trim(),
         );
+
+        if let Some(handoff) = input.handoff {
+            let section =
+                handoff_prompt_section(&prompt_markdown, &handoff.markdown, &handoff.path);
+            prompt_markdown.push_str(&section);
+        }
 
         let estimated_tokens = prompt_markdown.chars().count().div_ceil(4);
 
@@ -149,6 +158,7 @@ mod tests {
             has_agents_md: true,
             allowed_mcps: &[],
             rtk_enabled: true,
+            handoff: None,
         });
 
         assert!(pack.warnings.is_empty());
@@ -166,8 +176,27 @@ mod tests {
             has_agents_md: false,
             allowed_mcps: &["design-canvas".into()],
             rtk_enabled: false,
+            handoff: None,
         });
         assert_eq!(pack_warn.warnings.len(), 1);
         assert!(pack_warn.prompt_markdown.contains("design-canvas"));
+        assert!(!pack.prompt_markdown.contains("Session Handoff"));
+
+        let handoff = StoredHandoff {
+            path: "~/.kleiber/handoffs/p1/t1-failover-9.md".into(),
+            markdown: "# Session Handoff — Kleiber\nRESUME-HERE".into(),
+        };
+        let resumed = ContextPackBuilder::build(ContextPackInput {
+            project: &project,
+            task: &task,
+            memory: &short_memory,
+            has_agents_md: true,
+            allowed_mcps: &[],
+            rtk_enabled: true,
+            handoff: Some(&handoff),
+        });
+        assert!(resumed.prompt_markdown.contains("## Session Handoff"));
+        assert!(resumed.prompt_markdown.contains("RESUME-HERE"));
+        assert!(resumed.prompt_markdown.contains(&handoff.path));
     }
 }

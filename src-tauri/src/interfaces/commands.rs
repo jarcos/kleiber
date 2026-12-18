@@ -174,7 +174,7 @@ impl AppState {
         ));
         Ok(Self {
             sqlite,
-            memory: Arc::new(FsMemoryStore),
+            memory: Arc::new(FsMemoryStore::new(cfg.handoffs_dir())),
             inspector: Arc::new(FsWorkspaceInspector::system()),
             provisioner: Arc::new(FsGitWorkspaceProvisioner::system()),
             conventions: Arc::new(FsConventionsStore),
@@ -212,7 +212,7 @@ impl AppState {
         let cfg = LocalConfig::default();
         Self {
             sqlite: Arc::new(SqliteRepository::in_memory().unwrap()),
-            memory: Arc::new(FsMemoryStore),
+            memory: Arc::new(FsMemoryStore::new(temp.join("handoffs"))),
             inspector: Arc::new(FsWorkspaceInspector::system()),
             provisioner: Arc::new(FsGitWorkspaceProvisioner::system()),
             conventions: Arc::new(FsConventionsStore),

@@ -1,6 +1,7 @@
 use crate::domain::appearance::FontFamily;
 use crate::domain::gate::GateEvaluation;
 use crate::domain::god_mode::InputRequest;
+use crate::domain::handoff::StoredHandoff;
 use crate::domain::memory::WorkspaceSnapshot;
 use crate::domain::permission::TerminalPermissionMode;
 use crate::domain::project::{Project, ProjectKind};
@@ -42,14 +43,25 @@ pub trait MemoryStore: Send + Sync {
     fn read_memory(&self, project_path: &str) -> Result<Option<String>, String>;
     fn save_memory(&self, project_path: &str, content: &str) -> Result<(), String>;
     fn save_kanban_md(&self, project_path: &str, content: &str) -> Result<String, String>;
+    /// Saves a handoff as local user state (never inside the project tree) and returns its path.
     fn save_handoff_md(
         &self,
-        project_path: &str,
+        project_id: &str,
         filename: &str,
         content: &str,
     ) -> Result<String, String> {
         let _ = content;
-        Ok(format!("{project_path}/docs/handoffs/{filename}"))
+        Ok(format!("~/.kleiber/handoffs/{project_id}/{filename}"))
+    }
+    /// Latest handoff saved for a task; legacy `docs/handoffs/` files of the project are still read.
+    fn latest_handoff_md(
+        &self,
+        project_id: &str,
+        project_path: &str,
+        task_id: &str,
+    ) -> Result<Option<StoredHandoff>, String> {
+        let _ = (project_id, project_path, task_id);
+        Ok(None)
     }
     fn has_agents_md(&self, project_path: &str) -> bool {
         let _ = project_path;
