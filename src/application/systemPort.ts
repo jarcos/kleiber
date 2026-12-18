@@ -2,6 +2,7 @@ import type {
   AppearanceSettings,
   FontFamily,
 } from "../domain/appearance";
+import type { LayoutSettings } from "../domain/layout";
 import type {
   HealthSummary,
   ModelRecommendation,
@@ -124,6 +125,8 @@ export interface SystemPort {
   ): Promise<() => void>;
   getAppearance(): Promise<AppearanceSettings>;
   saveAppearance(appearance: AppearanceSettings): Promise<AppearanceSettings>;
+  getLayout(): Promise<LayoutSettings>;
+  saveLayout(layout: LayoutSettings): Promise<LayoutSettings>;
   listSystemFonts(): Promise<FontFamily[]>;
   getSettings(): Promise<AppSettings>;
   saveSettings(settings: AppSettings): Promise<AppSettings>;

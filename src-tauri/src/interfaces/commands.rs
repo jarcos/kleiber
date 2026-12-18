@@ -61,6 +61,7 @@ use crate::domain::god_mode::{
     clamp_max_concurrent, DeterministicDecisionEngine, GodModeSnapshot, GodModeState, InputRequest,
     LaunchDecision,
 };
+use crate::domain::layout::LayoutSettings;
 use crate::domain::memory::MemoryDocument;
 use crate::domain::onboarding::{OnboardingProgressEvent, OnboardingReport, OnboardingRequest};
 use crate::domain::project::{Project, ProjectPhase};
@@ -87,7 +88,9 @@ use crate::infrastructure::agents::tmux::{
 };
 use crate::infrastructure::agents::triage_runner::CliTriageRunner;
 use crate::infrastructure::clipboard::SystemClipboard;
-use crate::infrastructure::config::{appearance_from_json, expand_user_path, LocalConfig};
+use crate::infrastructure::config::{
+    appearance_from_json, expand_user_path, layout_from_json, LocalConfig,
+};
 use crate::infrastructure::fonts::SystemFonts;
 use crate::infrastructure::git::gate_runner::ShellGateRunner;
 use crate::infrastructure::git::host_identity::GhCliIdentity;
@@ -251,6 +254,7 @@ impl AppState {
         let mut current = self.config.lock().unwrap();
         next.set_appearance(current.appearance());
         next.god_mode_max_concurrent = current.god_mode_max_concurrent;
+        next.layout = current.layout;
         next.save_to(&self.config_path)?;
         *current = next.clone();
         Ok(next)
@@ -267,6 +271,16 @@ impl AppState {
         next.save_to(&self.config_path)?;
         *current = next;
         Ok(current.appearance())
+    }
+
+    /// Validates, persists, and returns the layout preferences.
+    pub fn update_layout(&self, layout: &serde_json::Value) -> Result<LayoutSettings, String> {
+        let mut current = self.config.lock().unwrap();
+        let mut next = current.clone();
+        next.set_layout(layout_from_json(layout));
+        next.save_to(&self.config_path)?;
+        *current = next;
+        Ok(current.layout)
     }
 
     pub fn live_providers(&self, cfg: &LocalConfig) -> Vec<ProviderProfile> {
@@ -1176,6 +1190,19 @@ pub fn cmd_save_appearance(
 }
 
 #[tauri::command]
+pub fn cmd_get_layout(state: State<'_, AppState>) -> LayoutSettings {
+    state.current_config().layout
+}
+
+#[tauri::command]
+pub fn cmd_save_layout(
+    state: State<'_, AppState>,
+    layout: serde_json::Value,
+) -> Result<LayoutSettings, String> {
+    state.update_layout(&layout)
+}
+
+#[tauri::command]
 pub async fn cmd_list_system_fonts(state: State<'_, AppState>) -> Result<Vec<FontFamily>, String> {
     list_system_fonts(state.fonts.as_ref())
 }
@@ -1430,6 +1457,20 @@ mod tests {
             LocalConfig::load_from(&state.config_path).appearance(),
             appearance
         );
+
+        let layout = state
+            .update_layout(&serde_json::json!({
+                "projectsSidebar": {"collapsed": true, "width": 100},
+                "agentsColumn": {"width": 400}
+            }))
+            .unwrap();
+        assert!(layout.projects_sidebar.collapsed);
+        assert_eq!(layout.projects_sidebar.width, 180);
+        assert_eq!(layout.agents_column.width, 400);
+        // Saving the Settings form must not overwrite the layout.
+        let after_form_save = state.update_settings(initial_cfg.clone()).unwrap();
+        assert_eq!(after_form_save.layout, layout);
+        assert_eq!(LocalConfig::load_from(&state.config_path).layout, layout);
 
         let mut invalid_cfg = initial_cfg.clone();
         invalid_cfg.providers.clear();

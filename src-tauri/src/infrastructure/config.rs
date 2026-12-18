@@ -11,6 +11,9 @@ use crate::domain::appearance::{
     clamp_line_height, clamp_terminal_font_size, clamp_ui_font_size, parse_font_family,
     parse_hex_color, AppearanceSettings,
 };
+use crate::domain::layout::{
+    LayoutSettings, PanelLayout, WidthLimits, AGENTS_COLUMN_WIDTH, PROJECTS_SIDEBAR_WIDTH,
+};
 use crate::domain::mcp::{McpServerSpec, ZeroBloatMcpSelector};
 use crate::domain::permission::TerminalPermissionMode;
 use crate::domain::routing::ProviderProfile;
@@ -60,6 +63,25 @@ pub fn appearance_from_json(value: &Value) -> AppearanceSettings {
     appearance
 }
 
+fn panel_from_json(value: &Value, limits: WidthLimits) -> PanelLayout {
+    PanelLayout {
+        collapsed: field(value, "collapsed").unwrap_or(false),
+        width: field::<f64>(value, "width").map_or(limits.default, |w| limits.clamp_raw(w)),
+    }
+}
+
+/// Builds valid layout settings from untrusted JSON, repairing field by field.
+pub fn layout_from_json(value: &Value) -> LayoutSettings {
+    LayoutSettings {
+        projects_sidebar: panel_from_json(&value["projectsSidebar"], PROJECTS_SIDEBAR_WIDTH),
+        agents_column: panel_from_json(&value["agentsColumn"], AGENTS_COLUMN_WIDTH),
+    }
+}
+
+fn lenient_layout<'de, D: Deserializer<'de>>(deserializer: D) -> Result<LayoutSettings, D::Error> {
+    Value::deserialize(deserializer).map(|v| layout_from_json(&v))
+}
+
 fn lenient_appearance<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<AppearanceSettings, D::Error> {
@@ -90,6 +112,9 @@ pub struct LocalConfig {
     /// Its `ui.theme_mode` mirrors `theme`, which stays authoritative.
     #[serde(default, deserialize_with = "lenient_appearance")]
     pub appearance: AppearanceSettings,
+    /// Collapsed panels and column widths; owned by `cmd_save_layout`, never the settings form.
+    #[serde(default, deserialize_with = "lenient_layout")]
+    pub layout: LayoutSettings,
     #[serde(default = "default_preferred_terminal")]
     pub preferred_terminal: PreferredTerminal,
     #[serde(default = "default_max_prioritized")]
@@ -156,6 +181,7 @@ impl Default for LocalConfig {
             default_workspaces_dir: None,
             theme: ThemeMode::default(),
             appearance: AppearanceSettings::default(),
+            layout: LayoutSettings::default(),
             preferred_terminal: default_preferred_terminal(),
             max_prioritized_projects: default_max_prioritized(),
             providers: ProviderProfile::default_reference_profiles(),
@@ -200,6 +226,10 @@ impl LocalConfig {
         let appearance = appearance.sanitized();
         self.theme = appearance.ui.theme_mode;
         self.appearance = appearance;
+    }
+
+    pub fn set_layout(&mut self, layout: LayoutSettings) {
+        self.layout = layout.sanitized();
     }
 
     pub fn load_from(file_path: &Path) -> Self {
@@ -370,6 +400,47 @@ mod tests {
             LocalConfig::load_from(&file).terminal_permission_mode,
             TerminalPermissionMode::Skip
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn layout_defaults_when_missing_and_repairs_corrupt_values_field_by_field() {
+        let legacy: LocalConfig = serde_json::from_str(r#"{"useRtk":false}"#).unwrap();
+        assert_eq!(legacy.layout, LayoutSettings::default());
+
+        let cfg: LocalConfig = serde_json::from_str(
+            r#"{"useRtk":false,"layout":{
+                "projectsSidebar":{"collapsed":true,"width":9999},
+                "agentsColumn":{"collapsed":"yes","width":"wide"}}}"#,
+        )
+        .unwrap();
+        assert!(!cfg.use_rtk);
+        assert!(cfg.layout.projects_sidebar.collapsed);
+        assert_eq!(cfg.layout.projects_sidebar.width, 420);
+        assert!(!cfg.layout.agents_column.collapsed);
+        assert_eq!(cfg.layout.agents_column.width, 320);
+
+        for junk in ["null", "3", r#""x""#, "[]", r#"{"projectsSidebar":7}"#] {
+            let cfg: LocalConfig =
+                serde_json::from_str(&format!(r#"{{"layout":{junk}}}"#)).unwrap();
+            assert_eq!(cfg.layout, LayoutSettings::default(), "{junk}");
+        }
+    }
+
+    #[test]
+    fn layout_round_trips_through_the_config_file() {
+        let dir = std::env::temp_dir().join(format!("kleiber-test-layout-{}", std::process::id()));
+        let file = dir.join("config.json");
+        let mut cfg = LocalConfig::default();
+        let mut layout = LayoutSettings::default();
+        layout.agents_column.collapsed = true;
+        layout.projects_sidebar.width = 5;
+        cfg.set_layout(layout);
+        assert_eq!(cfg.layout.projects_sidebar.width, 180);
+        cfg.save_to(&file).unwrap();
+        let reloaded = LocalConfig::load_from(&file);
+        assert!(reloaded.layout.agents_column.collapsed);
+        assert_eq!(reloaded.layout.projects_sidebar.width, 180);
         let _ = fs::remove_dir_all(&dir);
     }
 }

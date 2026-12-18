@@ -3,6 +3,7 @@ import type {
   TaskRowPresentation,
 } from "../domain/conductorStage";
 import type { ExecutionMode } from "../domain/session";
+import { AgentsRail } from "./AgentsRail";
 
 interface TaskListPaneProps {
   scopeTitle: string;
@@ -12,6 +13,8 @@ interface TaskListPaneProps {
   nowRows: TaskRowPresentation[];
   doneRows: TaskRowPresentation[];
   activeTaskId: string | null;
+  collapsed: boolean;
+  onToggleCollapsed: () => void;
   onChangeRhythm: (mode: ExecutionMode) => void;
   onChangeTab: (tab: TaskListTab) => void;
   onSelectTask: (taskId: string) => void;
@@ -41,6 +44,8 @@ export function TaskListPane({
   nowRows,
   doneRows,
   activeTaskId,
+  collapsed,
+  onToggleCollapsed,
   onChangeRhythm,
   onChangeTab,
   onSelectTask,
@@ -49,10 +54,31 @@ export function TaskListPane({
 }: TaskListPaneProps) {
   const rows = tab === "now" ? nowRows : doneRows;
 
+  if (collapsed) {
+    return (
+      <AgentsRail
+        rows={nowRows}
+        activeTaskId={activeTaskId}
+        onSelectTask={onSelectTask}
+        onExpand={onToggleCollapsed}
+        onOpenNewTask={onOpenNewTask}
+      />
+    );
+  }
+
   return (
     <section className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden border-r border-[var(--border)] bg-[var(--bg-window)]">
       <div className="flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] px-4">
         <div className="flex min-w-0 items-center gap-2">
+          <button
+            type="button"
+            aria-label="Collapse agents column"
+            title="Collapse agents column"
+            onClick={onToggleCollapsed}
+            className="inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] text-ui-11 text-[var(--ink-body)] transition hover:border-[var(--border-hover)] hover:text-[var(--ink-primary)]"
+          >
+            «
+          </button>
           <h2 className="truncate text-ui-13h font-semibold text-[var(--ink-primary)]">
             {scopeTitle}
           </h2>

@@ -308,6 +308,8 @@ pub fn run() {
             interfaces::commands::cmd_save_settings,
             interfaces::commands::cmd_get_appearance,
             interfaces::commands::cmd_save_appearance,
+            interfaces::commands::cmd_get_layout,
+            interfaces::commands::cmd_save_layout,
             interfaces::commands::cmd_list_system_fonts,
             interfaces::commands::cmd_list_quotas,
             interfaces::commands::cmd_sync_live_quotas,

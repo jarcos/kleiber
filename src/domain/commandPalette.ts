@@ -83,6 +83,30 @@ const NAVIGATION_ITEMS: PaletteItem[] = [
     badge: "⌘B",
     targetId: "toggle_sidebar",
   },
+  {
+    id: "nav-toggle-projects-rail",
+    kind: "navigate",
+    title: "Collapse / Expand Projects Sidebar",
+    subtitle: "Shrink the projects sidebar into a rail of project initials",
+    badge: "Layout",
+    targetId: "toggle_projects_rail",
+  },
+  {
+    id: "nav-toggle-agents-rail",
+    kind: "navigate",
+    title: "Collapse / Expand Agents Column",
+    subtitle: "Shrink the agents column into a rail of agent avatars",
+    badge: "Layout",
+    targetId: "toggle_agents_rail",
+  },
+  {
+    id: "nav-reset-layout",
+    kind: "navigate",
+    title: "Reset Column Widths",
+    subtitle: "Restore the default width of the projects sidebar and agents column",
+    badge: "Layout",
+    targetId: "reset_layout",
+  },
 ];
 
 function buildGodModeItems(godMode: GodModeSnapshot | null): PaletteItem[] {

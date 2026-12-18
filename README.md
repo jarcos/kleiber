@@ -94,6 +94,7 @@ Kleiber uses a calm, keyboard-first **3-pane macOS Conductor layout** (zero form
 - **Orchestrator & Insights** — Full-stage view for running bounded autonomous batches (1–5 eligible tasks, retry cap, human escalation, `ntfy`), per-model telemetry, and a 1-click **Self-Improvement Proposals** inbox.
 - **`⌘K` Command Palette & macOS Menu Bar Tray** — Press `⌘K` / `Ctrl+K` anywhere to jump across workspaces, tasks, or sessions; toggle Kleiber directly from the macOS menu bar.
 - **Appearance (Settings)** — Pick any installed font, size, theme mode, and accent for the interface, plus an independent font, size, line height, and color preset for the terminal. Changes apply live to running sessions and persist in `~/.kleiber/config.json`.
+- **Collapsible, resizable layout** — Collapse the projects sidebar and the agents column into compact rails (project initials, agent avatars with status dots), drag the dividers to resize within limits (double-click restores the default; arrow keys work when focused), or use the `⌘K` palette. Collapsed state and widths persist under `layout` in `~/.kleiber/config.json`.
 - **Terminal permission mode (Settings → General)** — Choose what every new Claude Code and `agy` terminal starts with: **Ask** (default, no extra flags), **Auto** (`claude --permission-mode auto`, `agy --mode auto`), or **Skip** (`--dangerously-skip-permissions`: agents run commands and change files without confirmation). Sign-in terminals and autonomous runs are unaffected.
 
 ### Privacy & Open-Source Hygiene by Design

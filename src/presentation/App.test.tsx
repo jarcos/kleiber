@@ -14,6 +14,7 @@ import type { Project, Task } from "../domain/portfolio";
 import type { SessionRecord } from "../domain/session";
 import type { AppSettings } from "../domain/settings";
 import { DEFAULT_APPEARANCE } from "../domain/appearance";
+import { DEFAULT_LAYOUT } from "../domain/layout";
 import { App } from "./App";
 
 function createGodModeFake() {
@@ -180,6 +181,7 @@ function createInMemorySystem(
     ["p1", "# MEMORY.md — Kona Coach\n- Ready"],
   ]);
   let currentAppearance = DEFAULT_APPEARANCE;
+  let currentLayout = DEFAULT_LAYOUT;
   let currentSettings: AppSettings = {
     dataDir: "~/.kleiber",
     theme: "dark",
@@ -524,6 +526,11 @@ function createInMemorySystem(
     getAppearance: vi.fn().mockImplementation(async () => currentAppearance),
     saveAppearance: vi.fn().mockImplementation(async (next) => {
       currentAppearance = next;
+      return next;
+    }),
+    getLayout: vi.fn().mockImplementation(async () => currentLayout),
+    saveLayout: vi.fn().mockImplementation(async (next) => {
+      currentLayout = next;
       return next;
     }),
     listSystemFonts: vi
@@ -1912,5 +1919,134 @@ describe("Global keyboard shortcuts", () => {
     press({ key: "/" }, terminal);
     expect(terminal).not.toHaveFocus();
     terminal.remove();
+  });
+});
+
+describe("Collapsible and resizable layout", () => {
+  const collapsedAgents = { ...DEFAULT_LAYOUT, agentsColumn: { collapsed: true, width: 320 } };
+
+  it("collapses and expands each left panel independently and persists it", async () => {
+    const user = userEvent.setup();
+    const system = createInMemorySystem();
+    render(<App system={system} />);
+    await screen.findByText("Choose weak ref or teardown");
+
+    await user.click(
+      screen.getByRole("button", { name: "Collapse projects sidebar" }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Expand projects sidebar" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Collapse agents column" }),
+    ).toBeInTheDocument();
+    expect(system.saveLayout).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        projectsSidebar: expect.objectContaining({ collapsed: true }),
+        agentsColumn: expect.objectContaining({ collapsed: false }),
+      }),
+    );
+    expect(document.querySelector(".kleiber-shell")).toHaveStyle({
+      gridTemplateColumns: "56px 320px 1fr",
+    });
+
+    await user.click(
+      screen.getByRole("button", { name: "Collapse agents column" }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Expand agents column" }),
+    ).toBeInTheDocument();
+    expect(screen.queryAllByRole("separator")).toHaveLength(0);
+
+    await user.click(
+      screen.getByRole("button", { name: "Expand projects sidebar" }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Expand agents column" }),
+    );
+    expect(document.querySelector(".kleiber-shell")).toHaveStyle({
+      gridTemplateColumns: "248px 320px 1fr",
+    });
+  });
+
+  it("restores a persisted collapsed state and switches project from the rail", async () => {
+    const user = userEvent.setup();
+    const system = createInMemorySystem();
+    (system.getLayout as ReturnType<typeof vi.fn>).mockResolvedValue({
+      projectsSidebar: { collapsed: true, width: 300 },
+      agentsColumn: collapsedAgents.agentsColumn,
+    });
+    render(<App system={system} />);
+    await screen.findByRole("button", { name: "Expand agents column" });
+    await user.click(
+      await screen.findByRole("button", { name: /^Kona Coach$/ }),
+    );
+    expect(
+      screen.getByRole("button", { name: /^Kona Coach$/ }),
+    ).toHaveAttribute("aria-current", "true");
+  });
+
+  it("resizes both columns by dragging, saving once per drag, and resets on double click", async () => {
+    const system = createInMemorySystem();
+    render(<App system={system} />);
+    await screen.findByText("Choose weak ref or teardown");
+    const sidebar = screen.getByRole("separator", {
+      name: "Resize projects sidebar",
+    });
+    const agents = screen.getByRole("separator", {
+      name: "Resize agents column",
+    });
+    expect(sidebar).toHaveAttribute("aria-valuenow", "248");
+
+    fireEvent.mouseDown(sidebar, { clientX: 248, button: 0 });
+    fireEvent.mouseMove(window, { clientX: 300 });
+    fireEvent.mouseMove(window, { clientX: 340 });
+    expect(system.saveLayout).not.toHaveBeenCalled();
+    expect(document.querySelector(".kleiber-shell")).toHaveStyle({
+      gridTemplateColumns: "340px 320px 1fr",
+    });
+    fireEvent.mouseUp(window);
+    expect(system.saveLayout).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(agents, { key: "End" });
+    expect(agents).toHaveAttribute("aria-valuenow", "560");
+    fireEvent.doubleClick(agents);
+    expect(agents).toHaveAttribute("aria-valuenow", "320");
+    fireEvent.doubleClick(sidebar);
+    expect(sidebar).toHaveAttribute("aria-valuenow", "248");
+  });
+
+  it("offers layout actions in the command palette", async () => {
+    const user = userEvent.setup();
+    const system = createInMemorySystem();
+    render(<App system={system} />);
+    await screen.findByText("Choose weak ref or teardown");
+
+    async function runPaletteAction(query: string, name: RegExp) {
+      await user.keyboard("{Meta>}k{/Meta}");
+      await user.type(screen.getByLabelText("Command Palette search"), query);
+      await user.click(screen.getByRole("button", { name }));
+    }
+
+    await runPaletteAction("projects sidebar", /Collapse \/ Expand Projects/);
+    expect(
+      screen.getByRole("button", { name: "Expand projects sidebar" }),
+    ).toBeInTheDocument();
+    await runPaletteAction("agents column", /Collapse \/ Expand Agents/);
+    expect(
+      screen.getByRole("button", { name: "Expand agents column" }),
+    ).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: "Expand projects sidebar" }),
+    );
+    fireEvent.keyDown(
+      screen.getByRole("separator", { name: "Resize projects sidebar" }),
+      { key: "End" },
+    );
+    await runPaletteAction("reset column", /Reset Column Widths/);
+    expect(
+      screen.getByRole("separator", { name: "Resize projects sidebar" }),
+    ).toHaveAttribute("aria-valuenow", "248");
   });
 });

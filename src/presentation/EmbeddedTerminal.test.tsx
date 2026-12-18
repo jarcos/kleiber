@@ -1,4 +1,5 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileDropEvent } from "../domain/terminalDrop";
@@ -348,5 +349,65 @@ describe("EmbeddedTerminal OSC 52 and clipboard shortcuts", () => {
       "Option-drag fallback\nSecond line 🚀",
     );
     expect(t.onWrite).not.toHaveBeenCalled();
+  });
+});
+
+describe("EmbeddedTerminal refit on layout changes", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it("throttles PTY resizes while a column is dragged and sends the final size", async () => {
+    vi.spyOn(FitAddon.prototype, "fit").mockImplementation(() => {});
+    let notify: () => void = () => {};
+    let observing = false;
+    const disconnect = vi.fn();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: () => void) {
+          notify = callback;
+        }
+        observe() {
+          observing = true;
+        }
+        disconnect = disconnect;
+      },
+    );
+    const onResize = vi.fn().mockResolvedValue(undefined);
+    const view = render(
+      <EmbeddedTerminal
+        tmuxSession="kleiber-s1"
+        effectiveTheme="dark"
+        onAttach={vi.fn().mockResolvedValue(undefined)}
+        onWrite={vi.fn().mockResolvedValue(undefined)}
+        onResize={onResize}
+        onDetach={vi.fn().mockResolvedValue(undefined)}
+        onOpenUrl={vi.fn().mockResolvedValue(undefined)}
+        onCopyText={vi.fn().mockResolvedValue(undefined)}
+        onSubscribeData={async () => () => {}}
+        onSubscribeExit={async () => () => {}}
+        onSubscribeFileDrop={async () => () => {}}
+      />,
+    );
+    await waitFor(() => expect(observing).toBe(true));
+    vi.useFakeTimers();
+    onResize.mockClear();
+
+    for (let i = 0; i < 20; i += 1) notify();
+    expect(onResize).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(80);
+    expect(onResize).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(1000);
+    expect(onResize).toHaveBeenCalledTimes(2);
+
+    notify();
+    notify();
+    view.unmount();
+    vi.advanceTimersByTime(1000);
+    expect(disconnect).toHaveBeenCalled();
+    expect(onResize).toHaveBeenCalledTimes(3);
   });
 });

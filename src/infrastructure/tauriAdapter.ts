@@ -1,3 +1,4 @@
+import type { LayoutSettings } from "../domain/layout";
 import type { AppearanceSettings, FontFamily } from "../domain/appearance";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -329,6 +330,14 @@ export class TauriSystemAdapter implements SystemPort {
 
   saveAppearance(appearance: AppearanceSettings): Promise<AppearanceSettings> {
     return this.call<AppearanceSettings>("cmd_save_appearance", { appearance });
+  }
+
+  getLayout(): Promise<LayoutSettings> {
+    return this.call<LayoutSettings>("cmd_get_layout");
+  }
+
+  saveLayout(layout: LayoutSettings): Promise<LayoutSettings> {
+    return this.call<LayoutSettings>("cmd_save_layout", { layout });
   }
 
   listSystemFonts(): Promise<FontFamily[]> {

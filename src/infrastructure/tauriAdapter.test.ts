@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { TauriSystemAdapter } from "./tauriAdapter";
 import { DEFAULT_APPEARANCE } from "../domain/appearance";
+import { DEFAULT_LAYOUT } from "../domain/layout";
 import type { HealthSummary, ModelRecommendation } from "../domain/health";
 
 describe("TauriSystemAdapter", () => {
@@ -135,6 +136,8 @@ describe("TauriSystemAdapter", () => {
     );
     await adapter.getAppearance();
     await adapter.saveAppearance(DEFAULT_APPEARANCE);
+    await adapter.getLayout();
+    await adapter.saveLayout(DEFAULT_LAYOUT);
     await adapter.listSystemFonts();
     await adapter.getSettings();
     await adapter.saveSettings({
@@ -199,6 +202,8 @@ describe("TauriSystemAdapter", () => {
       "cmd_pty_detach",
       "cmd_get_appearance",
       "cmd_save_appearance",
+      "cmd_get_layout",
+      "cmd_save_layout",
       "cmd_list_system_fonts",
       "cmd_get_settings",
       "cmd_save_settings",

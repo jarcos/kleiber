@@ -61,6 +61,13 @@ import type {
   TriageSessionRequest,
   TriageSessionResponse,
 } from "../domain/triage";
+import {
+  PANEL_LIMITS,
+  panelWidth,
+  resetPanelWidth,
+  shellGridColumns,
+  toggleCollapsed,
+} from "../domain/layout";
 import { TerminalAppearanceContext } from "./appearanceContext";
 import { CommandPalette } from "./CommandPalette";
 import { ConductorStage } from "./ConductorStage";
@@ -68,6 +75,7 @@ import { KeyboardShortcutsModal } from "./KeyboardShortcutsModal";
 import { NewWorkspaceModal } from "./NewWorkspaceModal";
 import { OrchestratorView } from "./OrchestratorView";
 import { SettingsModal } from "./SettingsModal";
+import { ResizeHandle } from "./ResizeHandle";
 import { Sidebar } from "./Sidebar";
 import { Spinner, type BusyActionKey } from "./Spinner";
 import { TaskListPane } from "./TaskListPane";
@@ -78,6 +86,7 @@ import {
   type GodModeOverview,
 } from "../domain/godMode";
 import { useAppearance } from "./useAppearance";
+import { useLayout } from "./useLayout";
 
 interface AppProps {
   system: SystemPort;
@@ -143,6 +152,13 @@ export function App({ system }: AppProps) {
     effectiveTheme,
     update: updateAppearance,
   } = useAppearance(system, reportAppearanceError);
+  const reportLayoutError = useCallback((err: unknown) => {
+    setError(extractErrorMessage(err, "Failed to access layout settings"));
+  }, []);
+  const { layout, preview, commit, change } = useLayout(
+    system,
+    reportLayoutError,
+  );
   const listSystemFonts = useCallback(
     () => system.listSystemFonts(),
     [system],
@@ -973,6 +989,17 @@ export function App({ system }: AppProps) {
           setShortcutsOpen(true);
         } else if (item.targetId === "toggle_sidebar") {
           setSidebarHidden((hidden) => !hidden);
+        } else if (item.targetId === "toggle_projects_rail") {
+          change((l) => toggleCollapsed(l, "projectsSidebar"));
+        } else if (item.targetId === "toggle_agents_rail") {
+          change((l) => toggleCollapsed(l, "agentsColumn"));
+        } else if (item.targetId === "reset_layout") {
+          change((l) =>
+            resetPanelWidth(
+              resetPanelWidth(l, "projectsSidebar"),
+              "agentsColumn",
+            ),
+          );
         } else if (item.targetId === "settings") {
           setSettingsOpen(true);
         } else if (item.targetId === "new_workspace") {
@@ -1173,12 +1200,23 @@ export function App({ system }: AppProps) {
     (p) => p.status === "pending",
   ).length;
 
+  const showSidebar = !sidebarHidden;
+  const showAgents = !isWideScope(scope);
+  const sidebarEdge = showSidebar ? panelWidth(layout, "projectsSidebar") : 0;
+  const agentsEdge = sidebarEdge + panelWidth(layout, "agentsColumn");
+
   return (
     <TerminalAppearanceContext.Provider value={appearance.terminal}>
       <div
         className={`${
           isWideScope(scope) ? "kleiber-shell-wide" : "kleiber-shell"
         }${sidebarHidden ? " kleiber-shell-no-sidebar" : ""}`}
+        style={{
+          gridTemplateColumns: shellGridColumns(layout, {
+            showSidebar,
+            showAgents,
+          }),
+        }}
       >
         {!sidebarHidden && (
           <Sidebar
@@ -1198,6 +1236,10 @@ export function App({ system }: AppProps) {
             updateInfo={updateInfo}
             installingUpdate={installingUpdate}
             busyKey={busyState?.key ?? null}
+            collapsed={layout.projectsSidebar.collapsed}
+            onToggleCollapsed={() =>
+              change((l) => toggleCollapsed(l, "projectsSidebar"))
+            }
             onSelectScope={(next) => {
               setScope(next);
               setListTab("now");
@@ -1246,6 +1288,10 @@ export function App({ system }: AppProps) {
               nowRows={nowRows}
               doneRows={doneRows}
               activeTaskId={selectedTaskId}
+              collapsed={layout.agentsColumn.collapsed}
+              onToggleCollapsed={() =>
+                change((l) => toggleCollapsed(l, "agentsColumn"))
+              }
               onChangeRhythm={setRhythm}
               onChangeTab={setListTab}
               onSelectTask={(id) => {
@@ -1374,6 +1420,33 @@ export function App({ system }: AppProps) {
             onSubscribeFileDrop={subscribeFileDrop}
             onClose={() => setSettingsOpen(false)}
           />
+        )}
+
+        {showSidebar && !layout.projectsSidebar.collapsed && (
+          <div className="kleiber-resize-slot" style={{ left: sidebarEdge }}>
+            <ResizeHandle
+              label="Resize projects sidebar"
+              value={layout.projectsSidebar.width}
+              min={PANEL_LIMITS.projectsSidebar.min}
+              max={PANEL_LIMITS.projectsSidebar.max}
+              onResize={(width) => preview("projectsSidebar", width)}
+              onCommit={commit}
+              onReset={() => change((l) => resetPanelWidth(l, "projectsSidebar"))}
+            />
+          </div>
+        )}
+        {showAgents && !layout.agentsColumn.collapsed && (
+          <div className="kleiber-resize-slot" style={{ left: agentsEdge }}>
+            <ResizeHandle
+              label="Resize agents column"
+              value={layout.agentsColumn.width}
+              min={PANEL_LIMITS.agentsColumn.min}
+              max={PANEL_LIMITS.agentsColumn.max}
+              onResize={(width) => preview("agentsColumn", width)}
+              onCommit={commit}
+              onReset={() => change((l) => resetPanelWidth(l, "agentsColumn"))}
+            />
+          </div>
         )}
 
         {registerModalOpen && (

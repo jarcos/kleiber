@@ -111,6 +111,7 @@ body,
 }
 
 .kleiber-shell {
+  position: relative;
   display: grid;
   grid-template-columns: 248px 320px 1fr;
   grid-template-rows: minmax(0, 1fr);
@@ -121,6 +122,7 @@ body,
 }
 
 .kleiber-shell-wide {
+  position: relative;
   display: grid;
   grid-template-columns: 248px 1fr;
   grid-template-rows: minmax(0, 1fr);
@@ -136,6 +138,32 @@ body,
 
 .kleiber-shell-wide.kleiber-shell-no-sidebar {
   grid-template-columns: 1fr;
+}
+
+.kleiber-resize-slot {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  z-index: 20;
+}
+
+.kleiber-resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  width: 6px;
+  cursor: col-resize;
+  background: transparent;
+  transition: background-color 120ms;
+}
+
+.kleiber-resize-handle:hover,
+.kleiber-resize-handle[data-dragging],
+.kleiber-resize-handle:focus-visible {
+  background: var(--border-hover);
+  outline: none;
 }
 
 .kleiber-xterm-host {

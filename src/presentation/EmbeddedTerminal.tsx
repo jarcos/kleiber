@@ -10,8 +10,11 @@ import {
 } from "../domain/appearance";
 import { resolveCustomTerminalKeySequence } from "../domain/session";
 import { decodeOsc52Write } from "../domain/terminalClipboard";
+import { throttle, type Throttled } from "../domain/throttle";
 import { formatDroppedPaths, type FileDropEvent } from "../domain/terminalDrop";
 import { TerminalAppearanceContext } from "./appearanceContext";
+
+const REFIT_INTERVAL_MS = 80;
 
 export interface EmbeddedTerminalProps {
   tmuxSession: string;
@@ -161,6 +164,7 @@ export function EmbeddedTerminal({
     let unlistenData: (() => void) | null = null;
     let unlistenExit: (() => void) | null = null;
     let observer: ResizeObserver | null = null;
+    let refit: Throttled | null = null;
 
     const term = new Terminal({
       cursorBlink: true,
@@ -294,7 +298,9 @@ export function EmbeddedTerminal({
       });
 
     if (typeof ResizeObserver !== "undefined") {
-      observer = new ResizeObserver(() => {
+      // Dragging a column fires this continuously; refit at a steady pace and
+      // always once more for the final size.
+      refit = throttle(() => {
         if (disposed) return;
         try {
           fitAddon.fit();
@@ -306,13 +312,15 @@ export function EmbeddedTerminal({
         } catch {
           // Ignore transient layout measurements while hidden.
         }
-      });
+      }, REFIT_INTERVAL_MS);
+      observer = new ResizeObserver(refit);
       observer.observe(container);
     }
 
     return () => {
       disposed = true;
       observer?.disconnect();
+      refit?.cancel();
       container.removeEventListener("copy", handleDomCopy, true);
       osc52Disposable.dispose();
       dataDisposable.dispose();

@@ -7,6 +7,7 @@ import type { GodModeIndicator } from "../domain/godMode";
 import type { ProviderProfile } from "../domain/health";
 import { formatResetCountdown, type QuotaState } from "../domain/session";
 import type { ProviderReadiness, UpdateInfo } from "../domain/settings";
+import { ProjectsRail } from "./ProjectsRail";
 import { Spinner, type BusyActionKey } from "./Spinner";
 
 interface SidebarProps {
@@ -26,6 +27,8 @@ interface SidebarProps {
   updateInfo: UpdateInfo | null;
   installingUpdate: boolean;
   busyKey: BusyActionKey | null;
+  collapsed: boolean;
+  onToggleCollapsed: () => void;
   onSelectScope: (scope: SidebarScope) => void;
   onOpenCommandPalette: () => void;
   onOpenRegisterProject: () => void;
@@ -65,6 +68,8 @@ export function Sidebar({
   updateInfo,
   installingUpdate,
   busyKey,
+  collapsed,
+  onToggleCollapsed,
   onSelectScope,
   onOpenCommandPalette,
   onOpenRegisterProject,
@@ -77,6 +82,20 @@ export function Sidebar({
 
   const isProjectActive = (id: string) =>
     scope.kind === "project" && scope.projectId === id;
+
+  if (collapsed) {
+    return (
+      <ProjectsRail
+        projects={[...focused, ...parked]}
+        scope={scope}
+        onSelectScope={onSelectScope}
+        onExpand={onToggleCollapsed}
+        onOpenCommandPalette={onOpenCommandPalette}
+        onOpenRegisterProject={onOpenRegisterProject}
+        onOpenSettings={onOpenSettings}
+      />
+    );
+  }
 
   return (
     <aside className="flex h-full min-h-0 flex-col border-r border-[var(--border)] bg-[var(--bg-sidebar)] px-3 py-3.5 select-none overflow-hidden">
@@ -121,6 +140,15 @@ export function Sidebar({
           className="kleiber-mono inline-flex items-center gap-1 rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2 py-0.5 text-ui-10h text-[var(--ink-body)] transition hover:border-[var(--border-hover)] hover:text-[var(--ink-primary)]"
         >
           ⌘K
+        </button>
+        <button
+          type="button"
+          aria-label="Collapse projects sidebar"
+          title="Collapse projects sidebar"
+          onClick={onToggleCollapsed}
+          className="kleiber-mono inline-flex items-center rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2 py-0.5 text-ui-10h text-[var(--ink-body)] transition hover:border-[var(--border-hover)] hover:text-[var(--ink-primary)]"
+        >
+          «
         </button>
         </div>
       </div>
