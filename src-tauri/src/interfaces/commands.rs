@@ -353,6 +353,7 @@ impl AppState {
         delete_task(
             self.sqlite.as_ref(),
             self.sqlite.as_ref(),
+            self.sqlite.as_ref(),
             self.attachments.as_ref(),
             task_id,
         )

@@ -1,12 +1,13 @@
 use serde::{Deserialize, Serialize};
 
 use crate::application::ports::{
-    AttachmentStore, ImagePicker, ProjectRepository, TaskDeleter, TaskRepository,
+    AttachmentStore, ImagePicker, ProjectRepository, SessionRepository, TaskDeleter, TaskRepository,
 };
 use crate::domain::attachment::{
     data_url, file_name_of, image_mime_for, AttachmentCandidate, AttachmentPolicy,
     ResolvedAttachment, TaskAttachment,
 };
+use crate::domain::session::SessionStatus;
 use crate::domain::task::{NewTaskInput, Task};
 
 /// What the UI needs to show one picked or dropped file before the task is saved.
@@ -134,15 +135,26 @@ pub fn remove_task_attachment(
     Ok(task)
 }
 
-/// Deletes a task together with the image files it owned.
+/// Deletes a task together with its session records and image files. A task with a running
+/// session is refused: the agent would keep working on something that no longer exists.
 pub fn delete_task(
     task_repo: &dyn TaskRepository,
+    session_repo: &dyn SessionRepository,
     deleter: &dyn TaskDeleter,
     store: &dyn AttachmentStore,
     task_id: &str,
 ) -> Result<(), String> {
-    if task_repo.find_by_id(task_id)?.is_none() {
-        return Err(format!("task '{task_id}' does not exist"));
+    let task = task_repo
+        .find_by_id(task_id)?
+        .ok_or_else(|| format!("task '{task_id}' does not exist"))?;
+    let running = session_repo
+        .list(Some(task.project_id()))?
+        .into_iter()
+        .any(|s| s.task_id == task_id && s.status == SessionStatus::Running);
+    if running {
+        return Err(format!(
+            "task '{task_id}' has a running session; end it before deleting the task"
+        ));
     }
     deleter.delete(task_id)?;
     store.remove_task(task_id)
@@ -192,7 +204,8 @@ mod tests {
     use super::*;
     use crate::domain::attachment::{MAX_ATTACHMENTS_PER_TASK, MAX_ATTACHMENT_BYTES};
     use crate::domain::project::{Project, ProjectKind, ProjectPhase};
-    use crate::domain::routing::TaskComplexity;
+    use crate::domain::routing::{ModelEffort, ProviderKind, TaskComplexity};
+    use crate::domain::session::{ExecutionMode, SessionRecord};
     use crate::domain::task::{KanbanStatus, TaskPriority};
 
     #[derive(Default)]
@@ -327,6 +340,46 @@ mod tests {
         fn delete(&self, task_id: &str) -> Result<(), String> {
             self.tasks.lock().unwrap().retain(|t| t.id() != task_id);
             Ok(())
+        }
+    }
+
+    #[derive(Default)]
+    struct FakeSessions(Vec<SessionRecord>);
+    impl SessionRepository for FakeSessions {
+        fn list(&self, _project_id: Option<&str>) -> Result<Vec<SessionRecord>, String> {
+            Ok(self.0.clone())
+        }
+        fn find_by_id(&self, _id: &str) -> Result<Option<SessionRecord>, String> {
+            Ok(None)
+        }
+        fn save(&self, _record: &SessionRecord) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    fn session(task_id: &str, status: SessionStatus) -> SessionRecord {
+        SessionRecord {
+            id: format!("s-{task_id}"),
+            project_id: "p1".into(),
+            task_id: task_id.into(),
+            provider_id: "claude".into(),
+            provider_name: "Claude".into(),
+            provider_kind: ProviderKind::ClaudeCli,
+            model: "m".into(),
+            effort: ModelEffort::Low,
+            mode: ExecutionMode::Conductor,
+            status,
+            allowed_mcps: vec![],
+            estimated_mcp_tokens_saved: 0,
+            rtk_enabled: false,
+            log_path: String::new(),
+            tmux_session: None,
+            command_preview: String::new(),
+            started_at_unix: 0,
+            finished_at_unix: None,
+            exit_code: None,
+            output_summary: String::new(),
+            worktree_path: None,
         }
     }
 
@@ -529,12 +582,36 @@ mod tests {
         )
         .unwrap();
 
-        delete_task(&tasks, &tasks, &store, "t1").unwrap();
+        let sessions = FakeSessions(vec![
+            session("t1", SessionStatus::Completed),
+            session("other", SessionStatus::Running),
+        ]);
+        delete_task(&tasks, &sessions, &tasks, &store, "t1").unwrap();
         assert!(tasks.find_by_id("t1").unwrap().is_none());
         assert!(store.stored_paths().is_empty());
-        assert!(delete_task(&tasks, &tasks, &store, "t1")
+        assert!(delete_task(&tasks, &sessions, &tasks, &store, "t1")
             .unwrap_err()
             .contains("does not exist"));
+    }
+
+    #[test]
+    fn refuses_to_delete_a_task_with_a_running_session() {
+        let store = FakeStore::with_sources(&[("/drop/a.png", 4)]);
+        let tasks = FakeTasks::default();
+        create_task_with_attachments(
+            &FakeProjects(true),
+            &tasks,
+            &store,
+            input("t1"),
+            &paths(&["/drop/a.png"]),
+        )
+        .unwrap();
+        let sessions = FakeSessions(vec![session("t1", SessionStatus::Running)]);
+
+        let err = delete_task(&tasks, &sessions, &tasks, &store, "t1").unwrap_err();
+        assert!(err.contains("running session"));
+        assert!(tasks.find_by_id("t1").unwrap().is_some());
+        assert_eq!(store.stored_paths(), vec!["t1/01-a.png"]);
     }
 
     #[test]

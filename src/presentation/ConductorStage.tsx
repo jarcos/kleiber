@@ -84,6 +84,7 @@ interface ConductorStageProps {
     storedPath: string,
   ) => Promise<string>;
   onRemoveAttachment: (taskId: string, storedPath: string) => Promise<void>;
+  onDeleteTask: (taskId: string) => Promise<void>;
 }
 
 export function ConductorStage({
@@ -126,18 +127,21 @@ export function ConductorStage({
   onOpenWorkspaceMemory,
   onLoadAttachmentPreview,
   onRemoveAttachment,
+  onDeleteTask,
 }: ConductorStageProps) {
   const [composerText, setComposerText] = useState("");
   const [showMcpInput, setShowMcpInput] = useState(false);
   const [pauseMode, setPauseMode] = useState(false);
   const [specExpanded, setSpecExpanded] = useState(false);
   const [showCommandPreview, setShowCommandPreview] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   const currentTaskId = row?.task.id ?? null;
   useEffect(() => {
     setSpecExpanded(false);
     setShowCommandPreview(false);
     setPauseMode(false);
+    setConfirmingDelete(false);
   }, [currentTaskId]);
 
   if (!row) {
@@ -399,6 +403,47 @@ export function ConductorStage({
                   </button>
                 )}
               </div>
+            )}
+          </div>
+        )}
+
+        {!hasRunningSession && (
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {confirmingDelete ? (
+              <>
+                <span className="text-ui-11 text-[var(--ink-secondary)]">
+                  Delete this task
+                  {(task.attachments ?? []).length > 0 ? " and its images" : ""}
+                  ? This cannot be undone.
+                </span>
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={async () => {
+                    await onDeleteTask(task.id);
+                    setConfirmingDelete(false);
+                  }}
+                  className="h-[26px] rounded-[5px] border border-[var(--red)]/50 bg-[var(--bg-btn)] px-2.5 text-ui-11 font-medium text-[var(--red)] disabled:opacity-50"
+                >
+                  Confirm delete
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmingDelete(false)}
+                  className="h-[26px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2.5 text-ui-11 text-[var(--ink-secondary)]"
+                >
+                  Keep task
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => setConfirmingDelete(true)}
+                className="h-[26px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2.5 text-ui-11 text-[var(--ink-muted)] hover:text-[var(--red)] disabled:opacity-50"
+              >
+                Delete task
+              </button>
             )}
           </div>
         )}

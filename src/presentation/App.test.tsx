@@ -1257,6 +1257,58 @@ describe("Kleiber 3-Pane Conductor App", () => {
     );
   });
 
+  it("deletes the active task after a confirmation", async () => {
+    const system = createInMemorySystem();
+    let deleted: string | null = null;
+    const listTasks = system.listTasks.bind(system);
+    system.listTasks = vi.fn(async (filter) =>
+      (await listTasks(filter)).filter((t) => t.id !== deleted),
+    );
+    system.deleteTask = vi.fn(async (id: string) => {
+      deleted = id;
+    });
+
+    render(<App system={system} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Delete task" }));
+    expect(system.deleteTask).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Keep task" }));
+    expect(screen.getByRole("button", { name: "Delete task" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Delete task" }));
+    await user.click(screen.getByRole("button", { name: "Confirm delete" }));
+    expect(system.deleteTask).toHaveBeenCalledTimes(1);
+    const removed = (system.deleteTask as ReturnType<typeof vi.fn>).mock.calls[0]![0];
+    expect(await screen.findByText("Task deleted.")).toBeInTheDocument();
+    expect(deleted).toBe(removed);
+  });
+
+  it("explains that images go with the task and surfaces a refused delete", async () => {
+    const system = createInMemorySystem();
+    const listTasks = system.listTasks.bind(system);
+    system.listTasks = vi.fn(async (filter) =>
+      (await listTasks(filter)).map((t) =>
+        t.id === "t1"
+          ? {
+              ...t,
+              attachments: [
+                { file_name: "bug.png", mime_type: "image/png", size_bytes: 1, stored_path: "t1/01-bug.png" },
+              ],
+            }
+          : t,
+      ),
+    );
+    system.deleteTask = vi.fn().mockRejectedValue("task 't1' has a running session");
+
+    render(<App system={system} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Delete task" }));
+    expect(screen.getByText(/and its images/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Confirm delete" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("running session");
+  });
+
   it("reopens a session on an exhausted provider and points to Failover", async () => {
     const system = createInMemorySystem();
     const ended = {

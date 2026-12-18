@@ -531,6 +531,14 @@ export function App({ system }: AppProps) {
     [system],
   );
 
+  async function deleteTask(taskId: string) {
+    await runAction(async () => {
+      await system.deleteTask(taskId);
+      setNotice("Task deleted.");
+      await reloadAll();
+    });
+  }
+
   async function removeAttachment(taskId: string, storedPath: string) {
     await runAction(async () => {
       await system.removeTaskAttachment(taskId, storedPath);
@@ -1386,6 +1394,7 @@ export function App({ system }: AppProps) {
             onSubscribeFileDrop={subscribeFileDrop}
               onLoadAttachmentPreview={loadAttachmentPreview}
               onRemoveAttachment={removeAttachment}
+              onDeleteTask={deleteTask}
               onOpenWorkspaceMemory={() => {
                 if (activeScopeProjectId) {
                   void openWorkspaceDrawer(activeScopeProjectId);
