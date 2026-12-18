@@ -19,8 +19,8 @@ use crate::application::improvement::{
 };
 use crate::application::kanban::{
     block_task, bootstrap_project_memory, create_task, export_project_kanban,
-    import_tasks_from_source, list_tasks, move_task, save_project_memory, unblock_task,
-    ImportSummary, KanbanFilter,
+    import_tasks_from_source, list_tasks, migrate_project_handoffs, move_task, save_project_memory,
+    unblock_task, ImportSummary, KanbanFilter,
 };
 use crate::application::onboarding::{
     onboard_workspace_with_progress, pick_workspace_directory, OnboardingUseCaseContext,
@@ -1290,6 +1290,14 @@ pub fn cmd_decide_proposal(
         &proposal_id,
         approve,
     )
+}
+
+#[tauri::command]
+pub fn cmd_migrate_project_handoffs(
+    state: State<'_, AppState>,
+    project_id: String,
+) -> Result<usize, String> {
+    migrate_project_handoffs(state.sqlite.as_ref(), state.memory.as_ref(), &project_id)
 }
 
 #[tauri::command]

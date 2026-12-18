@@ -845,6 +845,17 @@ export function App({ system }: AppProps) {
     });
   }
 
+  async function migrateHandoffs(projectId: string) {
+    await runAction(async () => {
+      const moved = await system.migrateProjectHandoffs(projectId);
+      setNotice(
+        moved === 0
+          ? "No legacy handoffs to migrate."
+          : `Moved ${moved} handoff${moved === 1 ? "" : "s"} to ~/.kleiber/handoffs/.`,
+      );
+    });
+  }
+
   async function syncSkills(projectId: string) {
     await runAction(async () => {
       const report = await system.syncProjectSkills(projectId);
@@ -1485,6 +1496,7 @@ export function App({ system }: AppProps) {
             onSaveMemory={saveMemory}
             onExportKanban={exportKanban}
             onSyncSkills={syncSkills}
+            onMigrateHandoffs={migrateHandoffs}
             onImportTasks={importTasks}
             onClose={() => setDrawerProjectId(null)}
           />

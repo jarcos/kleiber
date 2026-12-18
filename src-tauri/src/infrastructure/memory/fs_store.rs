@@ -95,6 +95,37 @@ impl MemoryStore for FsMemoryStore {
         newest_handoff_in(&legacy, task_id)
     }
 
+    fn migrate_legacy_handoffs(
+        &self,
+        project_id: &str,
+        project_path: &str,
+    ) -> Result<usize, String> {
+        let legacy = expand_user_path(project_path).join("docs").join("handoffs");
+        let Ok(entries) = fs::read_dir(&legacy) else {
+            return Ok(0);
+        };
+        let target = self.handoffs_dir.join(project_id);
+        let mut moved = 0;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_markdown = path.extension().is_some_and(|e| e == "md");
+            let target_file = target.join(entry.file_name());
+            if !path.is_file() || !is_markdown || target_file.exists() {
+                continue;
+            }
+            fs::create_dir_all(&target)
+                .map_err(|e| format!("failed to prepare '{}': {e}", target.display()))?;
+            fs::copy(&path, &target_file)
+                .map_err(|e| format!("failed to copy '{}': {e}", path.display()))?;
+            fs::remove_file(&path)
+                .map_err(|e| format!("failed to remove '{}': {e}", path.display()))?;
+            moved += 1;
+        }
+        // Only an empty directory goes away: anything else in it is not ours.
+        let _ = fs::remove_dir(&legacy);
+        Ok(moved)
+    }
+
     fn has_agents_md(&self, project_path: &str) -> bool {
         expand_user_path(project_path).join("AGENTS.md").exists()
     }
@@ -184,6 +215,48 @@ mod tests {
             .latest_handoff_md("p2", "/nowhere", "t1")
             .unwrap()
             .is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migrates_legacy_handoffs_without_overwriting_or_touching_other_files() {
+        let dir =
+            std::env::temp_dir().join(format!("kleiber-handoff-mig-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let project = dir.join("repo");
+        let project_path = project.to_str().unwrap();
+        let store = FsMemoryStore::new(dir.join("state/handoffs"));
+        assert_eq!(
+            store.migrate_legacy_handoffs("p1", project_path).unwrap(),
+            0
+        );
+
+        let legacy = project.join("docs/handoffs");
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(legacy.join("t1-failover-1.md"), "ONE").unwrap();
+        fs::write(legacy.join("t1-failover-2.md"), "LEGACY-TWO").unwrap();
+        fs::write(legacy.join("notes.txt"), "keep").unwrap();
+        store
+            .save_handoff_md("p1", "t1-failover-2.md", "NEW-TWO")
+            .unwrap();
+
+        assert_eq!(
+            store.migrate_legacy_handoffs("p1", project_path).unwrap(),
+            1
+        );
+        let moved = dir.join("state/handoffs/p1");
+        assert_eq!(
+            fs::read_to_string(moved.join("t1-failover-1.md")).unwrap(),
+            "ONE"
+        );
+        assert_eq!(
+            fs::read_to_string(moved.join("t1-failover-2.md")).unwrap(),
+            "NEW-TWO"
+        );
+        assert!(!legacy.join("t1-failover-1.md").exists());
+        assert!(legacy.join("t1-failover-2.md").exists());
+        assert!(legacy.join("notes.txt").exists());
 
         let _ = fs::remove_dir_all(&dir);
     }

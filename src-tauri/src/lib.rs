@@ -327,6 +327,7 @@ pub fn run() {
             interfaces::commands::cmd_evaluate_proposals,
             interfaces::commands::cmd_decide_proposal,
             interfaces::commands::cmd_sync_project_skills,
+            interfaces::commands::cmd_migrate_project_handoffs,
         ])
         .run(tauri::generate_context!())
         .expect("failed to launch Kleiber");

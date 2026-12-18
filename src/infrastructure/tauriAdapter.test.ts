@@ -165,6 +165,7 @@ describe("TauriSystemAdapter", () => {
     await adapter.evaluateProposals();
     await adapter.decideProposal("prop-1", true);
     await adapter.syncProjectSkills("p1");
+    await adapter.migrateProjectHandoffs("p1");
 
     expect(call.mock.calls.map((c) => c[0])).toEqual([
       "cmd_list_projects",
@@ -219,6 +220,7 @@ describe("TauriSystemAdapter", () => {
       "cmd_evaluate_proposals",
       "cmd_decide_proposal",
       "cmd_sync_project_skills",
+      "cmd_migrate_project_handoffs",
     ]);
   });
 

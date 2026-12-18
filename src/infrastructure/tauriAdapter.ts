@@ -459,6 +459,10 @@ export class TauriSystemAdapter implements SystemPort {
     });
   }
 
+  migrateProjectHandoffs(projectId: string): Promise<number> {
+    return this.call<number>("cmd_migrate_project_handoffs", { projectId });
+  }
+
   syncProjectSkills(projectId: string): Promise<SkillSyncReport> {
     return this.call<SkillSyncReport>("cmd_sync_project_skills", { projectId });
   }

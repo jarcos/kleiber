@@ -253,6 +253,18 @@ pub fn export_project_kanban(
     store.save_kanban_md(project.relative_path(), &markdown)
 }
 
+/// Moves a project's legacy `docs/handoffs/` files into `~/.kleiber/handoffs/`.
+pub fn migrate_project_handoffs(
+    project_repo: &dyn ProjectRepository,
+    store: &dyn MemoryStore,
+    project_id: &str,
+) -> Result<usize, String> {
+    let project = project_repo
+        .find_by_id(project_id)?
+        .ok_or_else(|| format!("project '{project_id}' does not exist"))?;
+    store.migrate_legacy_handoffs(project.id(), project.relative_path())
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -336,6 +348,21 @@ mod tests {
                 .insert(project_path.to_string(), content.to_string());
             Ok(format!("{project_path}/kanban.md"))
         }
+        fn migrate_legacy_handoffs(&self, project_id: &str, path: &str) -> Result<usize, String> {
+            assert_eq!(project_id, "p1");
+            Ok(if path.is_empty() { 0 } else { 3 })
+        }
+    }
+
+    #[test]
+    fn migrates_handoffs_of_an_existing_project_only() {
+        let projects = sample_projects();
+        let store = FakeMemoryStore {
+            memories: Mutex::new(HashMap::new()),
+            kanbans: Mutex::new(HashMap::new()),
+        };
+        assert_eq!(migrate_project_handoffs(&projects, &store, "p1"), Ok(3));
+        assert!(migrate_project_handoffs(&projects, &store, "nope").is_err());
     }
 
     struct FakeImporter(Vec<NewTaskInput>);

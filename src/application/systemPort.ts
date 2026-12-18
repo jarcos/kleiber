@@ -153,6 +153,8 @@ export interface SystemPort {
     approve: boolean,
   ): Promise<ImprovementProposal>;
   syncProjectSkills(projectId: string): Promise<SkillSyncReport>;
+  /** Moves legacy `docs/handoffs/` files into `~/.kleiber/handoffs/`; resolves to how many moved. */
+  migrateProjectHandoffs(projectId: string): Promise<number>;
   getGodModeOverview(): Promise<GodModeOverview>;
   setGodModeEnabled(enabled: boolean): Promise<GodModeSnapshot>;
   setGodModeLimit(limit: number): Promise<GodModeSnapshot>;

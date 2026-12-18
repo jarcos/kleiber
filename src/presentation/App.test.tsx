@@ -430,6 +430,7 @@ function createInMemorySystem(
       };
     }),
     exportKanban: vi.fn().mockResolvedValue("~/Projects/kona/kanban.md"),
+    migrateProjectHandoffs: vi.fn().mockResolvedValue(2),
     prepareTaskLaunch: vi.fn().mockImplementation(async (input) => ({
       project_id: "p1",
       project_name: "Kona Coach",
@@ -926,6 +927,9 @@ describe("Kleiber 3-Pane Conductor App", () => {
 
     await user.click(screen.getByRole("button", { name: "Export kanban.md" }));
     expect(await screen.findByText(/Kanban exported/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Migrate handoffs" }));
+    expect(await screen.findByText(/Moved 2 handoffs/)).toBeInTheDocument();
 
     await user.selectOptions(
       screen.getByLabelText("Import format"),

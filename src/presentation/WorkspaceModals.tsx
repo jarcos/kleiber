@@ -355,6 +355,7 @@ interface WorkspaceDrawerProps {
   onSaveMemory: (projectId: string, content: string) => Promise<void>;
   onExportKanban: (projectId: string) => Promise<void>;
   onSyncSkills: (projectId: string) => Promise<void>;
+  onMigrateHandoffs: (projectId: string) => Promise<void>;
   onImportTasks: (
     projectId: string,
     filePath: string,
@@ -371,6 +372,7 @@ export function WorkspaceDrawer({
   onSaveMemory,
   onExportKanban,
   onSyncSkills,
+  onMigrateHandoffs,
   onImportTasks,
   onClose,
 }: WorkspaceDrawerProps) {
@@ -451,6 +453,13 @@ export function WorkspaceDrawer({
               className="h-[28px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-2.5 text-ui-11h text-[var(--ink-secondary)] hover:border-[var(--border-hover)]"
             >
               Export kanban.md
+            </button>
+            <button
+              type="button"
+              onClick={() => onMigrateHandoffs(project.id)}
+              className="h-[28px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-2.5 text-ui-11h text-[var(--ink-secondary)] hover:border-[var(--border-hover)]"
+            >
+              Migrate handoffs
             </button>
           </div>
         </div>

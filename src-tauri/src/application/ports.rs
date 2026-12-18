@@ -63,6 +63,16 @@ pub trait MemoryStore: Send + Sync {
         let _ = (project_id, project_path, task_id);
         Ok(None)
     }
+    /// Moves the project's legacy `docs/handoffs/` files into local user state without
+    /// overwriting existing ones; returns how many were moved.
+    fn migrate_legacy_handoffs(
+        &self,
+        project_id: &str,
+        project_path: &str,
+    ) -> Result<usize, String> {
+        let _ = (project_id, project_path);
+        Ok(0)
+    }
     fn has_agents_md(&self, project_path: &str) -> bool {
         let _ = project_path;
         false
