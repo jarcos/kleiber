@@ -2,9 +2,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::application::attachments::{add_task_attachments, check_attachable_sources};
 use crate::application::kanban::read_project_memory;
 use crate::application::ports::{
-    MemoryStore, ProjectRepository, QuotaRepository, TaskRepository, TriageRunner,
+    AttachmentStore, MemoryStore, ProjectRepository, QuotaRepository, TaskRepository, TriageRunner,
 };
 use crate::application::quota::{profiles_with_live_quotas, record_launch_quota};
 use crate::application::sessions::ProviderRuntimeSettings;
@@ -22,6 +23,9 @@ pub struct TriageSessionRequest {
     pub user_prompt: String,
     pub history: Vec<TriageTurn>,
     pub provider_override: Option<String>,
+    /// Local image files to attach to the task this turn creates or refines.
+    #[serde(default)]
+    pub attachment_paths: Vec<String>,
 }
 
 /// Result of a semantic task-scoping turn: the persisted board task plus conversational follow-up.
@@ -34,6 +38,9 @@ pub struct TriageSessionResponse {
     pub assistant_reply: String,
     pub follow_up_questions: Vec<String>,
     pub history: Vec<TriageTurn>,
+    /// Set when the task was saved but its images could not be attached.
+    #[serde(default)]
+    pub attachment_error: Option<String>,
 }
 
 pub struct TriageUseCaseContext<'a> {
@@ -42,6 +49,7 @@ pub struct TriageUseCaseContext<'a> {
     pub memory: &'a dyn MemoryStore,
     pub quotas: &'a dyn QuotaRepository,
     pub triage_runner: &'a dyn TriageRunner,
+    pub attachments: &'a dyn AttachmentStore,
     pub providers: &'a [ProviderProfile],
     pub runtime_settings: &'a [ProviderRuntimeSettings],
 }
@@ -115,6 +123,14 @@ pub fn run_triage_turn(
         None => None,
     };
 
+    // A bad image fails here, before the agent is asked anything.
+    check_attachable_sources(
+        ctx.tasks,
+        ctx.attachments,
+        existing_task.as_ref().map(|t| t.id()),
+        &request.attachment_paths,
+    )?;
+
     let memory_doc = read_project_memory(ctx.projects, ctx.memory, project.id())?;
     let has_agents = ctx.memory.has_agents_md(project.relative_path());
 
@@ -141,6 +157,7 @@ pub fn run_triage_turn(
         has_agents,
         &history,
         existing_task.as_ref(),
+        &request.attachment_paths,
     );
 
     let raw_output = ctx.triage_runner.run_scoping_prompt(
@@ -167,7 +184,7 @@ pub fn run_triage_turn(
         .map(|t| t.depends_on().to_vec())
         .unwrap_or_default();
 
-    let task = Task::new(NewTaskInput {
+    let mut task = Task::new(NewTaskInput {
         id: task_id,
         project_id: project.id().to_string(),
         external_code,
@@ -182,7 +199,23 @@ pub fn run_triage_turn(
     })
     .map_err(|e| e.to_string())?;
 
+    // Refining rewrites the task from the agent's draft; its images must survive.
+    if let Some(existing) = existing_task.as_ref() {
+        task.attach(existing.attachments().to_vec());
+    }
     ctx.tasks.save(&task)?;
+    let attachment_error = match add_task_attachments(
+        ctx.tasks,
+        ctx.attachments,
+        task.id(),
+        &request.attachment_paths,
+    ) {
+        Ok(with_images) => {
+            task = with_images;
+            None
+        }
+        Err(e) => Some(e),
+    };
     let _ = record_launch_quota(
         ctx.quotas,
         ctx.providers,
@@ -204,6 +237,7 @@ pub fn run_triage_turn(
         assistant_reply: draft.assistant_reply,
         follow_up_questions: draft.follow_up_questions,
         history,
+        attachment_error,
     })
 }
 
@@ -296,6 +330,32 @@ mod tests {
         }
     }
 
+    /// Store that holds nothing: the tests that attach images use `DiskImages` instead.
+    struct NoImages;
+    impl AttachmentStore for NoImages {
+        fn source_size(&self, _: &str) -> Result<u64, String> {
+            Err("no such file".into())
+        }
+        fn read_source(&self, _: &str) -> Result<Vec<u8>, String> {
+            Err("no such file".into())
+        }
+        fn store(&self, _: &str, _: &str) -> Result<(), String> {
+            Err("read-only".into())
+        }
+        fn read_stored(&self, _: &str) -> Result<Vec<u8>, String> {
+            Err("missing".into())
+        }
+        fn remove(&self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn remove_task(&self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn absolute_path(&self, p: &str) -> String {
+            p.into()
+        }
+    }
+
     struct FakeTriageRunner(Mutex<Vec<String>>);
     impl TriageRunner for FakeTriageRunner {
         fn run_scoping_prompt(
@@ -363,6 +423,7 @@ mod tests {
             memory: &FakeMemory,
             quotas: &quotas,
             triage_runner: &runner,
+            attachments: &NoImages,
             providers: &profiles,
             runtime_settings: &[],
         };
@@ -375,6 +436,7 @@ mod tests {
                 user_prompt: "   ".into(),
                 history: vec![],
                 provider_override: None,
+                attachment_paths: vec![],
             }
         )
         .is_err());
@@ -387,6 +449,7 @@ mod tests {
                 user_prompt: "Prepare a signed DMG release on GitHub".into(),
                 history: vec![],
                 provider_override: Some("claude-personal".into()),
+                attachment_paths: vec![],
             },
         )
         .unwrap();
@@ -402,6 +465,7 @@ mod tests {
                 user_prompt: "Yes, trigger on v* tags and start working on it now".into(),
                 history: first.history,
                 provider_override: None,
+                attachment_paths: vec![],
             },
         )
         .unwrap();
@@ -462,6 +526,7 @@ mod tests {
             user_prompt: "Fix the login bug".into(),
             history: vec![],
             provider_override: provider_override.map(str::to_string),
+            attachment_paths: vec![],
         }
     }
 
@@ -489,6 +554,7 @@ mod tests {
             memory: &FakeMemory,
             quotas: &quotas,
             triage_runner: &runner,
+            attachments: &NoImages,
             providers: &profiles,
             runtime_settings: &[],
         };
@@ -517,6 +583,7 @@ mod tests {
             memory: &FakeMemory,
             quotas: &quotas,
             triage_runner: &runner,
+            attachments: &NoImages,
             providers: &profiles,
             runtime_settings: &[],
         };
@@ -544,6 +611,7 @@ mod tests {
             memory: &FakeMemory,
             quotas: &quotas,
             triage_runner: &runner,
+            attachments: &NoImages,
             providers: &profiles,
             runtime_settings: &[],
         };
@@ -551,5 +619,182 @@ mod tests {
         let err = run_triage_turn(&ctx, &scoping_request(None)).unwrap_err();
 
         assert!(err.contains("Claude Code or Antigravity"), "{err}");
+    }
+
+    /// In-memory image store: `files` are the picked sources, `stored` what was copied.
+    #[derive(Default)]
+    struct MemImages {
+        files: HashMap<String, usize>,
+        stored: Mutex<Vec<String>>,
+        fail_copy: bool,
+    }
+    impl AttachmentStore for MemImages {
+        fn source_size(&self, p: &str) -> Result<u64, String> {
+            self.files
+                .get(p)
+                .map(|n| *n as u64)
+                .ok_or_else(|| "no such file".to_string())
+        }
+        fn read_source(&self, _: &str) -> Result<Vec<u8>, String> {
+            Ok(vec![1])
+        }
+        fn store(&self, _: &str, to: &str) -> Result<(), String> {
+            if self.fail_copy {
+                return Err("disk full".into());
+            }
+            self.stored.lock().unwrap().push(to.to_string());
+            Ok(())
+        }
+        fn read_stored(&self, _: &str) -> Result<Vec<u8>, String> {
+            Ok(vec![1])
+        }
+        fn remove(&self, p: &str) -> Result<(), String> {
+            self.stored.lock().unwrap().retain(|s| s != p);
+            Ok(())
+        }
+        fn remove_task(&self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn absolute_path(&self, p: &str) -> String {
+            p.into()
+        }
+    }
+
+    struct PromptSpy {
+        reply: String,
+        prompts: Mutex<Vec<String>>,
+    }
+    impl TriageRunner for PromptSpy {
+        fn run_scoping_prompt(
+            &self,
+            _: &str,
+            _: &ModelRecommendation,
+            _: Option<&str>,
+            _: Option<&str>,
+            prompt: &str,
+        ) -> Result<String, String> {
+            self.prompts.lock().unwrap().push(prompt.to_string());
+            Ok(self.reply.clone())
+        }
+    }
+
+    fn with_paths(paths: &[&str], existing: Option<&str>) -> TriageSessionRequest {
+        let mut request = scoping_request(None);
+        request.attachment_paths = paths.iter().map(|p| p.to_string()).collect();
+        request.existing_task_id = existing.map(str::to_string);
+        request
+    }
+
+    #[test]
+    fn scopes_a_task_with_images_and_keeps_them_when_it_is_refined() {
+        let projects = kleiber_project();
+        let tasks = FakeTasks(Mutex::new(vec![]));
+        let quotas = FakeQuotas(Mutex::new(HashMap::new()));
+        let profiles = ProviderProfile::default_reference_profiles();
+        let runner = PromptSpy {
+            reply: SCOPED_REPLY.into(),
+            prompts: Mutex::new(vec![]),
+        };
+        let images = MemImages {
+            files: HashMap::from([("/drop/bug.png".to_string(), 5)]),
+            ..MemImages::default()
+        };
+        let ctx = TriageUseCaseContext {
+            projects: &projects,
+            tasks: &tasks,
+            memory: &FakeMemory,
+            quotas: &quotas,
+            triage_runner: &runner,
+            attachments: &images,
+            providers: &profiles,
+            runtime_settings: &[],
+        };
+
+        let first = run_triage_turn(&ctx, &with_paths(&["/drop/bug.png"], None)).unwrap();
+        assert_eq!(first.attachment_error, None);
+        assert_eq!(first.task.attachments().len(), 1);
+        assert_eq!(first.task.attachments()[0].file_name, "bug.png");
+        assert!(runner.prompts.lock().unwrap()[0].contains("- /drop/bug.png"));
+        assert_eq!(images.stored.lock().unwrap().len(), 1);
+        let saved = tasks.find_by_id(first.task.id()).unwrap().unwrap();
+        assert_eq!(saved.attachments().len(), 1);
+
+        // Refining without new images rewrites the task but must not drop its image.
+        let second = run_triage_turn(&ctx, &with_paths(&[], Some(first.task.id()))).unwrap();
+        assert!(!second.created);
+        assert_eq!(second.task.attachments().len(), 1);
+        assert_eq!(
+            tasks
+                .find_by_id(first.task.id())
+                .unwrap()
+                .unwrap()
+                .attachments()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn rejects_a_bad_image_before_the_agent_runs() {
+        let projects = kleiber_project();
+        let tasks = FakeTasks(Mutex::new(vec![]));
+        let quotas = FakeQuotas(Mutex::new(HashMap::new()));
+        let profiles = ProviderProfile::default_reference_profiles();
+        let runner = PromptSpy {
+            reply: SCOPED_REPLY.into(),
+            prompts: Mutex::new(vec![]),
+        };
+        let images = MemImages {
+            files: HashMap::from([("/drop/notes.pdf".to_string(), 5)]),
+            ..MemImages::default()
+        };
+        let ctx = TriageUseCaseContext {
+            projects: &projects,
+            tasks: &tasks,
+            memory: &FakeMemory,
+            quotas: &quotas,
+            triage_runner: &runner,
+            attachments: &images,
+            providers: &profiles,
+            runtime_settings: &[],
+        };
+
+        let err = run_triage_turn(&ctx, &with_paths(&["/drop/notes.pdf"], None)).unwrap_err();
+        assert!(err.contains("not a supported image"));
+        assert!(runner.prompts.lock().unwrap().is_empty());
+        assert!(tasks.list_all().unwrap().is_empty());
+    }
+
+    #[test]
+    fn keeps_the_task_and_reports_when_its_images_cannot_be_copied() {
+        let projects = kleiber_project();
+        let tasks = FakeTasks(Mutex::new(vec![]));
+        let quotas = FakeQuotas(Mutex::new(HashMap::new()));
+        let profiles = ProviderProfile::default_reference_profiles();
+        let runner = PromptSpy {
+            reply: SCOPED_REPLY.into(),
+            prompts: Mutex::new(vec![]),
+        };
+        let images = MemImages {
+            files: HashMap::from([("/drop/bug.png".to_string(), 5)]),
+            fail_copy: true,
+            ..MemImages::default()
+        };
+        let ctx = TriageUseCaseContext {
+            projects: &projects,
+            tasks: &tasks,
+            memory: &FakeMemory,
+            quotas: &quotas,
+            triage_runner: &runner,
+            attachments: &images,
+            providers: &profiles,
+            runtime_settings: &[],
+        };
+
+        let response = run_triage_turn(&ctx, &with_paths(&["/drop/bug.png"], None)).unwrap();
+        assert!(response.attachment_error.unwrap().contains("disk full"));
+        assert!(response.task.attachments().is_empty());
+        assert_eq!(tasks.list_all().unwrap().len(), 1);
+        assert!(images.stored.lock().unwrap().is_empty());
     }
 }

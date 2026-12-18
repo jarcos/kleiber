@@ -448,6 +448,7 @@ impl AppState {
             memory: self.memory.as_ref(),
             quotas: self.sqlite.as_ref(),
             triage_runner: self.triage_runner.as_ref(),
+            attachments: self.attachments.as_ref(),
             providers: &cfg.providers,
             runtime_settings: &cfg.provider_runtime,
         };

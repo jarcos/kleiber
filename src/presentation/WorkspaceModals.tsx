@@ -70,6 +70,7 @@ export function NewTaskModal({
   const [priority, setPriority] = useState<TaskPriority>("medium");
   const [complexity, setComplexity] = useState<TaskComplexity>("standard");
   const [images, setImages] = useState<ImageDraft[]>([]);
+  const [agentImages, setAgentImages] = useState<ImageDraft[]>([]);
   const [createError, setCreateError] = useState<string | null>(null);
 
   async function handleAgentSubmit(event: FormEvent) {
@@ -83,11 +84,14 @@ export function NewTaskModal({
         user_prompt: prompt.trim(),
         history,
         provider_override: providerOverride || null,
+        attachment_paths: agentImages.map((image) => image.path),
       });
       if (res) {
         setScopedResult(res);
         setHistory(res.history);
         setPrompt("");
+        // Attached images now belong to the task; keep them only if attaching failed.
+        if (!res.attachment_error) setAgentImages([]);
       }
     } finally {
       setScoping(false);
@@ -232,6 +236,19 @@ export function NewTaskModal({
                 <p className="text-ui-13 font-semibold text-[var(--ink-primary)]">
                   {scopedResult.task.title}
                 </p>
+                {(scopedResult.task.attachments?.length ?? 0) > 0 && (
+                  <p className="text-ui-11 text-[var(--ink-muted)]">
+                    {scopedResult.task.attachments?.length} image
+                    {scopedResult.task.attachments?.length === 1 ? "" : "s"}{" "}
+                    attached to the task
+                  </p>
+                )}
+                {scopedResult.attachment_error && (
+                  <p role="alert" className="text-ui-11 text-[var(--red)]">
+                    The task was saved, but its images were not attached:{" "}
+                    {scopedResult.attachment_error}
+                  </p>
+                )}
                 <p className="text-ui-12 leading-relaxed text-[var(--ink-secondary)]">
                   {scopedResult.assistant_reply}
                 </p>
@@ -246,6 +263,14 @@ export function NewTaskModal({
             )}
 
             <form onSubmit={handleAgentSubmit} className="space-y-2.5">
+              <ImageDropZone
+                drafts={agentImages}
+                onChange={setAgentImages}
+                onSubscribeFileDrop={onSubscribeFileDrop}
+                onPreviewImages={onPreviewImages}
+                onPickImages={onPickImages}
+              />
+
               <textarea
                 rows={scopedResult ? 2 : 4}
                 aria-label="Semantic task prompt"

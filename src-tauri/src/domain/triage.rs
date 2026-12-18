@@ -48,6 +48,7 @@ impl TriagePromptBuilder {
         has_agents_md: bool,
         history: &[TriageTurn],
         existing_task: Option<&Task>,
+        image_paths: &[String],
     ) -> String {
         let mut out = format!(
             "You are Kleiber's Task Scoping Agent for project \"{name}\" ({path}, kind: {kind:?}).\n\
@@ -78,6 +79,16 @@ impl TriagePromptBuilder {
                 task.status(),
                 task.description()
             ));
+        }
+
+        if !image_paths.is_empty() {
+            out.push_str(
+                "\n## Attached Images\nThe operator attached these images to the request. \
+                 Look at them if you can read images, and use them to scope the task:\n",
+            );
+            for path in image_paths {
+                out.push_str(&format!("- {path}\n"));
+            }
         }
 
         out.push_str("\n## Scoping Conversation\n");
@@ -302,7 +313,19 @@ mod tests {
                 content: "Sign with Apple Developer ID and publish to GitHub Releases".into(),
             }],
             Some(&existing),
+            &[],
         );
+        assert!(!prompt.contains("Attached Images"));
+        let with_images = TriagePromptBuilder::build_scoping_prompt(
+            &project,
+            "",
+            false,
+            &[],
+            None,
+            &["/drop/bug.png".to_string()],
+        );
+        assert!(with_images.contains("## Attached Images"));
+        assert!(with_images.contains("- /drop/bug.png"));
         assert!(prompt.contains("TASK CREATION & REFINEMENT ONLY"));
         assert!(prompt.contains("AGENTS.md"));
         assert!(prompt.contains("Tauri v2 desktop app"));

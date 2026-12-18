@@ -118,6 +118,64 @@ pub fn create_task_with_attachments(
     Ok(task)
 }
 
+/// Adds images to a task that already exists. Everything is checked before the first copy; a
+/// failed copy or save removes the files copied by this call and leaves the task as it was.
+pub fn add_task_attachments(
+    task_repo: &dyn TaskRepository,
+    store: &dyn AttachmentStore,
+    task_id: &str,
+    sources: &[String],
+) -> Result<Task, String> {
+    let mut task = task_repo
+        .find_by_id(task_id)?
+        .ok_or_else(|| format!("task '{task_id}' does not exist"))?;
+    if sources.is_empty() {
+        return Ok(task);
+    }
+    let planned = plan_sources(store, task_id, task.attachments(), sources)?;
+
+    let mut copied: Vec<&str> = Vec::new();
+    for (attachment, source) in planned.iter().zip(sources) {
+        if let Err(e) = store.store(source, &attachment.stored_path) {
+            for path in copied {
+                let _ = store.remove(path);
+            }
+            return Err(format!("failed to attach '{}': {e}", attachment.file_name));
+        }
+        copied.push(&attachment.stored_path);
+    }
+    let stored_paths: Vec<String> = planned.iter().map(|a| a.stored_path.clone()).collect();
+    task.attach(planned);
+    if let Err(e) = task_repo.save(&task) {
+        for path in stored_paths {
+            let _ = store.remove(&path);
+        }
+        return Err(e);
+    }
+    Ok(task)
+}
+
+/// Checks that `sources` could be attached to a task, without copying anything. Used before a
+/// slow step (like asking an agent) so a bad image fails fast.
+pub fn check_attachable_sources(
+    task_repo: &dyn TaskRepository,
+    store: &dyn AttachmentStore,
+    task_id: Option<&str>,
+    sources: &[String],
+) -> Result<(), String> {
+    if sources.is_empty() {
+        return Ok(());
+    }
+    let existing = match task_id {
+        Some(id) => task_repo
+            .find_by_id(id)?
+            .map(|t| t.attachments().to_vec())
+            .unwrap_or_default(),
+        None => Vec::new(),
+    };
+    plan_sources(store, task_id.unwrap_or("pending"), &existing, sources).map(|_| ())
+}
+
 /// Removes one image from a task and deletes its file.
 pub fn remove_task_attachment(
     task_repo: &dyn TaskRepository,
@@ -538,6 +596,119 @@ mod tests {
         .unwrap_err();
         assert!(err.contains("locked"));
         assert!(store.stored_paths().is_empty());
+    }
+
+    #[test]
+    fn adds_images_to_an_existing_task_and_keeps_the_old_ones() {
+        let store = FakeStore::with_sources(&[("/drop/a.png", 4), ("/drop/b.png", 5)]);
+        let tasks = FakeTasks::default();
+        create_task_with_attachments(
+            &FakeProjects(true),
+            &tasks,
+            &store,
+            input("t1"),
+            &paths(&["/drop/a.png"]),
+        )
+        .unwrap();
+
+        let unchanged = add_task_attachments(&tasks, &store, "t1", &[]).unwrap();
+        assert_eq!(unchanged.attachments().len(), 1);
+
+        let task = add_task_attachments(&tasks, &store, "t1", &paths(&["/drop/b.png"])).unwrap();
+        assert_eq!(task.attachments().len(), 2);
+        assert_eq!(store.stored_paths(), vec!["t1/01-a.png", "t1/02-b.png"]);
+        assert_eq!(
+            tasks.find_by_id("t1").unwrap().unwrap().attachments().len(),
+            2
+        );
+
+        assert!(
+            add_task_attachments(&tasks, &store, "t1", &paths(&["/drop/b.png"]))
+                .unwrap_err()
+                .contains("already attached")
+        );
+        assert!(
+            add_task_attachments(&tasks, &store, "nope", &paths(&["/drop/b.png"]))
+                .unwrap_err()
+                .contains("does not exist")
+        );
+    }
+
+    #[test]
+    fn a_failed_add_removes_only_the_files_it_copied() {
+        let mut store =
+            FakeStore::with_sources(&[("/drop/a.png", 4), ("/drop/b.png", 5), ("/drop/c.png", 6)]);
+        let tasks = FakeTasks::default();
+        create_task_with_attachments(
+            &FakeProjects(true),
+            &tasks,
+            &store,
+            input("t1"),
+            &paths(&["/drop/a.png"]),
+        )
+        .unwrap();
+        // Copies so far: 1 (a.png). Fail the third overall, i.e. c.png of this call.
+        store.fail_store_at = Some(2);
+        let err = add_task_attachments(
+            &tasks,
+            &store,
+            "t1",
+            &paths(&["/drop/b.png", "/drop/c.png"]),
+        )
+        .unwrap_err();
+        assert!(err.contains("disk full"));
+        assert_eq!(store.stored_paths(), vec!["t1/01-a.png"]);
+        assert_eq!(
+            tasks.find_by_id("t1").unwrap().unwrap().attachments().len(),
+            1
+        );
+
+        let failing = FakeTasks {
+            fail_save: true,
+            ..FakeTasks::default()
+        };
+        failing
+            .tasks
+            .lock()
+            .unwrap()
+            .push(tasks.find_by_id("t1").unwrap().unwrap());
+        let ok_store = FakeStore::with_sources(&[("/drop/b.png", 5)]);
+        let err =
+            add_task_attachments(&failing, &ok_store, "t1", &paths(&["/drop/b.png"])).unwrap_err();
+        assert!(err.contains("locked"));
+        assert!(ok_store.stored_paths().is_empty());
+    }
+
+    #[test]
+    fn checks_sources_without_copying_anything() {
+        let store = FakeStore::with_sources(&[("/drop/a.png", 4), ("/drop/notes.pdf", 4)]);
+        let tasks = FakeTasks::default();
+        assert!(check_attachable_sources(&tasks, &store, None, &[]).is_ok());
+        assert!(check_attachable_sources(&tasks, &store, None, &paths(&["/drop/a.png"])).is_ok());
+        assert!(
+            check_attachable_sources(&tasks, &store, None, &paths(&["/drop/notes.pdf"]))
+                .unwrap_err()
+                .contains("not a supported image")
+        );
+        assert_eq!(*store.copies.lock().unwrap(), 0);
+
+        create_task_with_attachments(
+            &FakeProjects(true),
+            &tasks,
+            &store,
+            input("t1"),
+            &paths(&["/drop/a.png"]),
+        )
+        .unwrap();
+        assert!(
+            check_attachable_sources(&tasks, &store, Some("t1"), &paths(&["/drop/a.png"]))
+                .unwrap_err()
+                .contains("already attached")
+        );
+        assert!(
+            check_attachable_sources(&tasks, &store, Some("ghost"), &paths(&["/drop/a.png"]))
+                .is_ok()
+        );
     }
 
     #[test]
