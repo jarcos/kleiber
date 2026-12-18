@@ -354,3 +354,28 @@ impl Clock for SystemClock {
             .unwrap_or(0)
     }
 }
+
+/// Local store for the images attached to tasks, keyed by relative `stored_path`.
+pub trait AttachmentStore: Send + Sync {
+    /// Size in bytes of a file the operator picked or dropped.
+    fn source_size(&self, source_path: &str) -> Result<u64, String>;
+    fn read_source(&self, source_path: &str) -> Result<Vec<u8>, String>;
+    /// Copies a picked file into the store at `stored_path`.
+    fn store(&self, source_path: &str, stored_path: &str) -> Result<(), String>;
+    fn read_stored(&self, stored_path: &str) -> Result<Vec<u8>, String>;
+    fn remove(&self, stored_path: &str) -> Result<(), String>;
+    /// Removes every image of a task. Missing folders are not an error.
+    fn remove_task(&self, task_id: &str) -> Result<(), String>;
+    /// Absolute location of a stored image, for agents to open.
+    fn absolute_path(&self, stored_path: &str) -> String;
+}
+
+/// Deletes a task row (and with it the rows that belong to it).
+pub trait TaskDeleter: Send + Sync {
+    fn delete(&self, task_id: &str) -> Result<(), String>;
+}
+
+/// Native file chooser for images; `Ok(vec![])` means the operator cancelled.
+pub trait ImagePicker: Send + Sync {
+    fn pick_images(&self) -> Result<Vec<String>, String>;
+}

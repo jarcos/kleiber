@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview, type DragDropEvent } from "@tauri-apps/api/webview";
 import type { SystemPort } from "../application/systemPort";
+import type { ImageSourcePreview } from "../domain/attachments";
 import type {
   HealthSummary,
   ModelRecommendation,
@@ -160,8 +161,39 @@ export class TauriSystemAdapter implements SystemPort {
     return this.call<Task[]>("cmd_list_tasks", { filter });
   }
 
-  createTask(input: NewTaskInput): Promise<Task> {
-    return this.call<Task>("cmd_create_task", { input });
+  createTask(
+    input: NewTaskInput,
+    attachmentPaths: string[] = [],
+  ): Promise<Task> {
+    return this.call<Task>("cmd_create_task", { input, attachmentPaths });
+  }
+
+  async deleteTask(taskId: string): Promise<void> {
+    await this.call<void>("cmd_delete_task", { taskId });
+  }
+
+  removeTaskAttachment(taskId: string, storedPath: string): Promise<Task> {
+    return this.call<Task>("cmd_remove_task_attachment", {
+      taskId,
+      storedPath,
+    });
+  }
+
+  previewImageSources(paths: string[]): Promise<ImageSourcePreview[]> {
+    return this.call<ImageSourcePreview[]>("cmd_preview_image_sources", {
+      paths,
+    });
+  }
+
+  taskAttachmentPreview(taskId: string, storedPath: string): Promise<string> {
+    return this.call<string>("cmd_task_attachment_preview", {
+      taskId,
+      storedPath,
+    });
+  }
+
+  pickImageFiles(): Promise<string[]> {
+    return this.call<string[]>("cmd_pick_image_files");
   }
 
   triageTaskTurn(

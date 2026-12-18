@@ -8,6 +8,10 @@ use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_updater::UpdaterExt;
 
 use crate::application::appearance::list_system_fonts;
+use crate::application::attachments::{
+    create_task_with_attachments, delete_task, pick_image_files, preview_image_sources,
+    read_task_attachment_preview, remove_task_attachment, ImageSourcePreview,
+};
 use crate::application::god_mode::{
     answer_input_request, god_mode_overview, plan_god_mode_tick, reconcile_interrupted_sessions,
     run_god_mode_task, set_god_mode_enabled, set_project_god_mode_excluded, stop_all_god_mode,
@@ -18,9 +22,9 @@ use crate::application::improvement::{
     record_session_telemetry, sync_project_skills, SkillSyncReport, TelemetryOverview,
 };
 use crate::application::kanban::{
-    block_task, bootstrap_project_memory, create_task, export_project_kanban,
-    import_tasks_from_source, list_tasks, migrate_project_handoffs, move_task, save_project_memory,
-    unblock_task, ImportSummary, KanbanFilter,
+    block_task, bootstrap_project_memory, export_project_kanban, import_tasks_from_source,
+    list_tasks, migrate_project_handoffs, move_task, save_project_memory, unblock_task,
+    ImportSummary, KanbanFilter,
 };
 use crate::application::onboarding::{
     onboard_workspace_with_progress, pick_workspace_directory, OnboardingUseCaseContext,
@@ -30,11 +34,11 @@ use crate::application::portfolio::{
     change_project_phase, list_projects, register_project, RegisterProjectCommand,
 };
 use crate::application::ports::{
-    ClipboardWriter, ConventionsStore, DirectoryPicker, GateRunner, GitHostIdentity, MemoryStore,
-    Notifier, ProviderReadinessProbe, QuotaProbe, RunnerResolver, SessionLivenessProbe,
-    SessionLogStore, SessionRepository, SkillSyncStore, SystemClock, SystemFontCatalog,
-    TaskImporter, TaskRepository, TriageRunner, WorkspaceInspector, WorkspaceProvisioner,
-    WorktreeManager,
+    AttachmentStore, ClipboardWriter, ConventionsStore, DirectoryPicker, GateRunner,
+    GitHostIdentity, ImagePicker, MemoryStore, Notifier, ProviderReadinessProbe, QuotaProbe,
+    RunnerResolver, SessionLivenessProbe, SessionLogStore, SessionRepository, SkillSyncStore,
+    SystemClock, SystemFontCatalog, TaskImporter, TaskRepository, TriageRunner, WorkspaceInspector,
+    WorkspaceProvisioner, WorktreeManager,
 };
 use crate::application::quota::{
     failover_session, list_provider_quotas, profiles_with_live_quotas, record_launch_quota,
@@ -87,6 +91,8 @@ use crate::infrastructure::agents::tmux::{
     TmuxLivenessProbe,
 };
 use crate::infrastructure::agents::triage_runner::CliTriageRunner;
+use crate::infrastructure::attachments::fs_store::FsAttachmentStore;
+use crate::infrastructure::attachments::image_picker::OsImagePicker;
 use crate::infrastructure::clipboard::SystemClipboard;
 use crate::infrastructure::config::{
     appearance_from_json, expand_user_path, layout_from_json, LocalConfig,
@@ -142,6 +148,8 @@ pub struct AppState {
     pub conventions: Arc<dyn ConventionsStore>,
     pub git_identity: Arc<dyn GitHostIdentity>,
     pub directory_picker: Arc<dyn DirectoryPicker>,
+    pub image_picker: Arc<dyn ImagePicker>,
+    pub attachments: Arc<dyn AttachmentStore>,
     pub logs: Arc<dyn SessionLogStore>,
     pub runners: Arc<dyn RunnerResolver>,
     pub triage_runner: Arc<dyn TriageRunner>,
@@ -180,6 +188,8 @@ impl AppState {
             conventions: Arc::new(FsConventionsStore),
             git_identity: Arc::new(GhCliIdentity::system()),
             directory_picker: Arc::new(OsDirectoryPicker::system()),
+            image_picker: Arc::new(OsImagePicker::system()),
+            attachments: Arc::new(FsAttachmentStore::new(cfg.attachments_dir())),
             logs,
             runners,
             triage_runner: Arc::new(CliTriageRunner::system(cfg.ephemeral_mcp_dir())),
@@ -218,6 +228,8 @@ impl AppState {
             conventions: Arc::new(FsConventionsStore),
             git_identity: Arc::new(NoGitHostIdentity),
             directory_picker: Arc::new(OsDirectoryPicker::system()),
+            image_picker: Arc::new(OsImagePicker::system()),
+            attachments: Arc::new(FsAttachmentStore::new(temp.join("attachments"))),
             logs: Arc::new(JsonlSessionLogStore::new(temp.join("logs"))),
             runners: Arc::new(AgentRunnerRegistry::with_reference_adapters(
                 temp.join("mcp"),
@@ -322,8 +334,28 @@ impl AppState {
             mcp_catalog: &cfg.mcp_catalog,
             rtk_enabled: cfg.use_rtk,
             worktrees: Some(self.worktrees.as_ref()),
+            attachments: Some(self.attachments.as_ref()),
             permission_mode: cfg.terminal_permission_mode,
         }
+    }
+
+    pub fn create_task(&self, input: NewTaskInput, sources: &[String]) -> Result<Task, String> {
+        create_task_with_attachments(
+            self.sqlite.as_ref(),
+            self.sqlite.as_ref(),
+            self.attachments.as_ref(),
+            input,
+            sources,
+        )
+    }
+
+    pub fn delete_task(&self, task_id: &str) -> Result<(), String> {
+        delete_task(
+            self.sqlite.as_ref(),
+            self.sqlite.as_ref(),
+            self.attachments.as_ref(),
+            task_id,
+        )
     }
 
     pub fn run_import(
@@ -816,8 +848,61 @@ pub fn cmd_list_tasks(
 }
 
 #[tauri::command]
-pub fn cmd_create_task(state: State<'_, AppState>, input: NewTaskInput) -> Result<Task, String> {
-    create_task(state.sqlite.as_ref(), state.sqlite.as_ref(), input)
+pub fn cmd_create_task(
+    state: State<'_, AppState>,
+    input: NewTaskInput,
+    attachment_paths: Option<Vec<String>>,
+) -> Result<Task, String> {
+    state.create_task(input, &attachment_paths.unwrap_or_default())
+}
+
+#[tauri::command]
+pub fn cmd_delete_task(state: State<'_, AppState>, task_id: String) -> Result<(), String> {
+    state.delete_task(&task_id)
+}
+
+#[tauri::command]
+pub fn cmd_remove_task_attachment(
+    state: State<'_, AppState>,
+    task_id: String,
+    stored_path: String,
+) -> Result<Task, String> {
+    remove_task_attachment(
+        state.sqlite.as_ref(),
+        state.attachments.as_ref(),
+        &task_id,
+        &stored_path,
+    )
+}
+
+#[tauri::command]
+pub fn cmd_preview_image_sources(
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+) -> Vec<ImageSourcePreview> {
+    preview_image_sources(state.attachments.as_ref(), &paths)
+}
+
+#[tauri::command]
+pub fn cmd_task_attachment_preview(
+    state: State<'_, AppState>,
+    task_id: String,
+    stored_path: String,
+) -> Result<String, String> {
+    read_task_attachment_preview(
+        state.sqlite.as_ref(),
+        state.attachments.as_ref(),
+        &task_id,
+        &stored_path,
+    )
+}
+
+#[tauri::command]
+pub async fn cmd_pick_image_files(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    let picker = state.image_picker.clone();
+    tauri::async_runtime::spawn_blocking(move || pick_image_files(picker.as_ref()))
+        .await
+        .map_err(|e| format!("image picker interrupted: {e}"))?
 }
 
 #[tauri::command]
@@ -1370,6 +1455,7 @@ mod tests {
     use std::fs;
 
     use super::*;
+    use crate::application::kanban::create_task;
     use crate::domain::project::ProjectKind;
     use crate::domain::routing::ProviderKind;
     use crate::domain::session::ExecutionMode;
@@ -2134,5 +2220,67 @@ mod tests {
         let cfg = state.current_config();
         let ctx = state.session_context(&cfg, &cfg.providers);
         assert_eq!(ctx.permission_mode, TerminalPermissionMode::Auto);
+    }
+
+    #[test]
+    fn creates_tasks_with_images_and_deletes_them_with_their_files() {
+        let dir = std::env::temp_dir().join(format!("kleiber-cmd-attach-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let image = dir.join("bug.png");
+        fs::write(&image, [1u8, 2, 3, 4]).unwrap();
+        let root = dir.join("attachments");
+
+        let mut state = AppState::in_memory();
+        state.attachments = Arc::new(FsAttachmentStore::new(root.clone()));
+        state
+            .register_project_with_memory(RegisterProjectCommand {
+                id: "p-img".into(),
+                name: "Img".into(),
+                relative_path: dir.to_str().unwrap().to_string(),
+                kind: ProjectKind::NonCodeWorkspace,
+                phase: ProjectPhase::Prioritized,
+            })
+            .unwrap();
+        let input = |id: &str| NewTaskInput {
+            id: id.into(),
+            project_id: "p-img".into(),
+            external_code: None,
+            title: "Fix layout".into(),
+            description: String::new(),
+            status: KanbanStatus::Todo,
+            priority: crate::domain::task::TaskPriority::High,
+            complexity: TaskComplexity::Standard,
+            verification_command: None,
+            depends_on: vec![],
+            blocked_by: None,
+        };
+
+        let task = state
+            .create_task(input("t-img"), &[image.to_str().unwrap().to_string()])
+            .unwrap();
+        assert_eq!(task.attachments().len(), 1);
+        assert!(root.join("t-img/01-bug.png").exists());
+        let saved = TaskRepository::find_by_id(state.sqlite.as_ref(), "t-img")
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.attachments().len(), 1);
+
+        let rejected = state.create_task(
+            input("t-bad"),
+            &[dir.join("notes.txt").to_str().unwrap().to_string()],
+        );
+        assert!(rejected.is_err());
+        assert!(!root.join("t-bad").exists());
+        assert!(TaskRepository::find_by_id(state.sqlite.as_ref(), "t-bad")
+            .unwrap()
+            .is_none());
+
+        state.delete_task("t-img").unwrap();
+        assert!(!root.join("t-img").exists());
+        assert!(TaskRepository::find_by_id(state.sqlite.as_ref(), "t-img")
+            .unwrap()
+            .is_none());
+        let _ = fs::remove_dir_all(dir);
     }
 }

@@ -3,10 +3,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::application::attachments::resolve_attachments;
 use crate::application::kanban::read_project_memory;
 use crate::application::ports::{
-    MemoryStore, ProjectRepository, RunnerResolver, SessionLivenessProbe, SessionLogStore,
-    SessionRepository, SessionRequest, TaskRepository, WorktreeManager,
+    AttachmentStore, MemoryStore, ProjectRepository, RunnerResolver, SessionLivenessProbe,
+    SessionLogStore, SessionRepository, SessionRequest, TaskRepository, WorktreeManager,
 };
 use crate::domain::context_pack::{ContextPack, ContextPackBuilder, ContextPackInput};
 use crate::domain::handoff::handoff_prompt_section;
@@ -85,6 +86,8 @@ pub struct SessionUseCaseContext<'a> {
     pub rtk_enabled: bool,
     /// Git worktree isolation for concurrent sessions in one repository (`None` = disabled).
     pub worktrees: Option<&'a dyn WorktreeManager>,
+    /// Where task images live, so the brief can point the agent at them (`None` = no images).
+    pub attachments: Option<&'a dyn AttachmentStore>,
     /// Operator's default permission mode for new interactive terminals.
     pub permission_mode: TerminalPermissionMode,
 }
@@ -206,6 +209,11 @@ pub fn prepare_task_launch(
             .latest_handoff_md(project.id(), project.relative_path(), task.id())?
     };
 
+    let attachments = ctx
+        .attachments
+        .map(|store| resolve_attachments(store, &task))
+        .unwrap_or_default();
+
     let mut context_pack = ContextPackBuilder::build(ContextPackInput {
         project: &project,
         task: &task,
@@ -214,6 +222,7 @@ pub fn prepare_task_launch(
         allowed_mcps: &mcp_selection.selected_servers,
         rtk_enabled: ctx.rtk_enabled,
         handoff: prior_handoff.as_ref(),
+        attachments: &attachments,
     });
     if let Some(note) = trimmed_note.as_deref() {
         context_pack
@@ -921,6 +930,7 @@ mod tests {
             mcp_catalog: &mcps,
             rtk_enabled: true,
             worktrees: None,
+            attachments: None,
             permission_mode: Default::default(),
         };
 
@@ -999,6 +1009,88 @@ mod tests {
         }
     }
 
+    struct PathOnlyStore;
+    impl AttachmentStore for PathOnlyStore {
+        fn source_size(&self, _: &str) -> Result<u64, String> {
+            Ok(1)
+        }
+        fn read_source(&self, _: &str) -> Result<Vec<u8>, String> {
+            Ok(vec![])
+        }
+        fn store(&self, _: &str, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn read_stored(&self, _: &str) -> Result<Vec<u8>, String> {
+            Ok(vec![])
+        }
+        fn remove(&self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn remove_task(&self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn absolute_path(&self, stored_path: &str) -> String {
+            format!("/data/attachments/{stored_path}")
+        }
+    }
+
+    #[test]
+    fn the_launch_brief_lists_the_task_images() {
+        let (projects, tasks, memory, sessions, logs, resolver, providers, mcps) =
+            setup_fixture(SessionOutcome {
+                status: SessionStatus::Running,
+                exit_code: None,
+                tmux_session: Some("kleiber-t1".into()),
+                output_summary: String::new(),
+                raw_lines: vec![],
+            });
+        tasks.0.lock().unwrap()[0].attach(vec![crate::domain::attachment::TaskAttachment {
+            file_name: "bug.png".into(),
+            mime_type: "image/png".into(),
+            size_bytes: 3,
+            stored_path: "t1/01-bug.png".into(),
+        }]);
+        let store = PathOnlyStore;
+        macro_rules! ctx {
+            ($attachments:expr) => {
+                SessionUseCaseContext {
+                    projects: &projects,
+                    tasks: &tasks,
+                    memory: &memory,
+                    sessions: &sessions,
+                    logs: &logs,
+                    runners: &resolver,
+                    providers: &providers,
+                    runtime_settings: &[],
+                    mcp_catalog: &mcps,
+                    rtk_enabled: false,
+                    worktrees: None,
+                    attachments: $attachments,
+                    permission_mode: Default::default(),
+                }
+            };
+        }
+        let input = LaunchTaskInput {
+            task_id: "t1".into(),
+            mode: ExecutionMode::Conductor,
+            required_capabilities: vec![],
+            provider_override: None,
+            initial_message: None,
+            resume: false,
+        };
+        let plan = prepare_task_launch(&ctx!(Some(&store)), &input).unwrap();
+        assert!(plan
+            .context_pack
+            .prompt_markdown
+            .contains("/data/attachments/t1/01-bug.png"));
+
+        let without = prepare_task_launch(&ctx!(None), &input).unwrap();
+        assert!(!without
+            .context_pack
+            .prompt_markdown
+            .contains("Attached Images"));
+    }
+
     #[test]
     fn the_brief_carries_the_latest_handoff_unless_the_conversation_is_reopened() {
         let (projects, tasks, _, sessions, logs, resolver, providers, mcps) =
@@ -1022,6 +1114,7 @@ mod tests {
             mcp_catalog: &mcps,
             rtk_enabled: false,
             worktrees: None,
+            attachments: None,
             permission_mode: Default::default(),
         };
         let input = LaunchTaskInput {
@@ -1095,6 +1188,7 @@ mod tests {
             mcp_catalog: &mcps,
             rtk_enabled: false,
             worktrees: None,
+            attachments: None,
             permission_mode: Default::default(),
         };
         let mut input = LaunchTaskInput {
@@ -1150,6 +1244,7 @@ mod tests {
             mcp_catalog: &mcps,
             rtk_enabled: false,
             worktrees: None,
+            attachments: None,
             permission_mode: Default::default(),
         };
 
@@ -1236,6 +1331,7 @@ mod tests {
             mcp_catalog: &mcps,
             rtk_enabled: true,
             worktrees: None,
+            attachments: None,
             permission_mode: Default::default(),
         };
 
@@ -1477,6 +1573,7 @@ mod tests {
             mcp_catalog: &mcps,
             rtk_enabled: false,
             worktrees: Some(&worktrees),
+            attachments: None,
             permission_mode: Default::default(),
         };
         let launch = |task_id: &str, mode| {
@@ -1585,6 +1682,7 @@ mod tests {
             mcp_catalog: &mcps,
             rtk_enabled: false,
             worktrees: Some(&BrokenWorktrees),
+            attachments: None,
             permission_mode: Default::default(),
         };
         let launch = |task_id: &str, mode| {
@@ -1804,6 +1902,7 @@ mod tests {
             mcp_catalog: &mcps,
             rtk_enabled: false,
             worktrees: None,
+            attachments: None,
             permission_mode: Default::default(),
         };
 

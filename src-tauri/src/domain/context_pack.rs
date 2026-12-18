@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::domain::attachment::ResolvedAttachment;
 use crate::domain::handoff::{handoff_prompt_section, StoredHandoff};
 use crate::domain::memory::{MemoryDocument, MEMORY_L0_LINE_LIMIT};
 use crate::domain::project::Project;
@@ -15,6 +16,8 @@ pub struct ContextPackInput<'a> {
     pub rtk_enabled: bool,
     /// Latest saved handoff for the task, so the session resumes from it without reading the repo.
     pub handoff: Option<&'a StoredHandoff>,
+    /// Images attached to the task, with the absolute paths the agent can open.
+    pub attachments: &'a [ResolvedAttachment],
 }
 
 /// Deterministic fresh-context prompt pack injected into a brand-new agent session.
@@ -24,6 +27,24 @@ pub struct ContextPack {
     pub estimated_tokens: usize,
     pub l0_memory_lines: usize,
     pub warnings: Vec<String>,
+}
+
+fn attachments_section(attachments: &[ResolvedAttachment]) -> String {
+    let mut section = String::from(
+        "\n## Attached Images\n\
+         The operator attached these images to the task. Open them from disk:\n",
+    );
+    for attachment in attachments {
+        section.push_str(&format!(
+            "- `{}` — {} ({})\n",
+            attachment.path, attachment.file_name, attachment.mime_type
+        ));
+    }
+    section.push_str(
+        "\nIf this provider cannot read images, say so and ask the operator to describe them \
+         instead of guessing.\n",
+    );
+    section
 }
 
 /// Builds a concise Markdown brief so every session starts cleanly from 0 history.
@@ -101,6 +122,10 @@ impl ContextPackBuilder {
             memory_body = input.memory.content.trim(),
         );
 
+        if !input.attachments.is_empty() {
+            prompt_markdown.push_str(&attachments_section(input.attachments));
+        }
+
         if let Some(handoff) = input.handoff {
             let section =
                 handoff_prompt_section(&prompt_markdown, &handoff.markdown, &handoff.path);
@@ -159,6 +184,7 @@ mod tests {
             allowed_mcps: &[],
             rtk_enabled: true,
             handoff: None,
+            attachments: &[],
         });
 
         assert!(pack.warnings.is_empty());
@@ -177,6 +203,7 @@ mod tests {
             allowed_mcps: &["design-canvas".into()],
             rtk_enabled: false,
             handoff: None,
+            attachments: &[],
         });
         assert_eq!(pack_warn.warnings.len(), 1);
         assert!(pack_warn.prompt_markdown.contains("design-canvas"));
@@ -194,9 +221,69 @@ mod tests {
             allowed_mcps: &[],
             rtk_enabled: true,
             handoff: Some(&handoff),
+            attachments: &[],
         });
         assert!(resumed.prompt_markdown.contains("## Session Handoff"));
         assert!(resumed.prompt_markdown.contains("RESUME-HERE"));
         assert!(resumed.prompt_markdown.contains(&handoff.path));
+    }
+
+    #[test]
+    fn lists_attachment_paths_and_a_note_for_providers_without_vision() {
+        let project = Project::new(
+            "p1",
+            "Kleiber",
+            "~/Projects/kleiber",
+            ProjectKind::GitRepository,
+            ProjectPhase::Prioritized,
+        )
+        .unwrap();
+        let task = Task::new(NewTaskInput {
+            id: "t1".into(),
+            project_id: "p1".into(),
+            external_code: None,
+            title: "Fix layout".into(),
+            description: String::new(),
+            status: KanbanStatus::Todo,
+            priority: TaskPriority::Medium,
+            complexity: TaskComplexity::Standard,
+            verification_command: None,
+            depends_on: vec![],
+            blocked_by: None,
+        })
+        .unwrap();
+        let memory = MemoryDocument::initial_template(&project);
+        let images = [ResolvedAttachment {
+            file_name: "bug.png".into(),
+            mime_type: "image/png".into(),
+            path: "/data/attachments/t1/01-bug.png".into(),
+        }];
+        let with_images = ContextPackBuilder::build(ContextPackInput {
+            project: &project,
+            task: &task,
+            memory: &memory,
+            has_agents_md: false,
+            allowed_mcps: &[],
+            rtk_enabled: false,
+            handoff: None,
+            attachments: &images,
+        });
+        assert!(with_images.prompt_markdown.contains("## Attached Images"));
+        assert!(with_images
+            .prompt_markdown
+            .contains("`/data/attachments/t1/01-bug.png` — bug.png (image/png)"));
+        assert!(with_images.prompt_markdown.contains("cannot read images"));
+
+        let without = ContextPackBuilder::build(ContextPackInput {
+            project: &project,
+            task: &task,
+            memory: &memory,
+            has_agents_md: false,
+            allowed_mcps: &[],
+            rtk_enabled: false,
+            handoff: None,
+            attachments: &[],
+        });
+        assert!(!without.prompt_markdown.contains("Attached Images"));
     }
 }

@@ -17,6 +17,7 @@ import {
 import type { PreferredTerminal } from "../domain/settings";
 import { EmbeddedTerminal } from "./EmbeddedTerminal";
 import { Spinner, type BusyActionKey } from "./Spinner";
+import { TaskAttachmentsStrip } from "./TaskAttachmentsStrip";
 
 const EXTERNAL_TERMINAL_LABEL: Record<PreferredTerminal, string> = {
   auto: "Open External",
@@ -78,6 +79,11 @@ interface ConductorStageProps {
     handler: (event: FileDropEvent) => void,
   ) => Promise<() => void>;
   onOpenWorkspaceMemory: () => void;
+  onLoadAttachmentPreview: (
+    taskId: string,
+    storedPath: string,
+  ) => Promise<string>;
+  onRemoveAttachment: (taskId: string, storedPath: string) => Promise<void>;
 }
 
 export function ConductorStage({
@@ -118,6 +124,8 @@ export function ConductorStage({
   onPtySubscribeExit,
   onSubscribeFileDrop,
   onOpenWorkspaceMemory,
+  onLoadAttachmentPreview,
+  onRemoveAttachment,
 }: ConductorStageProps) {
   const [composerText, setComposerText] = useState("");
   const [showMcpInput, setShowMcpInput] = useState(false);
@@ -394,6 +402,14 @@ export function ConductorStage({
             )}
           </div>
         )}
+
+        <TaskAttachmentsStrip
+          taskId={task.id}
+          attachments={task.attachments ?? []}
+          disabled={isBusy}
+          onLoadPreview={onLoadAttachmentPreview}
+          onRemove={onRemoveAttachment}
+        />
 
         {!hasRunningSession && sharedWorkspaceNotice && (
           <div

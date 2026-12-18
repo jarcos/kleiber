@@ -617,6 +617,7 @@ mod tests {
             mcp_catalog: &mcps,
             rtk_enabled: true,
             worktrees: None,
+            attachments: None,
             permission_mode: Default::default(),
         };
 
@@ -784,6 +785,7 @@ mod tests {
             mcp_catalog: &mcps,
             rtk_enabled: true,
             worktrees: None,
+            attachments: None,
             permission_mode: Default::default(),
         };
 

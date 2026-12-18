@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import type { ImageDraft, ImageSourcePreview } from "../domain/attachments";
 import type { ProviderProfile, TaskComplexity } from "../domain/health";
 import {
   KANBAN_COLUMNS,
@@ -17,12 +18,23 @@ import type {
   TriageSessionResponse,
   TriageTurn,
 } from "../domain/triage";
+import type { FileDropEvent } from "../domain/terminalDrop";
+import { ImageDropZone } from "./ImageDropZone";
 
 interface NewTaskModalProps {
   projects: Project[];
   providers: ProviderProfile[];
   defaultProjectId: string;
-  onCreate: (input: NewTaskInput) => Promise<void>;
+  /** Resolves to an error message when the task could not be created. */
+  onCreate: (
+    input: NewTaskInput,
+    attachmentPaths: string[],
+  ) => Promise<string | null>;
+  onSubscribeFileDrop: (
+    handler: (event: FileDropEvent) => void,
+  ) => Promise<() => void>;
+  onPreviewImages: (paths: string[]) => Promise<ImageSourcePreview[]>;
+  onPickImages: () => Promise<string[]>;
   onTriageTurn: (
     request: TriageSessionRequest,
   ) => Promise<TriageSessionResponse | null>;
@@ -35,6 +47,9 @@ export function NewTaskModal({
   providers,
   defaultProjectId,
   onCreate,
+  onSubscribeFileDrop,
+  onPreviewImages,
+  onPickImages,
   onTriageTurn,
   onStartScopedTask,
   onClose,
@@ -54,6 +69,8 @@ export function NewTaskModal({
   const [description, setDescription] = useState("");
   const [priority, setPriority] = useState<TaskPriority>("medium");
   const [complexity, setComplexity] = useState<TaskComplexity>("standard");
+  const [images, setImages] = useState<ImageDraft[]>([]);
+  const [createError, setCreateError] = useState<string | null>(null);
 
   async function handleAgentSubmit(event: FormEvent) {
     event.preventDefault();
@@ -80,19 +97,26 @@ export function NewTaskModal({
   async function handleManualSubmit(event: FormEvent) {
     event.preventDefault();
     if (!title.trim() || !projectId) return;
-    await onCreate({
-      id: `task-${Date.now()}`,
-      project_id: projectId,
-      external_code: null,
-      title: title.trim(),
-      description: description.trim(),
-      status: "todo",
-      priority,
-      complexity,
-      verification_command: null,
-      depends_on: [],
-      blocked_by: null,
-    });
+    const failure = await onCreate(
+      {
+        id: `task-${Date.now()}`,
+        project_id: projectId,
+        external_code: null,
+        title: title.trim(),
+        description: description.trim(),
+        status: "todo",
+        priority,
+        complexity,
+        verification_command: null,
+        depends_on: [],
+        blocked_by: null,
+      },
+      images.map((image) => image.path),
+    );
+    if (failure) {
+      setCreateError(failure);
+      return;
+    }
     onClose();
   }
 
@@ -300,6 +324,14 @@ export function NewTaskModal({
               className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-window)] px-3 py-2 text-ui-12 text-[var(--ink-secondary)] placeholder-[var(--ink-ghost)] focus:border-[var(--border-hover)] focus:outline-none"
             />
 
+            <ImageDropZone
+              drafts={images}
+              onChange={setImages}
+              onSubscribeFileDrop={onSubscribeFileDrop}
+              onPreviewImages={onPreviewImages}
+              onPickImages={onPickImages}
+            />
+
             <div className="grid grid-cols-2 gap-2">
               <select
                 aria-label="Task priority"
@@ -324,6 +356,12 @@ export function NewTaskModal({
                 <option value="deep">Deep tier</option>
               </select>
             </div>
+
+            {createError && (
+              <p role="alert" className="text-ui-11 text-[var(--red)]">
+                {createError}
+              </p>
+            )}
 
             <div className="flex justify-end gap-2 pt-1">
               <button

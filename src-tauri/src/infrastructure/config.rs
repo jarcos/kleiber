@@ -271,6 +271,11 @@ impl LocalConfig {
         expand_user_path(&self.data_dir).join("handoffs")
     }
 
+    /// Images attached to tasks: `~/.kleiber/attachments/<task-id>/<NN>-<name>`.
+    pub fn attachments_dir(&self) -> PathBuf {
+        expand_user_path(&self.data_dir).join("attachments")
+    }
+
     /// Root of isolated task worktrees: `~/.kleiber/worktrees/<project-id>/<task-id>`.
     pub fn worktrees_dir(&self) -> PathBuf {
         expand_user_path(&self.data_dir).join("worktrees")
@@ -293,6 +298,7 @@ mod tests {
         assert!(cfg.ephemeral_mcp_dir().ends_with("tmp-mcp"));
         assert!(cfg.worktrees_dir().ends_with("worktrees"));
         assert!(cfg.handoffs_dir().ends_with("handoffs"));
+        assert!(cfg.attachments_dir().ends_with("attachments"));
         assert_eq!(cfg.god_mode_max_concurrent, 2);
     }
 

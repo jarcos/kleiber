@@ -6,8 +6,9 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::application::ports::{
     GodModeSettingsRepository, InputRequestRepository, ProjectRepository, QuotaRepository,
-    SessionRepository, TaskRepository, TelemetryRepository,
+    SessionRepository, TaskDeleter, TaskRepository, TelemetryRepository,
 };
+use crate::domain::attachment::TaskAttachment;
 use crate::domain::god_mode::{InputRequest, NeedsInputKind};
 use crate::domain::project::{Project, ProjectKind, ProjectPhase};
 use crate::domain::quota::QuotaState;
@@ -126,6 +127,17 @@ impl SqliteRepository {
                  depends_on_json TEXT NOT NULL,
                  blocked_by TEXT,
                  FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
+             );
+
+             CREATE TABLE IF NOT EXISTS task_attachments (
+                 task_id TEXT NOT NULL,
+                 position INTEGER NOT NULL,
+                 file_name TEXT NOT NULL,
+                 mime_type TEXT NOT NULL,
+                 size_bytes INTEGER NOT NULL,
+                 stored_path TEXT NOT NULL,
+                 PRIMARY KEY (task_id, stored_path),
+                 FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE CASCADE
              );
 
              CREATE TABLE IF NOT EXISTS sessions (
@@ -268,7 +280,33 @@ impl SqliteRepository {
         })
     }
 
-    fn to_task(raw: RawTaskRow) -> Result<Task, String> {
+    fn load_attachments(conn: &Connection, task_id: &str) -> Result<Vec<TaskAttachment>, String> {
+        conn.prepare(
+            "SELECT file_name, mime_type, size_bytes, stored_path
+             FROM task_attachments WHERE task_id = ?1 ORDER BY position",
+        )
+        .and_then(|mut s| {
+            s.query_map([task_id], |row| {
+                Ok(TaskAttachment {
+                    file_name: row.get(0)?,
+                    mime_type: row.get(1)?,
+                    size_bytes: row.get::<_, i64>(2)? as u64,
+                    stored_path: row.get(3)?,
+                })
+            })?
+            .collect()
+        })
+        .map_err(|e| e.to_string())
+    }
+
+    fn to_task(conn: &Connection, raw: RawTaskRow) -> Result<Task, String> {
+        let mut task = Self::build_task(raw)?;
+        let attachments = Self::load_attachments(conn, task.id())?;
+        task.attach(attachments);
+        Ok(task)
+    }
+
+    fn build_task(raw: RawTaskRow) -> Result<Task, String> {
         let status: KanbanStatus = Self::decode_enum(&raw.status)?;
         let priority: TaskPriority = Self::decode_enum(&raw.priority)?;
         let complexity: TaskComplexity = Self::decode_enum(&raw.complexity)?;
@@ -468,7 +506,7 @@ impl TaskRepository for SqliteRepository {
             .prepare(&format!("{SELECT_TASKS} ORDER BY rowid"))
             .and_then(|mut s| s.query_map([], Self::read_task_row)?.collect())
             .map_err(|e| e.to_string())?;
-        rows.into_iter().map(Self::to_task).collect()
+        rows.into_iter().map(|r| Self::to_task(&conn, r)).collect()
     }
 
     fn list_by_project(&self, project_id: &str) -> Result<Vec<Task>, String> {
@@ -478,7 +516,7 @@ impl TaskRepository for SqliteRepository {
             .prepare(&query)
             .and_then(|mut s| s.query_map([project_id], Self::read_task_row)?.collect())
             .map_err(|e| e.to_string())?;
-        rows.into_iter().map(Self::to_task).collect()
+        rows.into_iter().map(|r| Self::to_task(&conn, r)).collect()
     }
 
     fn find_by_id(&self, id: &str) -> Result<Option<Task>, String> {
@@ -488,7 +526,7 @@ impl TaskRepository for SqliteRepository {
             .prepare(&query)
             .and_then(|mut s| s.query_row([id], Self::read_task_row).optional())
             .map_err(|e| e.to_string())?;
-        row.map(Self::to_task).transpose()
+        row.map(|r| Self::to_task(&conn, r)).transpose()
     }
 
     fn save(&self, task: &Task) -> Result<(), String> {
@@ -498,7 +536,8 @@ impl TaskRepository for SqliteRepository {
         let complexity = Self::encode_enum(&task.complexity())?;
         let depends_json = serde_json::to_string(task.depends_on()).map_err(|e| e.to_string())?;
 
-        conn.execute(
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        tx.execute(
             "INSERT INTO tasks (
                  id, project_id, external_code, title, description, status,
                  priority, complexity, verification_command, depends_on_json, blocked_by
@@ -528,8 +567,39 @@ impl TaskRepository for SqliteRepository {
                 task.blocked_by(),
             ],
         )
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+
+        tx.execute(
+            "DELETE FROM task_attachments WHERE task_id = ?1",
+            [task.id()],
+        )
+        .map_err(|e| e.to_string())?;
+        for (position, attachment) in task.attachments().iter().enumerate() {
+            tx.execute(
+                "INSERT INTO task_attachments
+                     (task_id, position, file_name, mime_type, size_bytes, stored_path)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    task.id(),
+                    position as i64,
+                    attachment.file_name,
+                    attachment.mime_type,
+                    attachment.size_bytes as i64,
+                    attachment.stored_path,
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())
+    }
+}
+
+impl TaskDeleter for SqliteRepository {
+    fn delete(&self, task_id: &str) -> Result<(), String> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM tasks WHERE id = ?1", [task_id])
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -872,6 +942,81 @@ impl InputRequestRepository for SqliteRepository {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn persists_task_attachments_and_removes_them_with_the_task() {
+        let repo = SqliteRepository::in_memory().unwrap();
+        ProjectRepository::save(
+            &repo,
+            &Project::new(
+                "p1",
+                "Demo",
+                "~/demo",
+                ProjectKind::GitRepository,
+                ProjectPhase::Prioritized,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let mut task = Task::new(NewTaskInput {
+            id: "t1".into(),
+            project_id: "p1".into(),
+            external_code: None,
+            title: "With images".into(),
+            description: String::new(),
+            status: KanbanStatus::Todo,
+            priority: TaskPriority::Medium,
+            complexity: TaskComplexity::Standard,
+            verification_command: None,
+            depends_on: vec![],
+            blocked_by: None,
+        })
+        .unwrap();
+        let image = |name: &str, path: &str| TaskAttachment {
+            file_name: name.into(),
+            mime_type: "image/png".into(),
+            size_bytes: 42,
+            stored_path: path.into(),
+        };
+        task.attach(vec![
+            image("a.png", "t1/01-a.png"),
+            image("b.png", "t1/02-b.png"),
+        ]);
+        TaskRepository::save(&repo, &task).unwrap();
+
+        let loaded = TaskRepository::find_by_id(&repo, "t1").unwrap().unwrap();
+        assert_eq!(loaded.attachments(), task.attachments());
+        assert_eq!(
+            TaskRepository::list_all(&repo).unwrap()[0]
+                .attachments()
+                .len(),
+            2
+        );
+        assert_eq!(
+            TaskRepository::list_by_project(&repo, "p1").unwrap()[0]
+                .attachments()
+                .len(),
+            2
+        );
+
+        // Saving again replaces the rows instead of duplicating them.
+        let mut edited = loaded;
+        edited.detach("t1/01-a.png");
+        TaskRepository::save(&repo, &edited).unwrap();
+        let reloaded = TaskRepository::find_by_id(&repo, "t1").unwrap().unwrap();
+        assert_eq!(reloaded.attachments().len(), 1);
+        assert_eq!(reloaded.attachments()[0].file_name, "b.png");
+
+        TaskDeleter::delete(&repo, "t1").unwrap();
+        assert!(TaskRepository::find_by_id(&repo, "t1").unwrap().is_none());
+        let orphans: i64 = repo
+            .conn
+            .lock()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM task_attachments", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(orphans, 0);
+    }
 
     #[test]
     fn persists_and_loads_projects_tasks_and_sessions_in_sqlite() {

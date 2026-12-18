@@ -51,6 +51,7 @@ import type {
   TriageSessionRequest,
   TriageSessionResponse,
 } from "../domain/triage";
+import type { ImageSourcePreview } from "../domain/attachments";
 import type { FileDropEvent } from "../domain/terminalDrop";
 import type {
   GodModeOverview,
@@ -78,7 +79,12 @@ export interface SystemPort {
     nextPhase: ProjectPhase,
   ): Promise<Project>;
   listTasks(filter: KanbanFilter): Promise<Task[]>;
-  createTask(input: NewTaskInput): Promise<Task>;
+  createTask(input: NewTaskInput, attachmentPaths?: string[]): Promise<Task>;
+  deleteTask(taskId: string): Promise<void>;
+  removeTaskAttachment(taskId: string, storedPath: string): Promise<Task>;
+  previewImageSources(paths: string[]): Promise<ImageSourcePreview[]>;
+  taskAttachmentPreview(taskId: string, storedPath: string): Promise<string>;
+  pickImageFiles(): Promise<string[]>;
   triageTaskTurn(
     request: TriageSessionRequest,
   ): Promise<TriageSessionResponse>;

@@ -1,4 +1,5 @@
 pub mod agents;
+pub mod attachments;
 pub mod clipboard;
 pub mod config;
 pub mod fonts;

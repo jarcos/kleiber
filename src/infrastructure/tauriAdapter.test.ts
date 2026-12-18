@@ -288,4 +288,46 @@ describe("TauriSystemAdapter", () => {
     stop();
     expect(unlisten).toHaveBeenCalled();
   });
+
+  it("sends task images and attachment commands over IPC", async () => {
+    const call = vi.fn().mockResolvedValue({});
+    const adapter = new TauriSystemAdapter(call);
+    const input = {
+      id: "t1",
+      project_id: "p1",
+      external_code: null,
+      title: "Fix",
+      description: "",
+      status: "todo" as const,
+      priority: "medium" as const,
+      complexity: "standard" as const,
+      verification_command: null,
+      depends_on: [],
+      blocked_by: null,
+    };
+
+    await adapter.createTask(input, ["/drop/a.png"]);
+    await adapter.createTask(input);
+    await adapter.previewImageSources(["/drop/a.png"]);
+    await adapter.pickImageFiles();
+    await adapter.taskAttachmentPreview("t1", "t1/01-a.png");
+    await adapter.removeTaskAttachment("t1", "t1/01-a.png");
+    await adapter.deleteTask("t1");
+
+    expect(call.mock.calls).toEqual([
+      ["cmd_create_task", { input, attachmentPaths: ["/drop/a.png"] }],
+      ["cmd_create_task", { input, attachmentPaths: [] }],
+      ["cmd_preview_image_sources", { paths: ["/drop/a.png"] }],
+      ["cmd_pick_image_files"],
+      [
+        "cmd_task_attachment_preview",
+        { taskId: "t1", storedPath: "t1/01-a.png" },
+      ],
+      [
+        "cmd_remove_task_attachment",
+        { taskId: "t1", storedPath: "t1/01-a.png" },
+      ],
+      ["cmd_delete_task", { taskId: "t1" }],
+    ]);
+  });
 });

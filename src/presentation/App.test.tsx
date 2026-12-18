@@ -342,6 +342,25 @@ function createInMemorySystem(
       tasks.push(input);
       return input;
     }),
+    deleteTask: vi.fn().mockResolvedValue(undefined),
+    removeTaskAttachment: vi.fn().mockImplementation(async (taskId, storedPath) => {
+      const task = tasks.find((t) => t.id === taskId)!;
+      task.attachments = (task.attachments ?? []).filter(
+        (a) => a.stored_path !== storedPath,
+      );
+      return { ...task };
+    }),
+    previewImageSources: vi.fn().mockImplementation(async (paths: string[]) =>
+      paths.map((path) => ({
+        path,
+        file_name: path.split("/").pop()!,
+        size_bytes: 10,
+        data_url: `data:image/png;base64,${path}`,
+        error: null,
+      })),
+    ),
+    taskAttachmentPreview: vi.fn().mockResolvedValue("data:image/png;base64,AA=="),
+    pickImageFiles: vi.fn().mockResolvedValue([]),
     triageTaskTurn: vi.fn().mockImplementation(async (request) => {
       const id = request.existing_task_id ?? "scoped-dmg-1";
       const existingIdx = tasks.findIndex((t) => t.id === id);
@@ -1188,6 +1207,53 @@ describe("Kleiber 3-Pane Conductor App", () => {
         provider_override: null,
         resume: true,
       }),
+    );
+  });
+
+  it("shows the images attached to the active task and removes one", async () => {
+    const system = createInMemorySystem();
+    const listTasks = system.listTasks.bind(system);
+    let attached = [
+      {
+        file_name: "bug.png",
+        mime_type: "image/png",
+        size_bytes: 2048,
+        stored_path: "t1/01-bug.png",
+      },
+    ];
+    system.listTasks = vi.fn(async (filter) =>
+      (await listTasks(filter)).map((t) =>
+        t.id === "t1" ? { ...t, attachments: attached } : t,
+      ),
+    );
+    system.removeTaskAttachment = vi.fn(async (taskId: string) => {
+      attached = [];
+      return (await system.listTasks({
+        project_id: null,
+        status: null,
+        priority: null,
+        prioritized_only: false,
+      }))!.find((t) => t.id === taskId)!;
+    });
+
+    render(<App system={system} />);
+    expect(await screen.findByAltText("bug.png")).toHaveAttribute(
+      "src",
+      "data:image/png;base64,AA==",
+    );
+    expect(system.taskAttachmentPreview).toHaveBeenCalledWith(
+      "t1",
+      "t1/01-bug.png",
+    );
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Remove bug.png" }));
+    expect(system.removeTaskAttachment).toHaveBeenCalledWith(
+      "t1",
+      "t1/01-bug.png",
+    );
+    await waitFor(() =>
+      expect(screen.queryByAltText("bug.png")).not.toBeInTheDocument(),
     );
   });
 

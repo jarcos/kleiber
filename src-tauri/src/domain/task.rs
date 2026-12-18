@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::domain::attachment::TaskAttachment;
 use crate::domain::routing::TaskComplexity;
 
 /// Canonical columns of Kleiber's unified Kanban board.
@@ -57,6 +58,8 @@ pub struct Task {
     verification_command: Option<String>,
     depends_on: Vec<String>,
     blocked_by: Option<String>,
+    #[serde(default)]
+    attachments: Vec<TaskAttachment>,
 }
 
 /// Validated input payload to construct a new task.
@@ -132,7 +135,26 @@ impl Task {
                 .filter(|c| !c.is_empty()),
             depends_on,
             blocked_by,
+            attachments: Vec::new(),
         })
+    }
+
+    pub fn attachments(&self) -> &[TaskAttachment] {
+        &self.attachments
+    }
+
+    /// Adds images the policy already accepted.
+    pub fn attach(&mut self, attachments: Vec<TaskAttachment>) {
+        self.attachments.extend(attachments);
+    }
+
+    /// Drops the image stored at `stored_path`, returning it when the task had it.
+    pub fn detach(&mut self, stored_path: &str) -> Option<TaskAttachment> {
+        let index = self
+            .attachments
+            .iter()
+            .position(|a| a.stored_path == stored_path)?;
+        Some(self.attachments.remove(index))
     }
 
     pub fn id(&self) -> &str {
@@ -376,5 +398,28 @@ mod tests {
             .map(|t| t.id())
             .collect();
         assert_eq!(ids, vec!["uuid-3", "uuid-2"]);
+    }
+
+    #[test]
+    fn attaches_and_detaches_images_by_stored_path() {
+        let mut task = Task::new(base_input("t1", "With images")).unwrap();
+        assert!(task.attachments().is_empty());
+        let image = |name: &str, path: &str| TaskAttachment {
+            file_name: name.into(),
+            mime_type: "image/png".into(),
+            size_bytes: 1,
+            stored_path: path.into(),
+        };
+        task.attach(vec![
+            image("a.png", "t1/01-a.png"),
+            image("b.png", "t1/02-b.png"),
+        ]);
+        assert_eq!(task.attachments().len(), 2);
+
+        assert_eq!(task.detach("t1/09-missing.png"), None);
+        let removed = task.detach("t1/01-a.png").unwrap();
+        assert_eq!(removed.file_name, "a.png");
+        assert_eq!(task.attachments().len(), 1);
+        assert_eq!(task.attachments()[0].file_name, "b.png");
     }
 }

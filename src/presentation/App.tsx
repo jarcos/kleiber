@@ -520,14 +520,40 @@ export function App({ system }: AppProps) {
     });
   }
 
-  async function createTask(input: NewTaskInput) {
+  const previewImages = useCallback(
+    (paths: string[]) => system.previewImageSources(paths),
+    [system],
+  );
+  const pickImages = useCallback(() => system.pickImageFiles(), [system]);
+  const loadAttachmentPreview = useCallback(
+    (taskId: string, storedPath: string) =>
+      system.taskAttachmentPreview(taskId, storedPath),
+    [system],
+  );
+
+  async function removeAttachment(taskId: string, storedPath: string) {
     await runAction(async () => {
-      const created = await system.createTask(input);
+      await system.removeTaskAttachment(taskId, storedPath);
+      await reloadAll();
+    });
+  }
+
+  /** Resolves to an error message when the task could not be created, so the form stays open. */
+  async function createTask(
+    input: NewTaskInput,
+    attachmentPaths: string[],
+  ): Promise<string | null> {
+    try {
+      setError(null);
+      const created = await system.createTask(input, attachmentPaths);
       setNotice(`Task "${created.title}" created.`);
       setListTab("now");
       setActiveTaskId(created.id);
       await reloadAll();
-    });
+      return null;
+    } catch (err: unknown) {
+      return extractErrorMessage(err);
+    }
   }
 
   async function triageTaskTurn(
@@ -1358,6 +1384,8 @@ export function App({ system }: AppProps) {
               onPtySubscribeData={ptySubscribeData}
               onPtySubscribeExit={ptySubscribeExit}
             onSubscribeFileDrop={subscribeFileDrop}
+              onLoadAttachmentPreview={loadAttachmentPreview}
+              onRemoveAttachment={removeAttachment}
               onOpenWorkspaceMemory={() => {
                 if (activeScopeProjectId) {
                   void openWorkspaceDrawer(activeScopeProjectId);
@@ -1481,6 +1509,9 @@ export function App({ system }: AppProps) {
             providers={health?.configured_providers ?? []}
             defaultProjectId={activeScopeProjectId ?? ""}
             onCreate={createTask}
+            onSubscribeFileDrop={subscribeFileDrop}
+            onPreviewImages={previewImages}
+            onPickImages={pickImages}
             onTriageTurn={triageTaskTurn}
             onStartScopedTask={startSpecificTask}
             onClose={() => setNewTaskModalOpen(false)}

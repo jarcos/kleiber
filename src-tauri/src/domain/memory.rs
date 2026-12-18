@@ -252,6 +252,14 @@ pub fn render_kanban_markdown(project: &Project, tasks: &[Task]) -> String {
                 "- [{mark}] {prefix}**{title}**{blocker}\n",
                 title = task.title()
             ));
+            if !task.attachments().is_empty() {
+                let names: Vec<&str> = task
+                    .attachments()
+                    .iter()
+                    .map(|a| a.file_name.as_str())
+                    .collect();
+                out.push_str(&format!("  - Images: {}\n", names.join(", ")));
+            }
         }
         out.push('\n');
     }
@@ -339,6 +347,35 @@ mod tests {
         assert!(md.contains("- [ ] [`k1`] **Write tests**"));
         assert!(md.contains("**Blocked:** Needs human decision"));
         assert!(md.contains("- [x] **Init repo**"));
+        assert!(!md.contains("Images:"));
+    }
+
+    #[test]
+    fn kanban_markdown_lists_attachment_file_names_only() {
+        let project = sample_project();
+        let mut task = Task::new(NewTaskInput {
+            id: "t1".into(),
+            project_id: "p1".into(),
+            external_code: None,
+            title: "Fix layout".into(),
+            description: String::new(),
+            status: KanbanStatus::Todo,
+            priority: TaskPriority::Medium,
+            complexity: TaskComplexity::Standard,
+            verification_command: None,
+            depends_on: vec![],
+            blocked_by: None,
+        })
+        .unwrap();
+        task.attach(vec![crate::domain::attachment::TaskAttachment {
+            file_name: "bug.png".into(),
+            mime_type: "image/png".into(),
+            size_bytes: 3,
+            stored_path: "t1/01-bug.png".into(),
+        }]);
+        let md = render_kanban_markdown(&project, &[task]);
+        assert!(md.contains("  - Images: bug.png"));
+        assert!(!md.contains("t1/01-bug.png"));
     }
 
     #[test]

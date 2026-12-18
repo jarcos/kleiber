@@ -1,4 +1,5 @@
 pub mod appearance;
+pub mod attachment;
 pub mod context_pack;
 pub mod conventions;
 pub mod gate;

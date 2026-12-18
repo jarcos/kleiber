@@ -267,6 +267,7 @@ fn with_context<T>(world: &World, run: impl FnOnce(&SessionUseCaseContext<'_>) -
         mcp_catalog: &catalog,
         rtk_enabled: true,
         worktrees: Some(world),
+        attachments: None,
         permission_mode: TerminalPermissionMode::Skip,
     })
 }
