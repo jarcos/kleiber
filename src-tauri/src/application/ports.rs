@@ -2,6 +2,7 @@ use crate::domain::appearance::FontFamily;
 use crate::domain::gate::GateEvaluation;
 use crate::domain::god_mode::InputRequest;
 use crate::domain::handoff::StoredHandoff;
+use crate::domain::mcp::McpServerSpec;
 use crate::domain::memory::WorkspaceSnapshot;
 use crate::domain::permission::TerminalPermissionMode;
 use crate::domain::project::{Project, ProjectKind};
@@ -129,6 +130,8 @@ pub struct SessionRequest {
     pub recommendation: ModelRecommendation,
     pub context_pack_md: String,
     pub allowed_mcps: Vec<String>,
+    /// Full catalog definitions for the selected MCP servers (empty when 0 MCPs are selected).
+    pub mcp_servers: Vec<McpServerSpec>,
     pub rtk_enabled: bool,
     pub provider_binary: Option<String>,
     pub provider_config_dir: Option<String>,

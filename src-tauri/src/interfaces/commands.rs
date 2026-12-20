@@ -67,6 +67,7 @@ use crate::domain::god_mode::{
     LaunchDecision,
 };
 use crate::domain::layout::LayoutSettings;
+use crate::domain::mcp::{McpServerSpec, ZeroBloatMcpSelector};
 use crate::domain::memory::MemoryDocument;
 use crate::domain::onboarding::{OnboardingProgressEvent, OnboardingReport, OnboardingRequest};
 use crate::domain::project::{Project, ProjectPhase};
@@ -262,15 +263,55 @@ impl AppState {
         if next.providers.is_empty() {
             return Err("at least one AI provider must remain configured".to_string());
         }
-        // Appearance and the God Mode limit have their own commands; a stale settings form
-        // must not revert them.
+        // Appearance, layout, God Mode limit, and the MCP catalog have their own commands;
+        // a stale settings form must not revert them.
         let mut current = self.config.lock().unwrap();
         next.set_appearance(current.appearance());
         next.god_mode_max_concurrent = current.god_mode_max_concurrent;
         next.layout = current.layout;
+        next.mcp_catalog = current.mcp_catalog.clone();
         next.save_to(&self.config_path)?;
         *current = next.clone();
         Ok(next)
+    }
+
+    /// Registers or updates one MCP server definition in `config.json` and returns the catalog.
+    pub fn register_mcp_server(&self, spec: McpServerSpec) -> Result<Vec<McpServerSpec>, String> {
+        let mut current = self.config.lock().unwrap();
+        let next_catalog = ZeroBloatMcpSelector::upsert_server(&current.mcp_catalog, spec)
+            .map_err(|e| e.to_string())?;
+        let mut next = current.clone();
+        next.mcp_catalog = next_catalog;
+        next.save_to(&self.config_path)?;
+        *current = next;
+        Ok(current.mcp_catalog.clone())
+    }
+
+    /// Removes an MCP server definition by name from `config.json` and returns the catalog.
+    pub fn remove_mcp_server(&self, name: &str) -> Result<Vec<McpServerSpec>, String> {
+        let mut current = self.config.lock().unwrap();
+        let next_catalog = ZeroBloatMcpSelector::remove_server(&current.mcp_catalog, name)
+            .map_err(|e| e.to_string())?;
+        let mut next = current.clone();
+        next.mcp_catalog = next_catalog;
+        next.save_to(&self.config_path)?;
+        *current = next;
+        Ok(current.mcp_catalog.clone())
+    }
+
+    /// Validates and persists the full MCP catalog to `config.json`.
+    pub fn save_mcp_catalog(
+        &self,
+        catalog: Vec<McpServerSpec>,
+    ) -> Result<Vec<McpServerSpec>, String> {
+        let validated =
+            ZeroBloatMcpSelector::validate_catalog(&catalog).map_err(|e| e.to_string())?;
+        let mut current = self.config.lock().unwrap();
+        let mut next = current.clone();
+        next.mcp_catalog = validated;
+        next.save_to(&self.config_path)?;
+        *current = next;
+        Ok(current.mcp_catalog.clone())
     }
 
     /// Validates, persists, and returns the appearance preferences.
@@ -1304,6 +1345,35 @@ pub fn cmd_save_settings(
 }
 
 #[tauri::command]
+pub fn cmd_get_mcp_catalog(state: State<'_, AppState>) -> Vec<McpServerSpec> {
+    state.current_config().mcp_catalog
+}
+
+#[tauri::command]
+pub fn cmd_register_mcp_server(
+    state: State<'_, AppState>,
+    server: McpServerSpec,
+) -> Result<Vec<McpServerSpec>, String> {
+    state.register_mcp_server(server)
+}
+
+#[tauri::command]
+pub fn cmd_remove_mcp_server(
+    state: State<'_, AppState>,
+    name: String,
+) -> Result<Vec<McpServerSpec>, String> {
+    state.remove_mcp_server(&name)
+}
+
+#[tauri::command]
+pub fn cmd_save_mcp_catalog(
+    state: State<'_, AppState>,
+    catalog: Vec<McpServerSpec>,
+) -> Result<Vec<McpServerSpec>, String> {
+    state.save_mcp_catalog(catalog)
+}
+
+#[tauri::command]
 pub fn cmd_get_appearance(state: State<'_, AppState>) -> AppearanceSettings {
     state.current_config().appearance()
 }
@@ -2324,5 +2394,170 @@ mod tests {
             .unwrap()
             .is_none());
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn persists_project_scoped_mcp_across_config_rewrites_and_records_session_selection() {
+        use crate::application::ports::AgentCommandSpec;
+        use crate::infrastructure::agents::executor::{ProcessExecutor, ProcessOutput};
+
+        struct StubExec;
+        impl ProcessExecutor for StubExec {
+            fn execute(&self, _: &AgentCommandSpec) -> Result<ProcessOutput, String> {
+                Ok(ProcessOutput {
+                    exit_code: 0,
+                    stdout: String::new(),
+                    stderr: String::new(),
+                })
+            }
+        }
+
+        let dir = std::env::temp_dir().join(format!("kleiber-cmd-mcp-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let env_file = dir.join("tracker.env");
+        let secret_value = "TOP-SECRET-API-TOKEN-XYZ";
+        fs::write(&env_file, format!("TRACKER_TOKEN={secret_value}\n")).unwrap();
+
+        let mcp_dir = dir.join("tmp-mcp");
+        let mut state = AppState::in_memory();
+        state.config_path = dir.join("config.json");
+        state.runners = Arc::new(AgentRunnerRegistry::with_executor(
+            mcp_dir.clone(),
+            Arc::new(StubExec),
+        ));
+
+        let stale_before_register = state.current_config();
+        let tracker = McpServerSpec {
+            name: "acme-tracker".into(),
+            capabilities: vec!["tracker".into()],
+            estimated_schema_tokens: 12_000,
+            projects: vec!["acme-backoffice".into()],
+            command: Some("~/.local/bin/uvx".into()),
+            args: vec!["mcp-tracker".into()],
+            env_file: Some(env_file.display().to_string()),
+        };
+
+        // Register persists to disk.
+        let catalog = state.register_mcp_server(tracker.clone()).unwrap();
+        assert!(catalog.iter().any(|s| s.name == "acme-tracker"));
+        assert!(LocalConfig::load_from(&state.config_path)
+            .mcp_catalog
+            .iter()
+            .any(|s| s.name == "acme-tracker"));
+
+        // Survives config rewrites (settings form save, appearance, layout, god mode limit).
+        let after_settings = state.update_settings(stale_before_register).unwrap();
+        assert!(after_settings
+            .mcp_catalog
+            .iter()
+            .any(|s| s.name == "acme-tracker"));
+        state
+            .update_appearance(&serde_json::json!({"ui": {"fontSize": 14}}))
+            .unwrap();
+        state
+            .update_layout(&serde_json::json!({"projectsSidebar": {"width": 260}}))
+            .unwrap();
+        state.set_god_mode_limit(3).unwrap();
+        let reloaded = LocalConfig::load_from(&state.config_path);
+        let persisted = reloaded
+            .mcp_catalog
+            .iter()
+            .find(|s| s.name == "acme-tracker")
+            .unwrap();
+        assert_eq!(persisted.projects, vec!["acme-backoffice"]);
+        assert_eq!(
+            persisted.env_file.as_deref(),
+            Some(env_file.to_str().unwrap())
+        );
+
+        // Register two projects and tasks: only acme-backoffice selects acme-tracker.
+        for (id, name) in [
+            ("acme-backoffice", "Acme Backoffice"),
+            ("other-app", "Other App"),
+        ] {
+            state
+                .register_project_with_memory(RegisterProjectCommand {
+                    id: id.into(),
+                    name: name.into(),
+                    relative_path: dir.to_str().unwrap().to_string(),
+                    kind: ProjectKind::NonCodeWorkspace,
+                    phase: ProjectPhase::Active,
+                })
+                .unwrap();
+            state
+                .create_task(
+                    NewTaskInput {
+                        id: format!("t-{id}"),
+                        project_id: id.into(),
+                        external_code: Some("TKT-1".into()),
+                        title: format!("Work on {id}"),
+                        description: "Check ticket".into(),
+                        status: KanbanStatus::Todo,
+                        priority: crate::domain::task::TaskPriority::High,
+                        complexity: TaskComplexity::Standard,
+                        verification_command: None,
+                        depends_on: vec![],
+                        blocked_by: None,
+                    },
+                    &[],
+                )
+                .unwrap();
+        }
+
+        let cfg = state.current_config();
+        let providers = state.live_providers(&cfg);
+        let ctx = state.session_context(&cfg, &providers);
+
+        let matched = launch_task_session(
+            &ctx,
+            &LaunchTaskInput {
+                task_id: "t-acme-backoffice".into(),
+                mode: crate::domain::session::ExecutionMode::Conductor,
+                required_capabilities: vec![],
+                provider_override: Some("claude-personal".into()),
+                initial_message: None,
+                resume: false,
+            },
+        )
+        .unwrap();
+        let persisted_matched = SessionRepository::find_by_id(state.sqlite.as_ref(), &matched.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(persisted_matched.allowed_mcps, vec!["acme-tracker"]);
+        let matched_json =
+            fs::read_to_string(mcp_dir.join(format!("mcp-{}.json", matched.id))).unwrap();
+        assert!(matched_json.contains("acme-tracker"));
+        assert!(matched_json.contains(env_file.to_str().unwrap()));
+        assert!(!matched_json.contains(secret_value));
+
+        let other = launch_task_session(
+            &ctx,
+            &LaunchTaskInput {
+                task_id: "t-other-app".into(),
+                mode: crate::domain::session::ExecutionMode::Conductor,
+                required_capabilities: vec![],
+                provider_override: Some("claude-personal".into()),
+                initial_message: None,
+                resume: false,
+            },
+        )
+        .unwrap();
+        let persisted_other = SessionRepository::find_by_id(state.sqlite.as_ref(), &other.id)
+            .unwrap()
+            .unwrap();
+        assert!(persisted_other.allowed_mcps.is_empty());
+        let other_json =
+            fs::read_to_string(mcp_dir.join(format!("mcp-{}.json", other.id))).unwrap();
+        assert_eq!(other_json, r#"{"mcpServers":{}}"#);
+
+        // Save full catalog & remove entry cleanly.
+        let replaced = state.save_mcp_catalog(vec![tracker]).unwrap();
+        assert_eq!(replaced.len(), 1);
+        let empty = state.remove_mcp_server("acme-tracker").unwrap();
+        assert!(empty.is_empty());
+        assert!(state.remove_mcp_server("missing").is_err());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

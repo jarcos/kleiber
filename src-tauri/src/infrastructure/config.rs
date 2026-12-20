@@ -99,6 +99,14 @@ fn lenient_theme<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ThemeMode
     Value::deserialize(deserializer).map(|v| serde_json::from_value(v).unwrap_or_default())
 }
 
+fn lenient_mcp_catalog<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<McpServerSpec>, D::Error> {
+    Value::deserialize(deserializer).map(|v| {
+        serde_json::from_value(v).unwrap_or_else(|_| ZeroBloatMcpSelector::default_catalog())
+    })
+}
+
 /// User-local configuration stored outside Git in `~/.kleiber/config.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -123,7 +131,10 @@ pub struct LocalConfig {
     pub providers: Vec<ProviderProfile>,
     #[serde(default = "default_runtime_settings")]
     pub provider_runtime: Vec<ProviderRuntimeSettings>,
-    #[serde(default = "ZeroBloatMcpSelector::default_catalog")]
+    #[serde(
+        default = "ZeroBloatMcpSelector::default_catalog",
+        deserialize_with = "lenient_mcp_catalog"
+    )]
     pub mcp_catalog: Vec<McpServerSpec>,
     #[serde(default = "default_rtk_enabled")]
     pub use_rtk: bool,
@@ -453,6 +464,44 @@ mod tests {
         let reloaded = LocalConfig::load_from(&file);
         assert!(reloaded.layout.agents_column.collapsed);
         assert_eq!(reloaded.layout.projects_sidebar.width, 180);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mcp_catalog_round_trips_stdio_fields_and_repairs_corrupt_values() {
+        let dir = std::env::temp_dir().join(format!("kleiber-test-mcp-cfg-{}", std::process::id()));
+        let file = dir.join("config.json");
+        let mut cfg = LocalConfig::default();
+        cfg.mcp_catalog.push(McpServerSpec {
+            name: "acme-tracker".into(),
+            capabilities: vec!["tracker".into()],
+            estimated_schema_tokens: 12_000,
+            projects: vec!["acme-backoffice".into()],
+            command: Some("~/.local/bin/uvx".into()),
+            args: vec!["mcp-tracker".into()],
+            env_file: Some("~/.config/kleiber/tracker.env".into()),
+        });
+        cfg.save_to(&file).unwrap();
+
+        let reloaded = LocalConfig::load_from(&file);
+        let entry = reloaded
+            .mcp_catalog
+            .iter()
+            .find(|s| s.name == "acme-tracker")
+            .unwrap();
+        assert_eq!(entry.projects, vec!["acme-backoffice"]);
+        assert_eq!(entry.command.as_deref(), Some("~/.local/bin/uvx"));
+        assert_eq!(entry.args, vec!["mcp-tracker"]);
+        assert_eq!(
+            entry.env_file.as_deref(),
+            Some("~/.config/kleiber/tracker.env")
+        );
+
+        let corrupt: LocalConfig =
+            serde_json::from_str(r#"{"useRtk":false,"mcpCatalog":"bad"}"#).unwrap();
+        assert!(!corrupt.use_rtk);
+        assert_eq!(corrupt.mcp_catalog, ZeroBloatMcpSelector::default_catalog());
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

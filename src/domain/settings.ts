@@ -54,10 +54,13 @@ export interface ProviderRuntimeSettings {
 }
 
 export interface McpServerSpec {
-  id: string;
-  display_name: string;
+  name: string;
   capabilities: string[];
   estimated_schema_tokens: number;
+  projects?: string[];
+  command?: string | null;
+  args?: string[];
+  env_file?: string | null;
 }
 
 export interface AppSettings {

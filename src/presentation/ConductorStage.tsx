@@ -335,7 +335,14 @@ export function ConductorStage({
               ? ` · ${launchPlan.context_pack.l0_memory_lines} lines`
               : ""}
           </button>
-          <span className="kleiber-mono inline-flex items-center rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1 text-ui-11 text-[var(--green)]">
+          <span
+            title={
+              launchPlan?.mcp_selection.selected_servers.length
+                ? `Selected MCPs: ${launchPlan.mcp_selection.selected_servers.join(", ")}`
+                : "Zero MCP servers loaded"
+            }
+            className="kleiber-mono inline-flex items-center rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1 text-ui-11 text-[var(--green)]"
+          >
             {launchPlan
               ? `${launchPlan.mcp_selection.selected_servers.length} MCP (-${Math.round(launchPlan.mcp_selection.estimated_tokens_saved / 1000)}k tok)`
               : "0 MCP (-38k tok)"}

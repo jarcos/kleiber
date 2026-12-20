@@ -1,8 +1,12 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use serde_json::{json, Map, Value};
+
 use crate::application::ports::{AgentCommandSpec, AgentRunner, SessionOutcome, SessionRequest};
+use crate::domain::mcp::McpServerSpec;
 use crate::domain::permission::TerminalPermissionMode;
 use crate::domain::routing::{ModelEffort, ProviderKind};
 use crate::domain::session::ExecutionMode;
@@ -15,6 +19,36 @@ use crate::infrastructure::config::expand_user_path;
 
 /// Longest project folder name Claude Code writes verbatim.
 const MAX_PREDICTABLE_PROJECT_DIR: usize = 200;
+
+/// POSIX `sh` wrapper that loads `KEY=VALUE` lines from `$1` without shell-evaluating values
+/// and then `exec`s the MCP stdio command (`$@`). Keeping the env-file path here ensures secret
+/// values never enter generated temp JSON configs, Kleiber logs, or command previews.
+const ENV_FILE_EXEC_SH: &str = r#"set -e
+env_file="$1"; shift
+cr=$(printf '\r')
+while IFS= read -r line || [ -n "$line" ]; do
+  line="${line%$cr}"
+  trimmed="${line#"${line%%[![:space:]]*}"}"
+  case "$trimmed" in ""|'#'*) continue ;; esac
+  case "$trimmed" in export[[:space:]]*) trimmed="${trimmed#export}" ;; esac
+  case "$trimmed" in
+    *=*)
+      key="${trimmed%%=*}"
+      key="${key#"${key%%[![:space:]]*}"}"
+      key="${key%"${key##*[![:space:]]*}"}"
+      case "$key" in ""|[0-9]*|*[!A-Za-z0-9_]*) continue ;; esac
+      val="${trimmed#*=}"
+      val="${val#"${val%%[![:space:]]*}"}"
+      val="${val%"${val##*[![:space:]]*}"}"
+      case "$val" in
+        '"'*'"') val="${val#\"}"; val="${val%\"}" ;;
+        "'"*"'") val="${val#\'}"; val="${val%\'}" ;;
+      esac
+      export "$key=$val"
+      ;;
+  esac
+done < "$env_file"
+exec "$@""#;
 
 /// Reference adapter for Claude Code CLI with isolated `CLAUDE_CONFIG_DIR`
 /// and strict zero-bloat `--strict-mcp-config`.
@@ -61,13 +95,76 @@ impl ClaudeCliAdapter {
             .then(|| config_dir.join("projects").join(encoded))
     }
 
-    fn write_ephemeral_mcp_config(&self, session_id: &str) -> Result<PathBuf, String> {
+    fn stdio_server_json(server: &McpServerSpec) -> Option<Value> {
+        let raw_command = server
+            .command
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())?;
+        let command = expand_user_path(raw_command).display().to_string();
+        let expanded_args: Vec<String> = server
+            .args
+            .iter()
+            .map(|arg| expand_user_path(arg).display().to_string())
+            .collect();
+
+        if let Some(raw_env_file) = server
+            .env_file
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let env_file = expand_user_path(raw_env_file).display().to_string();
+            let mut wrapper_args = vec![
+                "-c".to_string(),
+                ENV_FILE_EXEC_SH.to_string(),
+                "kleiber-mcp-env".to_string(),
+                env_file,
+                command,
+            ];
+            wrapper_args.extend(expanded_args);
+            Some(json!({
+                "type": "stdio",
+                "command": "/bin/sh",
+                "args": wrapper_args,
+            }))
+        } else {
+            Some(json!({
+                "type": "stdio",
+                "command": command,
+                "args": expanded_args,
+            }))
+        }
+    }
+
+    fn write_ephemeral_mcp_config(
+        &self,
+        session_id: &str,
+        servers: &[&McpServerSpec],
+    ) -> Result<PathBuf, String> {
         fs::create_dir_all(&self.temp_dir)
             .map_err(|e| format!("failed to prepare ephemeral mcp dir: {e}"))?;
         let path = self.temp_dir.join(format!("mcp-{session_id}.json"));
-        // Minimal empty config guarantees zero global MCP bloat when no MCP is requested.
-        fs::write(&path, r#"{"mcpServers":{}}"#)
+
+        let mut ordered = BTreeMap::new();
+        for server in servers {
+            if let Some(entry) = Self::stdio_server_json(server) {
+                ordered.insert(server.name.clone(), entry);
+            }
+        }
+        let mut mcp_servers = Map::new();
+        for (name, entry) in ordered {
+            mcp_servers.insert(name, entry);
+        }
+        let payload = serde_json::to_string(&json!({ "mcpServers": mcp_servers }))
+            .map_err(|e| format!("failed to serialize ephemeral mcp config: {e}"))?;
+        fs::write(&path, payload)
             .map_err(|e| format!("failed to write ephemeral mcp config: {e}"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+        }
         Ok(path)
     }
 }
@@ -107,9 +204,15 @@ impl AgentRunner for ClaudeCliAdapter {
             );
         }
 
-        // Zero-bloat MCP enforcement when 0 MCPs are required for the task
-        if request.allowed_mcps.is_empty() {
-            let mcp_path = self.write_ephemeral_mcp_config(&request.session_id)?;
+        // Strict MCP isolation: empty config when 0 MCPs are selected, or ONLY the
+        // selected runnable catalog definitions so unrelated global MCPs never load.
+        let runnable_mcps: Vec<&McpServerSpec> = request
+            .mcp_servers
+            .iter()
+            .filter(|s| s.is_runnable())
+            .collect();
+        if request.allowed_mcps.is_empty() || !runnable_mcps.is_empty() {
+            let mcp_path = self.write_ephemeral_mcp_config(&request.session_id, &runnable_mcps)?;
             args.push("--strict-mcp-config".to_string());
             args.push("--mcp-config".to_string());
             args.push(mcp_path.display().to_string());
@@ -233,6 +336,7 @@ mod tests {
             },
             context_pack_md: "# Brief".into(),
             allowed_mcps: vec![],
+            mcp_servers: vec![],
             rtk_enabled: true,
             provider_binary: None,
             provider_config_dir: Some("~/.claude-personal".into()),
@@ -427,5 +531,150 @@ mod tests {
                 unattended
             );
         }
+    }
+
+    #[test]
+    fn generates_strict_claude_mcp_config_for_selected_and_unselected_catalog_entries() {
+        use crate::domain::mcp::McpServerSpec;
+
+        let dir = std::env::temp_dir().join(format!(
+            "kleiber-claude-mcp-catalog-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let adapter = ClaudeCliAdapter::new(dir.join("tmp-mcp"));
+
+        // 1. Unselected: strict empty mcpServers object.
+        let mut unselected_req = sample_request(ExecutionMode::Conductor);
+        unselected_req.session_id = "unselected".into();
+        let unselected_spec = adapter.build_command(&unselected_req).unwrap();
+        assert!(unselected_spec
+            .args
+            .contains(&"--strict-mcp-config".to_string()));
+        let idx = unselected_spec
+            .args
+            .iter()
+            .position(|a| a == "--mcp-config")
+            .unwrap();
+        let raw_unselected = fs::read_to_string(&unselected_spec.args[idx + 1]).unwrap();
+        let json_unselected: serde_json::Value = serde_json::from_str(&raw_unselected).unwrap();
+        assert_eq!(json_unselected, serde_json::json!({ "mcpServers": {} }));
+
+        // 2. Selected stdio MCP without env_file.
+        let mut plain_req = sample_request(ExecutionMode::Conductor);
+        plain_req.session_id = "plain-stdio".into();
+        plain_req.allowed_mcps = vec!["acme-docs".into()];
+        plain_req.mcp_servers = vec![McpServerSpec {
+            name: "acme-docs".into(),
+            capabilities: vec!["docs".into()],
+            estimated_schema_tokens: 6_000,
+            projects: vec!["acme-app".into()],
+            command: Some("npx".into()),
+            args: vec!["-y".into(), "@acme/mcp-docs".into()],
+            env_file: None,
+        }];
+        let plain_spec = adapter.build_command(&plain_req).unwrap();
+        assert!(plain_spec.args.contains(&"--strict-mcp-config".to_string()));
+        let plain_idx = plain_spec
+            .args
+            .iter()
+            .position(|a| a == "--mcp-config")
+            .unwrap();
+        let raw_plain = fs::read_to_string(&plain_spec.args[plain_idx + 1]).unwrap();
+        let json_plain: serde_json::Value = serde_json::from_str(&raw_plain).unwrap();
+        assert_eq!(
+            json_plain["mcpServers"]["acme-docs"],
+            serde_json::json!({
+                "type": "stdio",
+                "command": "npx",
+                "args": ["-y", "@acme/mcp-docs"]
+            })
+        );
+
+        // 3. Selected stdio MCP WITH env_file: temp JSON references path only, never secret contents,
+        //    and executing the generated command loads the env vars into the child process.
+        let env_file = dir.join("tracker.env");
+        let secret_sentinel = "DO-NOT-LEAK-SENTINEL-987654321";
+        fs::write(
+            &env_file,
+            format!(
+                "# comment\nTRACKER_URL=https://tracker.example.test\nexport TRACKER_SECRET=\"{secret_sentinel}\"\n"
+            ),
+        )
+        .unwrap();
+
+        let mut env_req = sample_request(ExecutionMode::Conductor);
+        env_req.session_id = "with-env-file".into();
+        env_req.allowed_mcps = vec!["acme-tracker".into()];
+        env_req.mcp_servers = vec![McpServerSpec {
+            name: "acme-tracker".into(),
+            capabilities: vec!["tracker".into()],
+            estimated_schema_tokens: 12_000,
+            projects: vec!["acme-backoffice".into()],
+            command: Some("/bin/sh".into()),
+            args: vec![
+                "-c".into(),
+                "printf '%s|%s' \"$TRACKER_URL\" \"$TRACKER_SECRET\"".into(),
+            ],
+            env_file: Some(env_file.display().to_string()),
+        }];
+        let env_spec = adapter.build_command(&env_req).unwrap();
+        assert!(env_spec.args.contains(&"--strict-mcp-config".to_string()));
+        assert!(!env_spec.command_preview.contains(secret_sentinel));
+
+        let env_idx = env_spec
+            .args
+            .iter()
+            .position(|a| a == "--mcp-config")
+            .unwrap();
+        let raw_env_json = fs::read_to_string(&env_spec.args[env_idx + 1]).unwrap();
+        assert!(
+            !raw_env_json.contains(secret_sentinel),
+            "generated temp MCP JSON must never contain env-file contents"
+        );
+        assert!(
+            raw_env_json.contains(&env_file.display().to_string()),
+            "generated temp MCP JSON must reference the env-file path"
+        );
+
+        let parsed: serde_json::Value = serde_json::from_str(&raw_env_json).unwrap();
+        let server = &parsed["mcpServers"]["acme-tracker"];
+        let cmd = server["command"].as_str().unwrap();
+        let cmd_args: Vec<String> = server["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect();
+        let output = std::process::Command::new(cmd)
+            .args(&cmd_args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            format!("https://tracker.example.test|{secret_sentinel}")
+        );
+
+        // 4. Metadata-only (non-runnable) server produces no stdio entry and skips strict empty override.
+        let metadata_only = McpServerSpec {
+            name: "design-canvas".into(),
+            capabilities: vec!["design".into()],
+            estimated_schema_tokens: 14_000,
+            projects: vec![],
+            command: None,
+            args: vec![],
+            env_file: None,
+        };
+        assert_eq!(ClaudeCliAdapter::stdio_server_json(&metadata_only), None);
+        let mut meta_req = sample_request(ExecutionMode::Conductor);
+        meta_req.session_id = "metadata-only".into();
+        meta_req.allowed_mcps = vec!["design-canvas".into()];
+        meta_req.mcp_servers = vec![metadata_only];
+        let meta_spec = adapter.build_command(&meta_req).unwrap();
+        assert!(!meta_spec.args.contains(&"--strict-mcp-config".to_string()));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

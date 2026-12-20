@@ -11,6 +11,22 @@
   "useRtk": true,
   "ntfyServer": "https://ntfy.sh",
   "ntfyTopic": null,
+  "mcpCatalog": [
+    {
+      "name": "design-canvas",
+      "capabilities": ["design", "ui"],
+      "estimated_schema_tokens": 14000
+    },
+    {
+      "name": "issue-tracker",
+      "capabilities": ["tracker"],
+      "estimated_schema_tokens": 12000,
+      "projects": ["example-backoffice"],
+      "command": "~/.local/bin/uvx",
+      "args": ["mcp-tracker"],
+      "env_file": "~/.config/kleiber/issue-tracker.env"
+    }
+  ],
   "providers": [
     {
       "id": "antigravity",

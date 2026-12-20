@@ -11,7 +11,7 @@ use crate::application::ports::{
 };
 use crate::domain::context_pack::{ContextPack, ContextPackBuilder, ContextPackInput};
 use crate::domain::handoff::handoff_prompt_section;
-use crate::domain::mcp::{McpSelection, McpServerSpec, ZeroBloatMcpSelector};
+use crate::domain::mcp::{McpSelection, McpSelectionContext, McpServerSpec, ZeroBloatMcpSelector};
 use crate::domain::permission::TerminalPermissionMode;
 use crate::domain::project::ProjectKind;
 use crate::domain::routing::{ModelRecommendation, ProviderProfile, RoutingPolicy};
@@ -190,7 +190,13 @@ pub fn prepare_task_launch(
         }
     };
 
-    let mcp_selection = ZeroBloatMcpSelector::select(&input.required_capabilities, ctx.mcp_catalog);
+    let mcp_context = McpSelectionContext {
+        project_id: Some(project.id()),
+        project_name: Some(project.name()),
+        required_capabilities: &input.required_capabilities,
+    };
+    let (mcp_selection, selected_mcp_servers) =
+        ZeroBloatMcpSelector::select_with_specs(&mcp_context, ctx.mcp_catalog);
     let memory_doc = read_project_memory(ctx.projects, ctx.memory, project.id())?;
     let has_agents_md = ctx.memory.has_agents_md(project.relative_path());
 
@@ -242,6 +248,7 @@ pub fn prepare_task_launch(
         recommendation: recommendation.clone(),
         context_pack_md: context_pack.prompt_markdown.clone(),
         allowed_mcps: mcp_selection.selected_servers.clone(),
+        mcp_servers: selected_mcp_servers,
         rtk_enabled: ctx.rtk_enabled,
         provider_binary,
         provider_config_dir,
@@ -468,6 +475,13 @@ pub fn launch_with_handoff(
             },
         )?;
     }
+    let selected_mcp_servers: Vec<McpServerSpec> = plan
+        .mcp_selection
+        .selected_servers
+        .iter()
+        .filter_map(|name| ctx.mcp_catalog.iter().find(|spec| &spec.name == name))
+        .cloned()
+        .collect();
     let request = SessionRequest {
         session_id: session_id.clone(),
         working_dir,
@@ -475,6 +489,7 @@ pub fn launch_with_handoff(
         recommendation: plan.recommendation.clone(),
         context_pack_md,
         allowed_mcps: plan.mcp_selection.selected_servers.clone(),
+        mcp_servers: selected_mcp_servers,
         rtk_enabled: plan.rtk_enabled,
         provider_binary,
         provider_config_dir,
@@ -2130,5 +2145,150 @@ mod tests {
                 .any(|e| e.message.contains("No saved conversation")),
             "{entries:?}"
         );
+    }
+
+    #[test]
+    fn enables_project_scoped_mcp_only_for_matching_project_and_records_allowed_mcps() {
+        let (projects, tasks, memory, sessions, logs, _, providers, mut mcps) =
+            setup_fixture(SessionOutcome {
+                status: SessionStatus::Running,
+                exit_code: None,
+                tmux_session: Some("kleiber-mcp".into()),
+                output_summary: "Active".into(),
+                raw_lines: vec![],
+            });
+
+        projects
+            .save(
+                &Project::new(
+                    "p-other",
+                    "Other Workspace",
+                    "~/Projects/other",
+                    ProjectKind::GitRepository,
+                    ProjectPhase::Active,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        tasks
+            .save(
+                &Task::new(NewTaskInput {
+                    id: "t-other".into(),
+                    project_id: "p-other".into(),
+                    external_code: None,
+                    title: "Unrelated task".into(),
+                    description: "Should not receive project-scoped MCP".into(),
+                    status: KanbanStatus::Todo,
+                    priority: TaskPriority::Medium,
+                    complexity: TaskComplexity::Standard,
+                    verification_command: None,
+                    depends_on: vec![],
+                    blocked_by: None,
+                })
+                .unwrap(),
+            )
+            .unwrap();
+
+        let tracker_spec = McpServerSpec {
+            name: "acme-tracker".into(),
+            capabilities: vec!["tracker".into()],
+            estimated_schema_tokens: 12_000,
+            projects: vec!["p1".into()],
+            command: Some("~/.local/bin/uvx".into()),
+            args: vec!["mcp-tracker".into()],
+            env_file: Some("~/.config/kleiber/tracker.env".into()),
+        };
+        mcps.push(tracker_spec.clone());
+
+        struct CaptureMcpRunner(Mutex<Vec<(Vec<String>, Vec<McpServerSpec>)>>);
+        impl AgentRunner for CaptureMcpRunner {
+            fn provider_kind(&self) -> ProviderKind {
+                ProviderKind::ClaudeCli
+            }
+            fn build_command(&self, req: &SessionRequest) -> Result<AgentCommandSpec, String> {
+                Ok(AgentCommandSpec {
+                    program: "claude".into(),
+                    args: vec![],
+                    env: vec![],
+                    working_dir: req.working_dir.clone(),
+                    command_preview: format!("claude mcps={:?}", req.allowed_mcps),
+                })
+            }
+            fn launch_session(&self, req: &SessionRequest) -> Result<SessionOutcome, String> {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push((req.allowed_mcps.clone(), req.mcp_servers.clone()));
+                Ok(SessionOutcome {
+                    status: SessionStatus::Running,
+                    exit_code: None,
+                    tmux_session: Some(format!("kleiber-{}", req.session_id)),
+                    output_summary: "Active".into(),
+                    raw_lines: vec![],
+                })
+            }
+        }
+        struct CaptureResolver(CaptureMcpRunner);
+        impl RunnerResolver for CaptureResolver {
+            fn resolve(&self, _: &ProviderKind) -> Result<&dyn AgentRunner, String> {
+                Ok(&self.0)
+            }
+        }
+
+        let resolver = CaptureResolver(CaptureMcpRunner(Mutex::new(Vec::new())));
+        let ctx = SessionUseCaseContext {
+            projects: &projects,
+            tasks: &tasks,
+            memory: &memory,
+            sessions: &sessions,
+            logs: &logs,
+            runners: &resolver,
+            providers: &providers,
+            runtime_settings: &[],
+            mcp_catalog: &mcps,
+            rtk_enabled: false,
+            worktrees: None,
+            attachments: None,
+            permission_mode: Default::default(),
+        };
+
+        // Matching project receives the project-scoped server automatically without capability flags.
+        let matched = launch_task_session(
+            &ctx,
+            &LaunchTaskInput {
+                task_id: "t1".into(),
+                mode: ExecutionMode::Conductor,
+                required_capabilities: vec![],
+                provider_override: None,
+                initial_message: None,
+                resume: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(matched.allowed_mcps, vec!["acme-tracker"]);
+        assert_eq!(matched.estimated_mcp_tokens_saved, 38_000);
+
+        // Other project receives 0 MCPs and counts acme-tracker in token savings.
+        let other = launch_task_session(
+            &ctx,
+            &LaunchTaskInput {
+                task_id: "t-other".into(),
+                mode: ExecutionMode::Conductor,
+                required_capabilities: vec![],
+                provider_override: None,
+                initial_message: None,
+                resume: false,
+            },
+        )
+        .unwrap();
+        assert!(other.allowed_mcps.is_empty());
+        assert_eq!(other.estimated_mcp_tokens_saved, 50_000);
+
+        let captured = resolver.0 .0.lock().unwrap().clone();
+        assert_eq!(captured.len(), 2);
+        assert_eq!(captured[0].0, vec!["acme-tracker"]);
+        assert_eq!(captured[0].1, vec![tracker_spec]);
+        assert!(captured[1].0.is_empty());
+        assert!(captured[1].1.is_empty());
     }
 }

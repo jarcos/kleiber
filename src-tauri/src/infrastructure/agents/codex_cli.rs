@@ -214,6 +214,7 @@ mod tests {
             },
             context_pack_md: "# Brief".into(),
             allowed_mcps: vec![],
+            mcp_servers: vec![],
             rtk_enabled: true,
             provider_binary: None,
             provider_config_dir: None,
