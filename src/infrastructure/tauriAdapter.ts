@@ -172,6 +172,10 @@ export class TauriSystemAdapter implements SystemPort {
     await this.call<void>("cmd_delete_task", { taskId });
   }
 
+  async reorderTasks(taskId: string, toIndex: number): Promise<void> {
+    await this.call<void>("cmd_reorder_tasks", { taskId, toIndex });
+  }
+
   removeTaskAttachment(taskId: string, storedPath: string): Promise<Task> {
     return this.call<Task>("cmd_remove_task_attachment", {
       taskId,

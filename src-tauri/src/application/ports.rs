@@ -36,6 +36,18 @@ pub trait TaskRepository: Send + Sync {
     fn list_by_project(&self, project_id: &str) -> Result<Vec<Task>, String>;
     fn find_by_id(&self, id: &str) -> Result<Option<Task>, String>;
     fn save(&self, task: &Task) -> Result<(), String>;
+    /// Every task, oldest first, ignoring any manual order. Unattended picking (God Mode, the
+    /// batch orchestrator) must use this one: the manual order never decides what runs.
+    fn list_all_by_age(&self) -> Result<Vec<Task>, String> {
+        self.list_all()
+    }
+}
+
+/// Persists a manual order for the tasks of one project.
+pub trait TaskOrderRepository: Send + Sync {
+    /// Gives `ordered_ids` the positions they already own, in that order, in one transaction.
+    /// Every id must belong to `project_id`; on any failure the previous order stays intact.
+    fn reorder(&self, project_id: &str, ordered_ids: &[String]) -> Result<(), String>;
 }
 
 /// Narrow port for reading/writing MEMORY.md, detecting AGENTS.md, handoffs, and kanban.md.

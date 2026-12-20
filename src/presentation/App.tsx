@@ -78,6 +78,7 @@ import { SettingsModal } from "./SettingsModal";
 import { ResizeHandle } from "./ResizeHandle";
 import { Sidebar } from "./Sidebar";
 import { Spinner, type BusyActionKey } from "./Spinner";
+import { moveWithinGroup } from "../domain/taskOrder";
 import { TaskListPane } from "./TaskListPane";
 import { NewTaskModal, WorkspaceDrawer } from "./WorkspaceModals";
 import { GodModeView } from "./GodModeView";
@@ -530,6 +531,23 @@ export function App({ system }: AppProps) {
       system.taskAttachmentPreview(taskId, storedPath),
     [system],
   );
+
+  /** Optimistic reorder: the list moves at once; on failure the saved order comes back. */
+  async function reorderTask(taskId: string, toIndex: number) {
+    const next = moveWithinGroup(tasks, taskId, toIndex);
+    if (!next) return;
+    setTasks(next);
+    try {
+      await system.reorderTasks(taskId, toIndex);
+    } catch (err) {
+      setError(extractErrorMessage(err, "Failed to reorder tasks"));
+      try {
+        await reloadAll();
+      } catch (reloadErr) {
+        setError(extractErrorMessage(reloadErr, "Failed to reload tasks"));
+      }
+    }
+  }
 
   async function deleteTask(taskId: string) {
     await runAction(async () => {
@@ -1342,6 +1360,7 @@ export function App({ system }: AppProps) {
               onSelectTask={(id) => {
                 setActiveTaskId(id);
               }}
+              onReorderTask={reorderTask}
               onOpenNewTask={() => setNewTaskModalOpen(true)}
               onOpenWorkspaceDrawer={() => {
                 if (activeScopeProjectId) {

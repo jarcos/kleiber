@@ -148,7 +148,9 @@ pub fn set_god_mode_enabled(
 
 fn eligible_candidates(ctx: &GodModeContext<'_>) -> Result<Vec<GodModeCandidate>, String> {
     let projects = ctx.session.projects.list()?;
-    let tasks = ctx.session.tasks.list_all()?;
+    // Age order, never the manual task-list order: unattended picking stays
+    // priority → fair project spread → age.
+    let tasks = ctx.session.tasks.list_all_by_age()?;
     let excluded: HashSet<String> = ctx.settings.excluded_project_ids()?.into_iter().collect();
     Ok(GodModeEligibility::candidates(&projects, &tasks, &excluded))
 }

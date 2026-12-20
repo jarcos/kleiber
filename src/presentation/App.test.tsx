@@ -343,6 +343,7 @@ function createInMemorySystem(
       return input;
     }),
     deleteTask: vi.fn().mockResolvedValue(undefined),
+    reorderTasks: vi.fn().mockResolvedValue(undefined),
     removeTaskAttachment: vi.fn().mockImplementation(async (taskId, storedPath) => {
       const task = tasks.find((t) => t.id === taskId)!;
       task.attachments = (task.attachments ?? []).filter(
@@ -1873,6 +1874,67 @@ describe("Global keyboard shortcuts", () => {
     };
     return { system, activeTab, exit };
   }
+
+  describe("manual task order", () => {
+    const titles = () =>
+      screen
+        .getAllByRole("button", { name: /^(Alpha|Beta|Gamma)/ })
+        .map((b) => b.textContent!.match(/Alpha|Beta|Gamma/)![0]);
+
+    async function renderThree() {
+      const system = createInMemorySystem();
+      const saved = [
+        task("t1", "p1", "Alpha"),
+        task("t2", "p1", "Beta"),
+        task("t3", "p1", "Gamma"),
+      ];
+      system.listTasks = vi.fn().mockImplementation(async () => [...saved]);
+      render(<App system={system} />);
+      await screen.findByRole("button", { name: /^Alpha/ });
+      return system;
+    }
+
+    it("reorders at once with Alt+ArrowDown and saves the new position", async () => {
+      const system = await renderThree();
+      expect(titles()).toEqual(["Alpha", "Beta", "Gamma"]);
+
+      fireEvent.keyDown(screen.getByRole("button", { name: /^Alpha/ }), {
+        key: "ArrowDown",
+        altKey: true,
+      });
+
+      expect(titles()).toEqual(["Beta", "Alpha", "Gamma"]);
+      expect(system.reorderTasks).toHaveBeenCalledWith("t1", 1);
+    });
+
+    it("rolls back to the saved order and shows the error when saving fails", async () => {
+      const system = await renderThree();
+      system.reorderTasks = vi.fn().mockRejectedValue("database is locked");
+
+      fireEvent.keyDown(screen.getByRole("button", { name: /^Gamma/ }), {
+        key: "ArrowUp",
+        altKey: true,
+      });
+
+      expect(await screen.findByText(/database is locked/)).toBeInTheDocument();
+      await waitFor(() =>
+        expect(titles()).toEqual(["Alpha", "Beta", "Gamma"]),
+      );
+    });
+
+    it("still shows the original order when reloading after a failure also fails", async () => {
+      const system = await renderThree();
+      system.reorderTasks = vi.fn().mockRejectedValue("database is locked");
+      system.listTasks = vi.fn().mockRejectedValue("offline");
+
+      fireEvent.keyDown(screen.getByRole("button", { name: /^Gamma/ }), {
+        key: "ArrowUp",
+        altKey: true,
+      });
+
+      expect(await screen.findByText(/offline/)).toBeInTheDocument();
+    });
+  });
 
   it("switches project from the command palette", async () => {
     const user = userEvent.setup();

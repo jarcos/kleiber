@@ -53,7 +53,8 @@ pub fn run_autonomous_batch(
     request: &BatchRunRequest,
 ) -> Result<BatchRunReport, String> {
     let projects = ctx.projects.list()?;
-    let all_tasks = ctx.tasks.list_all()?;
+    // Age order, never the manual task-list order, decides unattended picking.
+    let all_tasks = ctx.tasks.list_all_by_age()?;
     let selected_ids: Vec<(String, String)> = BatchPolicy::select_batch_tasks(
         &projects,
         &all_tasks,

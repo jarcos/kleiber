@@ -19,6 +19,7 @@ pub mod routing;
 pub mod session;
 pub mod skills;
 pub mod task;
+pub mod task_order;
 pub mod telemetry;
 pub mod triage;
 pub mod worktree;

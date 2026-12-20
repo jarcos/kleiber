@@ -23,8 +23,8 @@ use crate::application::improvement::{
 };
 use crate::application::kanban::{
     block_task, bootstrap_project_memory, export_project_kanban, import_tasks_from_source,
-    list_tasks, migrate_project_handoffs, move_task, save_project_memory, unblock_task,
-    ImportSummary, KanbanFilter,
+    list_tasks, migrate_project_handoffs, move_task, reorder_task, save_project_memory,
+    unblock_task, ImportSummary, KanbanFilter,
 };
 use crate::application::onboarding::{
     onboard_workspace_with_progress, pick_workspace_directory, OnboardingUseCaseContext,
@@ -856,6 +856,20 @@ pub fn cmd_create_task(
     attachment_paths: Option<Vec<String>>,
 ) -> Result<Task, String> {
     state.create_task(input, &attachment_paths.unwrap_or_default())
+}
+
+#[tauri::command]
+pub fn cmd_reorder_tasks(
+    state: State<'_, AppState>,
+    task_id: String,
+    to_index: usize,
+) -> Result<(), String> {
+    reorder_task(
+        state.sqlite.as_ref(),
+        state.sqlite.as_ref(),
+        &task_id,
+        to_index,
+    )
 }
 
 #[tauri::command]

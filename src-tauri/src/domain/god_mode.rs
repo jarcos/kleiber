@@ -155,6 +155,9 @@ pub trait DecisionEngine: Send + Sync {
 }
 
 /// Deterministic v1 engine: priority, then fair spread across projects, then age.
+///
+/// The manual task-list order (`domain::task_order`) is deliberately NOT an input: unattended
+/// picking never depends on how the operator arranged the list.
 /// Provider and model choice is delegated to the existing [`RoutingPolicy`].
 pub struct DeterministicDecisionEngine;
 

@@ -81,6 +81,8 @@ export interface SystemPort {
   listTasks(filter: KanbanFilter): Promise<Task[]>;
   createTask(input: NewTaskInput, attachmentPaths?: string[]): Promise<Task>;
   deleteTask(taskId: string): Promise<void>;
+  /** Moves a task to `toIndex` among the tasks of its project that share its status. */
+  reorderTasks(taskId: string, toIndex: number): Promise<void>;
   removeTaskAttachment(taskId: string, storedPath: string): Promise<Task>;
   previewImageSources(paths: string[]): Promise<ImageSourcePreview[]>;
   taskAttachmentPreview(taskId: string, storedPath: string): Promise<string>;

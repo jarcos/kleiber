@@ -276,6 +276,7 @@ pub fn run() {
             interfaces::commands::cmd_list_tasks,
             interfaces::commands::cmd_create_task,
             interfaces::commands::cmd_delete_task,
+            interfaces::commands::cmd_reorder_tasks,
             interfaces::commands::cmd_remove_task_attachment,
             interfaces::commands::cmd_preview_image_sources,
             interfaces::commands::cmd_task_attachment_preview,

@@ -3,10 +3,12 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use crate::application::ports::{
-    MemoryStore, ProjectRepository, TaskImporter, TaskRepository, WorkspaceInspector,
+    MemoryStore, ProjectRepository, TaskImporter, TaskOrderRepository, TaskRepository,
+    WorkspaceInspector,
 };
 use crate::domain::memory::{render_kanban_markdown, MemoryDocument};
 use crate::domain::task::{KanbanStatus, NewTaskInput, Task, TaskPriority};
+use crate::domain::task_order::move_task as move_in_order;
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct KanbanFilter {
@@ -237,6 +239,30 @@ pub fn bootstrap_project_memory(
     let doc = MemoryDocument::bootstrap_template(&project, &tasks, &snapshot);
     store.save_memory(project.relative_path(), &doc.content)?;
     Ok(doc)
+}
+
+/// Moves a task to `to_index` among the tasks of its project that share its status. Positions are
+/// saved atomically, so a failure leaves the previous order untouched.
+pub fn reorder_task(
+    task_repo: &dyn TaskRepository,
+    order_repo: &dyn TaskOrderRepository,
+    task_id: &str,
+    to_index: usize,
+) -> Result<(), String> {
+    let task = task_repo
+        .find_by_id(task_id)?
+        .ok_or_else(|| format!("task '{task_id}' does not exist"))?;
+    let group: Vec<String> = task_repo
+        .list_by_project(task.project_id())?
+        .iter()
+        .filter(|t| t.status() == task.status())
+        .map(|t| t.id().to_string())
+        .collect();
+    let reordered = move_in_order(&group, task_id, to_index).map_err(|e| e.to_string())?;
+    if reordered != group {
+        order_repo.reorder(task.project_id(), &reordered)?;
+    }
+    Ok(())
 }
 
 pub fn export_project_kanban(
@@ -663,5 +689,112 @@ mod tests {
             false
         )
         .is_err());
+    }
+    struct FakeOrder {
+        calls: Mutex<Vec<(String, Vec<String>)>>,
+        fail: bool,
+    }
+    impl TaskOrderRepository for FakeOrder {
+        fn reorder(&self, project_id: &str, ordered_ids: &[String]) -> Result<(), String> {
+            if self.fail {
+                return Err("disk full".into());
+            }
+            self.calls
+                .lock()
+                .unwrap()
+                .push((project_id.into(), ordered_ids.to_vec()));
+            Ok(())
+        }
+    }
+
+    fn board_task(id: &str, project_id: &str, status: KanbanStatus) -> Task {
+        Task::new(NewTaskInput {
+            id: id.into(),
+            project_id: project_id.into(),
+            external_code: None,
+            title: id.into(),
+            description: String::new(),
+            status,
+            priority: TaskPriority::Medium,
+            complexity: TaskComplexity::Light,
+            verification_command: None,
+            depends_on: vec![],
+            blocked_by: None,
+        })
+        .unwrap()
+    }
+
+    fn board() -> FakeTaskRepo {
+        FakeTaskRepo(Mutex::new(vec![
+            board_task("t1", "p1", KanbanStatus::Todo),
+            board_task("d1", "p1", KanbanStatus::Done),
+            board_task("t2", "p1", KanbanStatus::Todo),
+            board_task("o1", "p2", KanbanStatus::Todo),
+            board_task("t3", "p1", KanbanStatus::Todo),
+        ]))
+    }
+
+    #[test]
+    fn reorder_task_moves_within_the_status_group_of_its_project() {
+        let tasks = board();
+        let order = FakeOrder {
+            calls: Mutex::new(vec![]),
+            fail: false,
+        };
+
+        reorder_task(&tasks, &order, "t3", 0).unwrap();
+
+        assert_eq!(
+            *order.calls.lock().unwrap(),
+            vec![(
+                "p1".to_string(),
+                vec!["t3".to_string(), "t1".into(), "t2".into()]
+            )]
+        );
+    }
+
+    #[test]
+    fn reorder_task_skips_the_write_when_nothing_moves() {
+        let tasks = board();
+        let order = FakeOrder {
+            calls: Mutex::new(vec![]),
+            fail: false,
+        };
+
+        reorder_task(&tasks, &order, "t2", 1).unwrap();
+
+        assert!(order.calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn reorder_task_rejects_unknown_tasks_and_out_of_range_targets() {
+        let tasks = board();
+        let order = FakeOrder {
+            calls: Mutex::new(vec![]),
+            fail: false,
+        };
+
+        assert!(reorder_task(&tasks, &order, "ghost", 0)
+            .unwrap_err()
+            .contains("does not exist"));
+        // "d1" is the only Done task of p1: index 1 does not exist in its group.
+        assert!(reorder_task(&tasks, &order, "d1", 1)
+            .unwrap_err()
+            .contains("out of range"));
+        assert!(order.calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn reorder_task_surfaces_a_persistence_failure() {
+        let tasks = board();
+        let order = FakeOrder {
+            calls: Mutex::new(vec![]),
+            fail: true,
+        };
+
+        assert_eq!(
+            reorder_task(&tasks, &order, "t3", 0).unwrap_err(),
+            "disk full"
+        );
     }
 }

@@ -88,6 +88,7 @@ describe("TauriSystemAdapter", () => {
       provider_override: null,
     });
     await adapter.moveTask("t1", "in_progress");
+    await adapter.reorderTasks("t1", 2);
     await adapter.blockTask("t1", "Decision");
     await adapter.unblockTask("t1");
     await adapter.importTasks("p1", "~/f.json", "features_json");
@@ -177,6 +178,7 @@ describe("TauriSystemAdapter", () => {
       "cmd_create_task",
       "cmd_triage_task_turn",
       "cmd_move_task",
+      "cmd_reorder_tasks",
       "cmd_block_task",
       "cmd_unblock_task",
       "cmd_import_tasks",

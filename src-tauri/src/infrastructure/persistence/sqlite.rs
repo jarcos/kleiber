@@ -6,7 +6,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::application::ports::{
     GodModeSettingsRepository, InputRequestRepository, ProjectRepository, QuotaRepository,
-    SessionRepository, TaskDeleter, TaskRepository, TelemetryRepository,
+    SessionRepository, TaskDeleter, TaskOrderRepository, TaskRepository, TelemetryRepository,
 };
 use crate::domain::attachment::TaskAttachment;
 use crate::domain::god_mode::{InputRequest, NeedsInputKind};
@@ -15,6 +15,7 @@ use crate::domain::quota::QuotaState;
 use crate::domain::routing::{ModelEffort, ProviderKind, TaskComplexity};
 use crate::domain::session::{ExecutionMode, SessionRecord, SessionStatus};
 use crate::domain::task::{KanbanStatus, NewTaskInput, Task, TaskPriority};
+use crate::domain::task_order::{assign_positions, next_position};
 use crate::domain::telemetry::{
     ImprovementProposal, ProposalKind, ProposalStatus, TelemetryRecord,
 };
@@ -231,6 +232,25 @@ impl SqliteRepository {
             "ALTER TABLE sessions ADD COLUMN worktree_path TEXT",
         ] {
             let _ = conn.execute(migration, []);
+        }
+
+        // Manual task order. Existing rows get their current display order (per project, by
+        // insertion) exactly once: the backfill only runs when the column was just added.
+        if conn
+            .execute(
+                "ALTER TABLE tasks ADD COLUMN position INTEGER NOT NULL DEFAULT 0",
+                [],
+            )
+            .is_ok()
+        {
+            conn.execute(
+                "UPDATE tasks SET position = (
+                     SELECT COUNT(*) FROM tasks other
+                     WHERE other.project_id = tasks.project_id AND other.rowid < tasks.rowid
+                 )",
+                [],
+            )
+            .map_err(|e| format!("SQLite task order backfill failed: {e}"))?;
         }
 
         Ok(Self {
@@ -503,7 +523,7 @@ impl TaskRepository for SqliteRepository {
     fn list_all(&self) -> Result<Vec<Task>, String> {
         let conn = self.conn.lock().unwrap();
         let rows: Vec<RawTaskRow> = conn
-            .prepare(&format!("{SELECT_TASKS} ORDER BY rowid"))
+            .prepare(&format!("{SELECT_TASKS} ORDER BY position, rowid"))
             .and_then(|mut s| s.query_map([], Self::read_task_row)?.collect())
             .map_err(|e| e.to_string())?;
         rows.into_iter().map(|r| Self::to_task(&conn, r)).collect()
@@ -511,10 +531,19 @@ impl TaskRepository for SqliteRepository {
 
     fn list_by_project(&self, project_id: &str) -> Result<Vec<Task>, String> {
         let conn = self.conn.lock().unwrap();
-        let query = format!("{SELECT_TASKS} WHERE project_id = ?1 ORDER BY rowid");
+        let query = format!("{SELECT_TASKS} WHERE project_id = ?1 ORDER BY position, rowid");
         let rows: Vec<RawTaskRow> = conn
             .prepare(&query)
             .and_then(|mut s| s.query_map([project_id], Self::read_task_row)?.collect())
+            .map_err(|e| e.to_string())?;
+        rows.into_iter().map(|r| Self::to_task(&conn, r)).collect()
+    }
+
+    fn list_all_by_age(&self) -> Result<Vec<Task>, String> {
+        let conn = self.conn.lock().unwrap();
+        let rows: Vec<RawTaskRow> = conn
+            .prepare(&format!("{SELECT_TASKS} ORDER BY rowid"))
+            .and_then(|mut s| s.query_map([], Self::read_task_row)?.collect())
             .map_err(|e| e.to_string())?;
         rows.into_iter().map(|r| Self::to_task(&conn, r)).collect()
     }
@@ -537,11 +566,20 @@ impl TaskRepository for SqliteRepository {
         let depends_json = serde_json::to_string(task.depends_on()).map_err(|e| e.to_string())?;
 
         let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        // A brand-new task goes to the end of its project; an update keeps its place.
+        let max_position: Option<i64> = tx
+            .query_row(
+                "SELECT MAX(position) FROM tasks WHERE project_id = ?1",
+                [task.project_id()],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
         tx.execute(
             "INSERT INTO tasks (
                  id, project_id, external_code, title, description, status,
-                 priority, complexity, verification_command, depends_on_json, blocked_by
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                 priority, complexity, verification_command, depends_on_json, blocked_by,
+                 position
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
              ON CONFLICT(id) DO UPDATE SET
                  project_id = excluded.project_id,
                  external_code = excluded.external_code,
@@ -565,6 +603,7 @@ impl TaskRepository for SqliteRepository {
                 task.verification_command(),
                 depends_json,
                 task.blocked_by(),
+                next_position(max_position),
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -587,6 +626,43 @@ impl TaskRepository for SqliteRepository {
                     attachment.size_bytes as i64,
                     attachment.stored_path,
                 ],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())
+    }
+}
+
+impl TaskOrderRepository for SqliteRepository {
+    fn reorder(&self, project_id: &str, ordered_ids: &[String]) -> Result<(), String> {
+        let conn = self.conn.lock().unwrap();
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+
+        let mut positions = Vec::with_capacity(ordered_ids.len());
+        for id in ordered_ids {
+            let owned: Option<(String, i64)> = tx
+                .query_row(
+                    "SELECT project_id, position FROM tasks WHERE id = ?1",
+                    [id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            match owned {
+                Some((owner, position)) if owner == project_id => positions.push(position),
+                Some(_) => return Err(format!("task '{id}' does not belong to '{project_id}'")),
+                None => return Err(format!("task '{id}' does not exist")),
+            }
+        }
+        let distinct: std::collections::HashSet<&String> = ordered_ids.iter().collect();
+        if distinct.len() != ordered_ids.len() {
+            return Err("a task appears twice in the new order".to_string());
+        }
+
+        for (id, position) in assign_positions(&positions, ordered_ids) {
+            tx.execute(
+                "UPDATE tasks SET position = ?1 WHERE id = ?2",
+                params![position, id],
             )
             .map_err(|e| e.to_string())?;
         }
@@ -1365,5 +1441,231 @@ mod tests {
         let migrated = SessionRepository::find_by_id(&repo, "s1").unwrap().unwrap();
         assert_eq!(migrated.worktree_path, None);
         let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    fn ordered_task(id: &str, project_id: &str, status: KanbanStatus) -> Task {
+        Task::new(NewTaskInput {
+            id: id.into(),
+            project_id: project_id.into(),
+            external_code: None,
+            title: id.into(),
+            description: String::new(),
+            status,
+            priority: TaskPriority::Medium,
+            complexity: TaskComplexity::Light,
+            verification_command: None,
+            depends_on: vec![],
+            blocked_by: None,
+        })
+        .unwrap()
+    }
+
+    fn repo_with_two_projects() -> SqliteRepository {
+        let repo = SqliteRepository::in_memory().unwrap();
+        for id in ["p1", "p2"] {
+            let project = Project::new(
+                id,
+                id,
+                format!("~/Projects/{id}"),
+                ProjectKind::GitRepository,
+                ProjectPhase::Active,
+            )
+            .unwrap();
+            ProjectRepository::save(&repo, &project).unwrap();
+        }
+        repo
+    }
+
+    fn ids_of(tasks: Vec<Task>) -> Vec<String> {
+        tasks.iter().map(|t| t.id().to_string()).collect()
+    }
+
+    fn strings(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn new_tasks_are_appended_and_reordering_persists_per_project() {
+        let repo = repo_with_two_projects();
+        for (id, project) in [("a", "p1"), ("b", "p1"), ("x", "p2"), ("c", "p1")] {
+            TaskRepository::save(&repo, &ordered_task(id, project, KanbanStatus::Todo)).unwrap();
+        }
+        assert_eq!(
+            ids_of(TaskRepository::list_by_project(&repo, "p1").unwrap()),
+            strings(&["a", "b", "c"])
+        );
+
+        TaskOrderRepository::reorder(&repo, "p1", &strings(&["c", "a", "b"])).unwrap();
+
+        assert_eq!(
+            ids_of(TaskRepository::list_by_project(&repo, "p1").unwrap()),
+            strings(&["c", "a", "b"])
+        );
+        assert_eq!(
+            ids_of(TaskRepository::list_by_project(&repo, "p2").unwrap()),
+            strings(&["x"])
+        );
+        // Updating a task keeps its manual place; a new one still lands last.
+        let mut a = TaskRepository::find_by_id(&repo, "a").unwrap().unwrap();
+        a.block("Needs input").unwrap();
+        TaskRepository::save(&repo, &a).unwrap();
+        TaskRepository::save(&repo, &ordered_task("d", "p1", KanbanStatus::Todo)).unwrap();
+        assert_eq!(
+            ids_of(TaskRepository::list_by_project(&repo, "p1").unwrap()),
+            strings(&["c", "a", "b", "d"])
+        );
+    }
+
+    #[test]
+    fn reordering_a_subgroup_leaves_the_other_tasks_where_they_were() {
+        let repo = repo_with_two_projects();
+        for (id, status) in [
+            ("t1", KanbanStatus::Todo),
+            ("d1", KanbanStatus::Done),
+            ("t2", KanbanStatus::Todo),
+            ("d2", KanbanStatus::Done),
+            ("t3", KanbanStatus::Todo),
+        ] {
+            TaskRepository::save(&repo, &ordered_task(id, "p1", status)).unwrap();
+        }
+
+        TaskOrderRepository::reorder(&repo, "p1", &strings(&["t3", "t1", "t2"])).unwrap();
+
+        assert_eq!(
+            ids_of(TaskRepository::list_by_project(&repo, "p1").unwrap()),
+            strings(&["t3", "d1", "t1", "d2", "t2"])
+        );
+    }
+
+    #[test]
+    fn deleting_a_task_leaves_a_gap_that_does_not_break_ordering() {
+        let repo = repo_with_two_projects();
+        for id in ["a", "b", "c", "d"] {
+            TaskRepository::save(&repo, &ordered_task(id, "p1", KanbanStatus::Todo)).unwrap();
+        }
+        TaskDeleter::delete(&repo, "b").unwrap();
+        TaskOrderRepository::reorder(&repo, "p1", &strings(&["d", "a", "c"])).unwrap();
+        TaskRepository::save(&repo, &ordered_task("e", "p1", KanbanStatus::Todo)).unwrap();
+
+        assert_eq!(
+            ids_of(TaskRepository::list_by_project(&repo, "p1").unwrap()),
+            strings(&["d", "a", "c", "e"])
+        );
+    }
+
+    #[test]
+    fn a_failed_reorder_keeps_the_previous_order() {
+        let repo = repo_with_two_projects();
+        for (id, project) in [("a", "p1"), ("b", "p1"), ("x", "p2")] {
+            TaskRepository::save(&repo, &ordered_task(id, project, KanbanStatus::Todo)).unwrap();
+        }
+
+        let unknown = TaskOrderRepository::reorder(&repo, "p1", &strings(&["b", "ghost"]));
+        assert!(unknown.unwrap_err().contains("ghost"));
+        let foreign = TaskOrderRepository::reorder(&repo, "p1", &strings(&["b", "x"]));
+        assert!(foreign.unwrap_err().contains("x"));
+        let repeated = TaskOrderRepository::reorder(&repo, "p1", &strings(&["b", "b"]));
+        assert!(repeated.is_err());
+
+        assert_eq!(
+            ids_of(TaskRepository::list_by_project(&repo, "p1").unwrap()),
+            strings(&["a", "b"])
+        );
+    }
+
+    #[test]
+    fn a_mid_transaction_failure_rolls_back_every_position() {
+        let repo = repo_with_two_projects();
+        for id in ["a", "b", "c"] {
+            TaskRepository::save(&repo, &ordered_task(id, "p1", KanbanStatus::Todo)).unwrap();
+        }
+        // The second update violates a trigger, after the first one already ran.
+        repo.conn
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER block_b BEFORE UPDATE OF position ON tasks
+                 WHEN NEW.id = 'b' BEGIN SELECT RAISE(ABORT, 'blocked'); END;",
+            )
+            .unwrap();
+
+        let result = TaskOrderRepository::reorder(&repo, "p1", &strings(&["c", "b", "a"]));
+
+        assert!(result.unwrap_err().contains("blocked"));
+        assert_eq!(
+            ids_of(TaskRepository::list_by_project(&repo, "p1").unwrap()),
+            strings(&["a", "b", "c"])
+        );
+    }
+
+    #[test]
+    fn age_order_ignores_the_manual_order() {
+        let repo = repo_with_two_projects();
+        for id in ["old", "mid", "new"] {
+            TaskRepository::save(&repo, &ordered_task(id, "p1", KanbanStatus::Todo)).unwrap();
+        }
+        TaskOrderRepository::reorder(&repo, "p1", &strings(&["new", "old", "mid"])).unwrap();
+
+        assert_eq!(
+            ids_of(TaskRepository::list_all(&repo).unwrap()),
+            strings(&["new", "old", "mid"])
+        );
+        assert_eq!(
+            ids_of(TaskRepository::list_all_by_age(&repo).unwrap()),
+            strings(&["old", "mid", "new"])
+        );
+    }
+
+    #[test]
+    fn migrating_a_legacy_database_backfills_positions_in_display_order() {
+        let dir = std::env::temp_dir().join(format!("kleiber-sqlite-pos-{}", std::process::id()));
+        let path = dir.join("legacy.db");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        {
+            let legacy = Connection::open(&path).unwrap();
+            legacy
+                .execute_batch(
+                    "CREATE TABLE projects (
+                         id TEXT PRIMARY KEY, name TEXT NOT NULL, relative_path TEXT NOT NULL,
+                         kind TEXT NOT NULL, phase TEXT NOT NULL
+                     );
+                     CREATE TABLE tasks (
+                         id TEXT PRIMARY KEY, project_id TEXT NOT NULL, external_code TEXT,
+                         title TEXT NOT NULL, description TEXT NOT NULL, status TEXT NOT NULL,
+                         priority TEXT NOT NULL, complexity TEXT NOT NULL,
+                         verification_command TEXT, depends_on_json TEXT NOT NULL,
+                         blocked_by TEXT
+                     );
+                     INSERT INTO projects VALUES ('p1','p1','~/p1','git_repository','active');
+                     INSERT INTO projects VALUES ('p2','p2','~/p2','git_repository','active');
+                     INSERT INTO tasks VALUES ('a','p1',NULL,'a','','todo','medium','light',NULL,'[]',NULL);
+                     INSERT INTO tasks VALUES ('x','p2',NULL,'x','','todo','medium','light',NULL,'[]',NULL);
+                     INSERT INTO tasks VALUES ('b','p1',NULL,'b','','todo','medium','light',NULL,'[]',NULL);
+                     INSERT INTO tasks VALUES ('c','p1',NULL,'c','','todo','medium','light',NULL,'[]',NULL);",
+                )
+                .unwrap();
+        }
+
+        let repo = SqliteRepository::open_file(&path).unwrap();
+        assert_eq!(
+            ids_of(TaskRepository::list_by_project(&repo, "p1").unwrap()),
+            strings(&["a", "b", "c"])
+        );
+        TaskOrderRepository::reorder(&repo, "p1", &strings(&["c", "a", "b"])).unwrap();
+        drop(repo);
+
+        // A second start must not backfill again over the manual order.
+        let reopened = SqliteRepository::open_file(&path).unwrap();
+        assert_eq!(
+            ids_of(TaskRepository::list_by_project(&reopened, "p1").unwrap()),
+            strings(&["c", "a", "b"])
+        );
+        TaskRepository::save(&reopened, &ordered_task("d", "p1", KanbanStatus::Todo)).unwrap();
+        assert_eq!(
+            ids_of(TaskRepository::list_by_project(&reopened, "p1").unwrap()),
+            strings(&["c", "a", "b", "d"])
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }
