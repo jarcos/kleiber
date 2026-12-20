@@ -29,6 +29,31 @@ pub fn tmux_session_name(session_id: &str) -> String {
     format!("kleiber-{clean}")
 }
 
+/// Longest pane command passed to tmux inline; longer ones go through a launch script.
+const MAX_INLINE_PANE_COMMAND: usize = 8_000;
+
+/// Writes `command` to a private, single-use script that deletes itself when the pane starts.
+fn write_launch_script(tmux_name: &str, command: &str) -> std::io::Result<std::path::PathBuf> {
+    use std::io::Write;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+
+    let dir = std::env::temp_dir().join("kleiber-launch");
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)?;
+    let path = dir.join(format!("{tmux_name}.sh"));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&path)?;
+    // The shell keeps reading the open file after it is unlinked.
+    write!(file, "rm -f -- \"$0\"\nexec {command}\n")?;
+    Ok(path)
+}
+
 /// Wraps an agent command specification inside a detached `tmux new-session` command.
 pub fn wrap_in_tmux_command(
     session_id: &str,
@@ -44,11 +69,17 @@ pub fn wrap_in_tmux_command(
         shell_cmd.push(shell_quote(arg));
     }
     // `/bin/sh` keeps the guard independent of the user's `default-shell` (fish, csh, ...).
-    let joined = format!(
+    let mut joined = format!(
         "/bin/sh -c {} kleiber {}",
         shell_quote(UTF8_PANE_GUARD),
         shell_cmd.join(" ")
     );
+    // tmux refuses commands near 16 KB ("command too long"), which a long brief reaches.
+    if joined.len() > MAX_INLINE_PANE_COMMAND {
+        if let Ok(script) = write_launch_script(&name, &joined) {
+            joined = format!("/bin/sh {}", shell_quote(&script.display().to_string()));
+        }
+    }
 
     let expanded_dir = expand_user_path(&inner.working_dir).display().to_string();
     let args = vec![
@@ -519,6 +550,75 @@ mod tests {
         let _ = std::fs::remove_file(&report);
         tmux(&["kill-server".to_string()]);
         Some(seen)
+    }
+
+    #[test]
+    fn launches_briefs_too_long_for_a_tmux_command_through_a_self_deleting_script() {
+        use std::process::Command;
+        use std::time::Duration;
+
+        if Command::new("tmux").arg("-V").output().is_err() {
+            return;
+        }
+        let socket = format!("kleiber-long-{}", std::process::id());
+        let report = std::env::temp_dir().join(&socket);
+        let _ = std::fs::remove_file(&report);
+        let brief = format!(
+            "# Brief with 'quotes' and \"$HOME\" ñ\n{}",
+            "x".repeat(40_000)
+        );
+        let inner = AgentCommandSpec {
+            program: "sh".into(),
+            args: vec![
+                "-c".into(),
+                "printf '%s' \"$1\" > \"$2.tmp\"; mv \"$2.tmp\" \"$2\"".into(),
+                "sh".into(),
+                brief.clone(),
+                report.display().to_string(),
+            ],
+            env: vec![],
+            working_dir: std::env::temp_dir().display().to_string(),
+            command_preview: "sh".into(),
+        };
+        let (name, wrapped) = wrap_in_tmux_command(&socket, &inner);
+        let total: usize = wrapped.args.iter().map(String::len).sum();
+        assert!(total < MAX_INLINE_PANE_COMMAND, "{total} bytes reach tmux");
+        let script = std::env::temp_dir()
+            .join("kleiber-launch")
+            .join(format!("{name}.sh"));
+        assert!(script.exists());
+
+        let tmux = |args: &[String]| {
+            Command::new("tmux")
+                .args(["-L", socket.as_str(), "-f", "/dev/null"])
+                .args(args)
+                .status()
+                .expect("run tmux")
+        };
+        assert!(tmux(&wrapped.args).success());
+        for _ in 0..100 {
+            if report.exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        let seen = std::fs::read_to_string(&report).expect("pane received the brief");
+        let _ = std::fs::remove_file(&report);
+        tmux(&["kill-server".to_string()]);
+        assert_eq!(seen, brief);
+        assert!(!script.exists(), "the launch script removes itself");
+
+        // Short commands stay inline and leave no script behind.
+        let short = AgentCommandSpec {
+            args: vec!["--model".into(), "sonnet".into()],
+            ..inner
+        };
+        let (short_name, inline) = wrap_in_tmux_command("short-one", &short);
+        assert!(inline.args.iter().any(|a| a.contains("--model")));
+        assert!(!std::env::temp_dir()
+            .join("kleiber-launch")
+            .join(format!("{short_name}.sh"))
+            .exists());
     }
 
     #[test]
