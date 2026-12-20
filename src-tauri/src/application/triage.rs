@@ -73,7 +73,7 @@ fn select_scoping_recommendation(
             .ok_or_else(|| format!("provider '{pid}' is not enabled"))?;
         if !runner.supports(&profile.kind) {
             return Err(format!(
-                "{} cannot scope tasks yet: its adapter is not available in this version of Kleiber. Pick Claude Code or Antigravity for this task.",
+                "{} cannot scope tasks yet: its adapter is not available in this version of Kleiber. Pick Claude Code, Antigravity or Codex CLI for this task.",
                 profile.display_name
             ));
         }
@@ -94,7 +94,7 @@ fn select_scoping_recommendation(
         .collect();
     if capable.iter().all(|p| !p.enabled) {
         return Err(
-            "No enabled provider can scope tasks yet. Enable Claude Code or Antigravity in Settings → Providers."
+            "No enabled provider can scope tasks yet. Enable Claude Code, Antigravity or Codex CLI in Settings → Providers."
                 .to_string(),
         );
     }
@@ -618,7 +618,10 @@ mod tests {
 
         let err = run_triage_turn(&ctx, &scoping_request(None)).unwrap_err();
 
-        assert!(err.contains("Claude Code or Antigravity"), "{err}");
+        assert!(
+            err.contains("Claude Code, Antigravity or Codex CLI"),
+            "{err}"
+        );
     }
 
     /// In-memory image store: `files` are the picked sources, `stored` what was copied.

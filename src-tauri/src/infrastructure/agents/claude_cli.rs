@@ -1,17 +1,20 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::application::ports::{AgentCommandSpec, AgentRunner, SessionOutcome, SessionRequest};
 use crate::domain::permission::TerminalPermissionMode;
 use crate::domain::routing::{ModelEffort, ProviderKind};
-use crate::domain::session::{ExecutionMode, SessionStatus};
+use crate::domain::session::ExecutionMode;
 use crate::infrastructure::agents::executor::{
     format_command_preview, ProcessExecutor, SystemProcessExecutor,
 };
+use crate::infrastructure::agents::launch::launch_spec;
 use crate::infrastructure::agents::process_registry::SESSION_ID_ENV;
-use crate::infrastructure::agents::tmux::wrap_in_tmux_command;
 use crate::infrastructure::config::expand_user_path;
+
+/// Longest project folder name Claude Code writes verbatim.
+const MAX_PREDICTABLE_PROJECT_DIR: usize = 200;
 
 /// Reference adapter for Claude Code CLI with isolated `CLAUDE_CONFIG_DIR`
 /// and strict zero-bloat `--strict-mcp-config`.
@@ -43,6 +46,19 @@ impl ClaudeCliAdapter {
             TerminalPermissionMode::Auto => &["--permission-mode", "auto"],
             TerminalPermissionMode::Skip => &["--dangerously-skip-permissions"],
         }
+    }
+
+    /// Folder where Claude Code keeps the transcripts of `working_dir`: every character
+    /// other than an ASCII letter or digit becomes `-` (`/a/.b` → `-a--b`).
+    fn transcripts_dir(config_dir: &Path, working_dir: &Path) -> Option<PathBuf> {
+        let encoded: String = working_dir
+            .to_string_lossy()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        // Very long paths get a hashed name Kleiber cannot predict.
+        (encoded.len() <= MAX_PREDICTABLE_PROJECT_DIR)
+            .then(|| config_dir.join("projects").join(encoded))
     }
 
     fn write_ephemeral_mcp_config(&self, session_id: &str) -> Result<PathBuf, String> {
@@ -152,57 +168,30 @@ impl AgentRunner for ClaudeCliAdapter {
         })
     }
 
+    fn has_saved_conversation(&self, working_dir: &str, config_dir: Option<&str>) -> bool {
+        let config_dir = match config_dir {
+            Some(dir) => expand_user_path(dir),
+            None => match dirs::home_dir() {
+                Some(home) => home.join(".claude"),
+                None => return true,
+            },
+        };
+        let workspace = expand_user_path(working_dir);
+        // Claude records the physical path (macOS `/tmp` is `/private/tmp`).
+        let workspace = fs::canonicalize(&workspace).unwrap_or(workspace);
+        let Some(dir) = Self::transcripts_dir(&config_dir, &workspace) else {
+            return true;
+        };
+        fs::read_dir(dir).is_ok_and(|entries| {
+            entries
+                .flatten()
+                .any(|entry| entry.path().extension().is_some_and(|ext| ext == "jsonl"))
+        })
+    }
+
     fn launch_session(&self, request: &SessionRequest) -> Result<SessionOutcome, String> {
         let base_spec = self.build_command(request)?;
-        match request.mode {
-            ExecutionMode::Conductor => {
-                let (tmux_name, wrapped) = wrap_in_tmux_command(&request.session_id, &base_spec);
-                let out = self.executor.execute(&wrapped)?;
-                if out.exit_code == 0 {
-                    Ok(SessionOutcome {
-                        status: SessionStatus::Running,
-                        exit_code: None,
-                        tmux_session: Some(tmux_name.clone()),
-                        output_summary: format!("Conductor session active in tmux '{tmux_name}'."),
-                        raw_lines: vec![format!("Started tmux session {tmux_name}")],
-                    })
-                } else {
-                    Ok(SessionOutcome {
-                        status: SessionStatus::Failed,
-                        exit_code: Some(out.exit_code),
-                        tmux_session: None,
-                        output_summary: out.stderr.trim().to_string(),
-                        raw_lines: vec![out.stderr],
-                    })
-                }
-            }
-            ExecutionMode::Orchestrator => {
-                let out = self.executor.execute(&base_spec)?;
-                let mut raw_lines: Vec<String> = out
-                    .stdout
-                    .lines()
-                    .chain(out.stderr.lines())
-                    .map(|l| l.to_string())
-                    .filter(|l| !l.trim().is_empty())
-                    .collect();
-                if raw_lines.is_empty() {
-                    raw_lines.push("(no output)".to_string());
-                }
-                let summary = raw_lines.last().cloned().unwrap_or_default();
-                let status = if out.exit_code == 0 {
-                    SessionStatus::Completed
-                } else {
-                    SessionStatus::Failed
-                };
-                Ok(SessionOutcome {
-                    status,
-                    exit_code: Some(out.exit_code),
-                    tmux_session: None,
-                    output_summary: summary,
-                    raw_lines,
-                })
-            }
-        }
+        launch_spec(self.executor.as_ref(), request, &base_spec)
     }
 }
 
@@ -211,6 +200,7 @@ mod tests {
     use super::*;
     use crate::domain::permission::TerminalPermissionMode;
     use crate::domain::routing::ModelRecommendation;
+    use crate::domain::session::SessionStatus;
     use crate::infrastructure::agents::executor::ProcessOutput;
 
     struct StubExec {
@@ -363,6 +353,42 @@ mod tests {
             )
         );
         assert!(!spec.command_preview.contains("KLEIBER_SESSION_ID"));
+    }
+
+    #[test]
+    fn finds_saved_conversations_only_in_the_transcripts_folder_of_the_workspace() {
+        let root = fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("kleiber-claude-history-{}", std::process::id()));
+        let config = root.join("profile");
+        let with_history = root.join("work.tree").join("t1");
+        let without_history = root.join("work.tree").join("t2");
+        fs::create_dir_all(&with_history).unwrap();
+        fs::create_dir_all(&without_history).unwrap();
+        let encoded: String = with_history
+            .to_string_lossy()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        assert!(encoded.contains("work-tree-t1"));
+        let transcripts = config.join("projects").join(&encoded);
+        fs::create_dir_all(&transcripts).unwrap();
+        fs::write(transcripts.join("notes.txt"), "not a transcript").unwrap();
+
+        let adapter = ClaudeCliAdapter::new(root.join("mcp"));
+        let profile = config.to_str();
+        let has = |dir: &Path| adapter.has_saved_conversation(dir.to_str().unwrap(), profile);
+        assert!(!has(&with_history));
+
+        fs::write(transcripts.join("abc.jsonl"), "{}").unwrap();
+        assert!(has(&with_history));
+        assert!(!has(&without_history));
+
+        // A path too long to predict its folder is given the benefit of the doubt.
+        let long = with_history.join("x".repeat(MAX_PREDICTABLE_PROJECT_DIR));
+        assert!(has(&long));
+
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

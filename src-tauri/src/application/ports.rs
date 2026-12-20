@@ -131,6 +131,12 @@ pub trait AgentRunner: Send + Sync {
     fn provider_kind(&self) -> ProviderKind;
     fn build_command(&self, request: &SessionRequest) -> Result<AgentCommandSpec, String>;
     fn launch_session(&self, request: &SessionRequest) -> Result<SessionOutcome, String>;
+
+    /// Whether the CLI has a saved conversation that a resume can reopen in `working_dir`
+    /// (with the provider's profile directory, if any). Adapters that cannot tell assume yes.
+    fn has_saved_conversation(&self, _working_dir: &str, _config_dir: Option<&str>) -> bool {
+        true
+    }
 }
 
 /// Extensible registry resolving the concrete adapter for a given ProviderKind.

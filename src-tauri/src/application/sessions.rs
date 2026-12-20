@@ -112,7 +112,7 @@ fn select_providers_pool(
             .ok_or_else(|| format!("provider '{id}' is not configured or enabled"))?;
         if !runners.supports(&found.kind) {
             return Err(format!(
-                "{} has no launch adapter in this version of Kleiber, so it cannot start sessions yet. Pick Claude Code or Antigravity for this task.",
+                "{} has no launch adapter in this version of Kleiber, so it cannot start sessions yet. Pick Claude Code, Antigravity or Codex CLI for this task.",
                 found.display_name
             ));
         }
@@ -126,7 +126,7 @@ fn select_providers_pool(
         .collect();
     if launchable.iter().all(|p| !p.enabled) {
         return Err(
-            "No enabled provider can launch sessions yet. Enable Claude Code or Antigravity in Settings → Providers."
+            "No enabled provider can launch sessions yet. Enable Claude Code, Antigravity or Codex CLI in Settings → Providers."
                 .to_string(),
         );
     }
@@ -185,7 +185,8 @@ pub fn prepare_task_launch(
             let pool = select_providers_pool(ctx.providers, ctx.runners, picked)?;
             let routed =
                 RoutingPolicy::recommend(task.complexity(), &pool).map_err(|e| e.to_string())?;
-            (routed, resume && previous_provider.is_none())
+            // Nothing to reopen: no earlier session, or its provider is gone or not picked.
+            (routed, false)
         }
     };
 
@@ -399,7 +400,15 @@ pub fn launch_with_handoff(
     let session_id = next_unique_session_id(&existing, &plan.task_id, started_at);
     let log_path = ctx.logs.log_path_for(&session_id);
 
-    let action_verb = if plan.resume { "Resuming" } else { "Launching" };
+    let runner = ctx.runners.resolve(&plan.recommendation.provider_kind)?;
+    let (provider_binary, provider_config_dir) =
+        runtime_for(ctx.runtime_settings, &plan.recommendation.provider_id);
+    // `--continue` with nothing saved exits at once and leaves a dead terminal: start fresh.
+    let resume =
+        plan.resume && runner.has_saved_conversation(&working_dir, provider_config_dir.as_deref());
+    let resume_fell_back = plan.resume && !resume;
+
+    let action_verb = if resume { "Resuming" } else { "Launching" };
     ctx.logs.append(
         &session_id,
         &SessionLogEntry {
@@ -418,6 +427,20 @@ pub fn launch_with_handoff(
         },
     )?;
 
+    if resume_fell_back {
+        ctx.logs.append(
+            &session_id,
+            &SessionLogEntry {
+                timestamp_unix: started_at,
+                stream: "system".to_string(),
+                message: format!(
+                    "No saved conversation for {} in this workspace; starting a fresh session instead.",
+                    plan.recommendation.provider_name
+                ),
+            },
+        )?;
+    }
+
     if let Some(notice) = isolation_notice {
         ctx.logs.append(
             &session_id,
@@ -429,9 +452,6 @@ pub fn launch_with_handoff(
         )?;
     }
 
-    let runner = ctx.runners.resolve(&plan.recommendation.provider_kind)?;
-    let (provider_binary, provider_config_dir) =
-        runtime_for(ctx.runtime_settings, &plan.recommendation.provider_id);
     let resume_message = input
         .initial_message
         .as_deref()
@@ -458,9 +478,14 @@ pub fn launch_with_handoff(
         rtk_enabled: plan.rtk_enabled,
         provider_binary,
         provider_config_dir,
-        resume: plan.resume,
+        resume,
         resume_message,
         permission_mode: ctx.permission_mode,
+    };
+    let command_preview = if resume_fell_back {
+        runner.build_command(&request)?.command_preview
+    } else {
+        plan.command_preview
     };
 
     let mut record = SessionRecord {
@@ -479,7 +504,7 @@ pub fn launch_with_handoff(
         rtk_enabled: plan.rtk_enabled,
         log_path,
         tmux_session: None,
-        command_preview: plan.command_preview,
+        command_preview,
         started_at_unix: started_at,
         finished_at_unix: None,
         exit_code: None,
@@ -564,12 +589,38 @@ pub fn reconcile_live_sessions(
                         "Previous tmux session ended. Start a new fresh-context session when ready."
                             .to_string();
                     repo.save(session)?;
+                } else if liveness.is_tmux_pane_dead(tmux_name) {
+                    // `remain-on-exit` keeps the session after the agent quits: close the record
+                    // so the task can start again, and say why the agent stopped.
+                    let last_words = liveness
+                        .capture_tmux_pane(tmux_name)
+                        .ok()
+                        .and_then(|pane| last_agent_line(&pane));
+                    session.status = SessionStatus::Completed;
+                    session.finished_at_unix = Some(now);
+                    session.output_summary = match last_words {
+                        Some(line) => format!(
+                            "The agent exited: {}. Start a new session when ready.",
+                            line.trim_end_matches('.')
+                        ),
+                        None => "The agent exited. Start a new session when ready.".to_string(),
+                    };
+                    repo.save(session)?;
                 }
             }
         }
     }
     sessions.sort_by_key(|a| std::cmp::Reverse(a.started_at_unix));
     Ok(sessions)
+}
+
+/// Last line the agent printed in a pane, skipping tmux's own `Pane is dead` banner.
+fn last_agent_line(pane: &str) -> Option<String> {
+    pane.lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with("Pane is dead"))
+        .map(str::to_string)
 }
 
 pub fn read_session_logs(
@@ -1219,7 +1270,10 @@ mod tests {
         };
         input.provider_override = None;
         let err = prepare_task_launch(&ctx, &input).unwrap_err();
-        assert!(err.contains("Claude Code or Antigravity"), "{err}");
+        assert!(
+            err.contains("Claude Code, Antigravity or Codex CLI"),
+            "{err}"
+        );
     }
 
     #[test]
@@ -1809,7 +1863,125 @@ mod tests {
     }
 
     #[test]
-    fn resumes_previous_session_reusing_its_provider_and_setting_resume_flag() {
+    fn reconciling_closes_sessions_whose_agent_exited_inside_a_kept_tmux_pane() {
+        let (projects, tasks, memory, sessions, logs, resolver, providers, mcps) =
+            setup_fixture(SessionOutcome {
+                status: SessionStatus::Running,
+                exit_code: None,
+                tmux_session: Some("kleiber-t1".into()),
+                output_summary: String::new(),
+                raw_lines: vec![],
+            });
+        let ctx = SessionUseCaseContext {
+            projects: &projects,
+            tasks: &tasks,
+            memory: &memory,
+            sessions: &sessions,
+            logs: &logs,
+            runners: &resolver,
+            providers: &providers,
+            runtime_settings: &[],
+            mcp_catalog: &mcps,
+            rtk_enabled: false,
+            worktrees: None,
+            attachments: None,
+            permission_mode: Default::default(),
+        };
+        let input = LaunchTaskInput {
+            task_id: "t1".into(),
+            mode: ExecutionMode::Conductor,
+            required_capabilities: vec![],
+            provider_override: None,
+            initial_message: None,
+            resume: false,
+        };
+        launch_task_session(&ctx, &input).unwrap();
+
+        // `remain-on-exit` keeps the tmux session alive after the agent CLI quits.
+        struct DeadPane;
+        impl SessionLivenessProbe for DeadPane {
+            fn is_tmux_session_alive(&self, _: &str) -> bool {
+                true
+            }
+            fn is_tmux_pane_dead(&self, _: &str) -> bool {
+                true
+            }
+            fn capture_tmux_pane(&self, _: &str) -> Result<String, String> {
+                Ok("No conversation found to continue\n\n\nPane is dead (status 1, Sat Dec 19 15:33:11 2026)\n".into())
+            }
+        }
+        let reconciled = reconcile_live_sessions(&sessions, &DeadPane, Some("p1")).unwrap();
+        assert_eq!(reconciled[0].status, SessionStatus::Completed);
+        assert!(reconciled[0].finished_at_unix.is_some());
+        assert_eq!(
+            reconciled[0].output_summary,
+            "The agent exited: No conversation found to continue. Start a new session when ready."
+        );
+        // The task can be started again instead of staying stuck on a dead terminal.
+        assert!(launch_task_session(&ctx, &input).is_ok());
+
+        // A live pane is left alone.
+        struct LivePane;
+        impl SessionLivenessProbe for LivePane {
+            fn is_tmux_session_alive(&self, _: &str) -> bool {
+                true
+            }
+        }
+        let after = reconcile_live_sessions(&sessions, &LivePane, Some("p1")).unwrap();
+        let statuses: Vec<SessionStatus> = after.iter().map(|s| s.status).collect();
+        assert_eq!(statuses.len(), 2);
+        assert!(statuses.contains(&SessionStatus::Running));
+        assert!(statuses.contains(&SessionStatus::Completed));
+    }
+
+    #[test]
+    fn resume_without_any_previous_session_starts_fresh() {
+        let (projects, tasks, memory, sessions, logs, resolver, providers, mcps) =
+            setup_fixture(SessionOutcome {
+                status: SessionStatus::Running,
+                exit_code: None,
+                tmux_session: Some("kleiber-t1".into()),
+                output_summary: String::new(),
+                raw_lines: vec![],
+            });
+        let ctx = SessionUseCaseContext {
+            projects: &projects,
+            tasks: &tasks,
+            memory: &memory,
+            sessions: &sessions,
+            logs: &logs,
+            runners: &resolver,
+            providers: &providers,
+            runtime_settings: &[],
+            mcp_catalog: &mcps,
+            rtk_enabled: false,
+            worktrees: None,
+            attachments: None,
+            permission_mode: Default::default(),
+        };
+        let plan = prepare_task_launch(
+            &ctx,
+            &LaunchTaskInput {
+                task_id: "t1".into(),
+                mode: ExecutionMode::Conductor,
+                required_capabilities: vec![],
+                provider_override: None,
+                initial_message: None,
+                resume: true,
+            },
+        )
+        .unwrap();
+        assert!(!plan.resume);
+    }
+
+    type ResumeRun = (
+        SessionRecord,
+        Vec<(bool, Option<String>)>,
+        Vec<SessionLogEntry>,
+    );
+
+    /// Resumes t1 after a finished Claude session; `saved_conversation` is what the CLI reports.
+    fn resume_after_claude_session(saved_conversation: bool) -> ResumeRun {
         let (projects, tasks, memory, sessions, logs, _resolver, providers, mcps) =
             setup_fixture(SessionOutcome {
                 status: SessionStatus::Running,
@@ -1846,10 +2018,14 @@ mod tests {
             })
             .unwrap();
 
-        struct RecordingRunner(Mutex<Vec<(bool, Option<String>)>>);
+        struct RecordingRunner(Mutex<Vec<(bool, Option<String>)>>, bool);
         impl AgentRunner for RecordingRunner {
             fn provider_kind(&self) -> ProviderKind {
                 ProviderKind::ClaudeCli
+            }
+            fn has_saved_conversation(&self, working_dir: &str, _: Option<&str>) -> bool {
+                assert_eq!(working_dir, "~/Projects/kleiber");
+                self.1
             }
             fn build_command(&self, req: &SessionRequest) -> Result<AgentCommandSpec, String> {
                 Ok(AgentCommandSpec {
@@ -1889,7 +2065,8 @@ mod tests {
             }
         }
 
-        let resolver = RecordingResolver(RecordingRunner(Mutex::new(Vec::new())));
+        let resolver =
+            RecordingResolver(RecordingRunner(Mutex::new(Vec::new()), saved_conversation));
         let ctx = SessionUseCaseContext {
             projects: &projects,
             tasks: &tasks,
@@ -1919,13 +2096,39 @@ mod tests {
         )
         .unwrap();
 
+        let launches = resolver.0 .0.lock().unwrap().clone();
+        let entries = logs.read_recent(&resumed.id, 10).unwrap();
+        (resumed, launches, entries)
+    }
+
+    #[test]
+    fn resumes_previous_session_reusing_its_provider_and_setting_resume_flag() {
+        let (resumed, launches, entries) = resume_after_claude_session(true);
         assert_eq!(resumed.provider_id, "claude-personal");
         assert!(resumed.command_preview.contains("--continue"));
         assert_eq!(
-            *resolver.0 .0.lock().unwrap(),
+            launches,
             vec![(true, Some("Continue where we stopped".to_string()))]
         );
-        let entries = logs.read_recent(&resumed.id, 10).unwrap();
         assert!(entries[0].message.starts_with("Resuming "));
+    }
+
+    #[test]
+    fn resume_starts_a_fresh_session_when_the_cli_has_no_saved_conversation() {
+        let (resumed, launches, entries) = resume_after_claude_session(false);
+        // Same provider, but a fresh conversation instead of a `--continue` that exits at once.
+        assert_eq!(resumed.provider_id, "claude-personal");
+        assert!(!resumed.command_preview.contains("--continue"));
+        assert_eq!(
+            launches,
+            vec![(false, Some("Continue where we stopped".to_string()))]
+        );
+        assert!(entries[0].message.starts_with("Launching "));
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.message.contains("No saved conversation")),
+            "{entries:?}"
+        );
     }
 }

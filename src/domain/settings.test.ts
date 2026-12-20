@@ -30,7 +30,7 @@ describe("settings pure domain helpers", () => {
     );
     expect(created.profile.kind).toBe("codex_cli");
     expect(created.profile.enabled).toBe(true);
-    expect(created.profile.models.deep).toBe("gpt-5-pro");
+    expect(created.profile.models.deep).toBe("gpt-6.3-astra");
     expect(created.runtime.binary).toBe("codex");
     expect(created.runtime.config_dir).toBeNull();
   });

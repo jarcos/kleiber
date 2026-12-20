@@ -5,11 +5,12 @@ use crate::application::ports::{AgentRunner, RunnerResolver};
 use crate::domain::routing::ProviderKind;
 use crate::infrastructure::agents::agy_cli::AgyCliAdapter;
 use crate::infrastructure::agents::claude_cli::ClaudeCliAdapter;
+use crate::infrastructure::agents::codex_cli::CodexCliAdapter;
 use crate::infrastructure::agents::executor::{ProcessExecutor, SystemProcessExecutor};
 
 /// Extensible provider registry wiring concrete adapters behind `RunnerResolver`.
-/// Ships Claude Code and Antigravity as reference adapters; additional adapters
-/// (Codex, OpenRouter, OpenCode, ACP) plug in here without touching domain/application.
+/// Ships Claude Code, Antigravity and Codex CLI adapters; additional adapters
+/// (OpenRouter, OpenCode, ACP) plug in here without touching domain/application.
 pub struct AgentRunnerRegistry {
     runners: Vec<Box<dyn AgentRunner>>,
 }
@@ -27,7 +28,8 @@ impl AgentRunnerRegistry {
                     executor.clone(),
                     temp_mcp_dir,
                 )),
-                Box::new(AgyCliAdapter::with_executor(executor)),
+                Box::new(AgyCliAdapter::with_executor(executor.clone())),
+                Box::new(CodexCliAdapter::with_executor(executor)),
             ],
         }
     }
@@ -41,7 +43,7 @@ impl RunnerResolver for AgentRunnerRegistry {
             .map(|r| r.as_ref())
             .ok_or_else(|| {
                 format!(
-                    "No launch adapter is registered for provider kind '{kind:?}' in this version of Kleiber. Use a Claude Code or Antigravity provider instead."
+                    "No launch adapter is registered for provider kind '{kind:?}' in this version of Kleiber. Use a Claude Code, Antigravity or Codex CLI provider instead."
                 )
             })
     }
@@ -68,12 +70,17 @@ mod tests {
                 .provider_kind(),
             ProviderKind::AgyCli
         );
-        let err = registry.resolve(&ProviderKind::CodexCli).err().unwrap();
-        assert!(
-            err.contains("CodexCli") && err.contains("Claude Code"),
-            "{err}"
+        assert_eq!(
+            registry
+                .resolve(&ProviderKind::CodexCli)
+                .unwrap()
+                .provider_kind(),
+            ProviderKind::CodexCli
         );
-        assert!(!registry.supports(&ProviderKind::CodexCli));
+        let err = registry.resolve(&ProviderKind::Acp).err().unwrap();
+        assert!(err.contains("Acp") && err.contains("Codex CLI"), "{err}");
+        assert!(registry.supports(&ProviderKind::CodexCli));
+        assert!(!registry.supports(&ProviderKind::CustomCli));
         assert!(registry.supports(&ProviderKind::ClaudeCli));
         assert!(registry.resolve(&ProviderKind::Acp).is_err());
     }

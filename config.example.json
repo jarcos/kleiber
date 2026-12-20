@@ -43,9 +43,9 @@
       "enabled": false,
       "available_quota_pct": 100,
       "models": {
-        "light": "gpt-5-mini",
-        "standard": "gpt-5",
-        "deep": "gpt-5-pro"
+        "light": "gpt-6-luna",
+        "standard": "gpt-6.2-sol",
+        "deep": "gpt-6.3-astra"
       }
     },
     {

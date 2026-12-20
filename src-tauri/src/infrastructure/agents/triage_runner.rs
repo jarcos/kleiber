@@ -92,6 +92,40 @@ impl CliTriageRunner {
                     command_preview,
                 })
             }
+            ProviderKind::CodexCli => {
+                let program = binary.unwrap_or("codex").to_string();
+                let mut env = Vec::new();
+                if let Some(dir) = config_dir {
+                    env.push((
+                        "CODEX_HOME".to_string(),
+                        expand_user_path(dir).display().to_string(),
+                    ));
+                }
+                // Scoping only reads: read-only sandbox, no MCPs, nothing saved to resume.
+                let args = vec![
+                    "exec".to_string(),
+                    "--sandbox".to_string(),
+                    "read-only".to_string(),
+                    "--skip-git-repo-check".to_string(),
+                    "--ephemeral".to_string(),
+                    "-m".to_string(),
+                    recommendation.model.clone(),
+                    "-c".to_string(),
+                    "model_reasoning_effort=\"low\"".to_string(),
+                    "-c".to_string(),
+                    "mcp_servers={}".to_string(),
+                    "--".to_string(),
+                    prompt.to_string(),
+                ];
+                let command_preview = format_command_preview(&env, &program, &args);
+                Ok(AgentCommandSpec {
+                    program,
+                    args,
+                    env,
+                    working_dir: working_dir.to_string(),
+                    command_preview,
+                })
+            }
             _ => Err(format!(
                 "provider kind '{:?}' does not yet have a CLI triage runner",
                 recommendation.provider_kind
@@ -102,7 +136,10 @@ impl CliTriageRunner {
 
 impl TriageRunner for CliTriageRunner {
     fn supports(&self, kind: &ProviderKind) -> bool {
-        matches!(kind, ProviderKind::ClaudeCli | ProviderKind::AgyCli)
+        matches!(
+            kind,
+            ProviderKind::ClaudeCli | ProviderKind::AgyCli | ProviderKind::CodexCli
+        )
     }
 
     fn run_scoping_prompt(
@@ -185,7 +222,28 @@ mod tests {
 
         assert!(ok_runner.supports(&ProviderKind::ClaudeCli));
         assert!(ok_runner.supports(&ProviderKind::AgyCli));
-        assert!(!ok_runner.supports(&ProviderKind::CodexCli));
+        assert!(ok_runner.supports(&ProviderKind::CodexCli));
+        assert!(!ok_runner.supports(&ProviderKind::Acp));
+
+        let codex_rec = ModelRecommendation {
+            provider_id: "codex".into(),
+            provider_name: "Codex CLI".into(),
+            provider_kind: ProviderKind::CodexCli,
+            model: "gpt-test".into(),
+            effort: ModelEffort::Low,
+            reason: "Light".into(),
+        };
+        let spec = ok_runner
+            .build_spec(".", &codex_rec, None, Some("/tmp/codex-home"), "Scope")
+            .unwrap();
+        assert_eq!(spec.program, "codex");
+        assert_eq!(&spec.args[..3], ["exec", "--sandbox", "read-only"]);
+        assert_eq!(spec.args.last().map(String::as_str), Some("Scope"));
+        assert_eq!(spec.env[0].0, "CODEX_HOME");
+        assert!(ok_runner
+            .run_scoping_prompt(".", &codex_rec, Some("codex"), None, "Scope")
+            .unwrap()
+            .contains("Signed DMG"));
 
         let unsupported = ModelRecommendation {
             provider_kind: ProviderKind::Acp,

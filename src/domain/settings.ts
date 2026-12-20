@@ -107,7 +107,12 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     label: "Codex CLI (ChatGPT Plus / Pro)",
     defaultBinary: "codex",
     defaultConfigDir: null,
-    models: { light: "gpt-5-mini", standard: "gpt-5", deep: "gpt-5-pro" },
+    // Models a ChatGPT sign-in accepts (`codex debug models`); edit in Settings when they change.
+    models: {
+      light: "gpt-6-luna",
+      standard: "gpt-6.2-sol",
+      deep: "gpt-6.3-astra",
+    },
   },
   {
     kind: "open_ai_compatible_api",

@@ -3,12 +3,12 @@ use std::sync::Arc;
 use crate::application::ports::{AgentCommandSpec, AgentRunner, SessionOutcome, SessionRequest};
 use crate::domain::permission::TerminalPermissionMode;
 use crate::domain::routing::ProviderKind;
-use crate::domain::session::{ExecutionMode, SessionStatus};
+use crate::domain::session::ExecutionMode;
 use crate::infrastructure::agents::executor::{
     format_command_preview, ProcessExecutor, SystemProcessExecutor,
 };
+use crate::infrastructure::agents::launch::launch_spec;
 use crate::infrastructure::agents::process_registry::SESSION_ID_ENV;
-use crate::infrastructure::agents::tmux::wrap_in_tmux_command;
 
 /// Reference adapter for Google Antigravity CLI (`agy`).
 pub struct AgyCliAdapter {
@@ -110,55 +110,7 @@ impl AgentRunner for AgyCliAdapter {
 
     fn launch_session(&self, request: &SessionRequest) -> Result<SessionOutcome, String> {
         let base_spec = self.build_command(request)?;
-        match request.mode {
-            ExecutionMode::Conductor => {
-                let (tmux_name, wrapped) = wrap_in_tmux_command(&request.session_id, &base_spec);
-                let out = self.executor.execute(&wrapped)?;
-                if out.exit_code == 0 {
-                    Ok(SessionOutcome {
-                        status: SessionStatus::Running,
-                        exit_code: None,
-                        tmux_session: Some(tmux_name.clone()),
-                        output_summary: format!("Conductor session active in tmux '{tmux_name}'."),
-                        raw_lines: vec![format!("Started tmux session {tmux_name}")],
-                    })
-                } else {
-                    Ok(SessionOutcome {
-                        status: SessionStatus::Failed,
-                        exit_code: Some(out.exit_code),
-                        tmux_session: None,
-                        output_summary: out.stderr.trim().to_string(),
-                        raw_lines: vec![out.stderr],
-                    })
-                }
-            }
-            ExecutionMode::Orchestrator => {
-                let out = self.executor.execute(&base_spec)?;
-                let mut raw_lines: Vec<String> = out
-                    .stdout
-                    .lines()
-                    .chain(out.stderr.lines())
-                    .map(|l| l.to_string())
-                    .filter(|l| !l.trim().is_empty())
-                    .collect();
-                if raw_lines.is_empty() {
-                    raw_lines.push("(no output)".to_string());
-                }
-                let summary = raw_lines.last().cloned().unwrap_or_default();
-                let status = if out.exit_code == 0 {
-                    SessionStatus::Completed
-                } else {
-                    SessionStatus::Failed
-                };
-                Ok(SessionOutcome {
-                    status,
-                    exit_code: Some(out.exit_code),
-                    tmux_session: None,
-                    output_summary: summary,
-                    raw_lines,
-                })
-            }
-        }
+        launch_spec(self.executor.as_ref(), request, &base_spec)
     }
 }
 
@@ -167,6 +119,7 @@ mod tests {
     use super::*;
     use crate::domain::permission::TerminalPermissionMode;
     use crate::domain::routing::{ModelEffort, ModelRecommendation};
+    use crate::domain::session::SessionStatus;
     use crate::infrastructure::agents::executor::ProcessOutput;
 
     struct StubExec {

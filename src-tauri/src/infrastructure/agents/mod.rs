@@ -1,6 +1,8 @@
 pub mod agy_cli;
 pub mod claude_cli;
+pub mod codex_cli;
 pub mod executor;
+pub mod launch;
 pub mod process_registry;
 pub mod pty;
 pub mod quota_probe;

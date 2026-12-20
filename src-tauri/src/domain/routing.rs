@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::domain::quota::QuotaBalancer;
+
 /// Adapter family for any coding agent CLI, API, or ACP-compatible provider.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -129,9 +131,12 @@ impl RoutingPolicy {
         complexity: TaskComplexity,
         providers: &[ProviderProfile],
     ) -> Result<ModelRecommendation, RoutingError> {
+        // A provider whose remaining quota cannot cover the task's estimated cost would stop
+        // halfway (e.g. 1% of a weekly window left), so it is skipped.
+        let needed = QuotaBalancer::estimated_weekly_cost_pct(complexity).max(1);
         let selected = providers
             .iter()
-            .filter(|p| p.enabled && p.available_quota_pct > 0)
+            .filter(|p| p.enabled && p.available_quota_pct >= needed)
             .max_by_key(|p| p.available_quota_pct)
             .ok_or(RoutingError::NoQuotaAvailable)?;
 
@@ -164,6 +169,25 @@ mod tests {
         let pinned = RoutingPolicy::pin(TaskComplexity::Deep, &profile);
         assert_eq!(pinned.provider_id, "claude-personal");
         assert_eq!(pinned.model, "opus");
+    }
+
+    #[test]
+    fn skips_providers_whose_remaining_quota_cannot_cover_the_task() {
+        let mut profiles = ProviderProfile::default_reference_profiles();
+        profiles[0].available_quota_pct = 1;
+        profiles[1].available_quota_pct = 0;
+        assert_eq!(
+            RoutingPolicy::recommend(TaskComplexity::Standard, &profiles),
+            Err(RoutingError::NoQuotaAvailable)
+        );
+        let light = RoutingPolicy::recommend(TaskComplexity::Light, &profiles).unwrap();
+        assert_eq!(light.provider_id, profiles[0].id);
+
+        profiles[1].available_quota_pct = 5;
+        let deep_pick = RoutingPolicy::recommend(TaskComplexity::Deep, &profiles);
+        assert_eq!(deep_pick, Err(RoutingError::NoQuotaAvailable));
+        let standard = RoutingPolicy::recommend(TaskComplexity::Standard, &profiles).unwrap();
+        assert_eq!(standard.provider_id, profiles[1].id);
     }
 
     #[test]
