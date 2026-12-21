@@ -159,6 +159,13 @@ fn live_profiles(ctx: &GodModeContext<'_>) -> Result<Vec<ProviderProfile>, Strin
     profiles_with_live_quotas(ctx.quotas, ctx.session.providers)
 }
 
+fn launchable_live_profiles(ctx: &GodModeContext<'_>) -> Result<Vec<ProviderProfile>, String> {
+    Ok(live_profiles(ctx)?
+        .into_iter()
+        .filter(|p| ctx.session.runners.supports(&p.kind))
+        .collect())
+}
+
 /// One scheduler tick: asks the decision engine for launches until the global limit, the
 /// per-project rule, the queue or quota stops it. Returns the launches to dispatch.
 pub fn plan_god_mode_tick(
@@ -169,7 +176,7 @@ pub fn plan_god_mode_tick(
         return Ok(Vec::new());
     }
     let candidates = eligible_candidates(ctx)?;
-    let providers = live_profiles(ctx)?;
+    let providers = launchable_live_profiles(ctx)?;
     let running: Vec<RunningSlot> = ctx
         .session
         .sessions
@@ -381,7 +388,7 @@ fn run_task_attempts(
             AttemptDecision::SwitchProvider => {
                 tried_providers.insert(provider_id.clone());
                 set_provider_quota(ctx.quotas, ctx.session.providers, &provider_id, 0, None)?;
-                let pool: Vec<ProviderProfile> = live_profiles(ctx)?
+                let pool: Vec<ProviderProfile> = launchable_live_profiles(ctx)?
                     .into_iter()
                     .filter(|p| !tried_providers.contains(&p.id))
                     .collect();
@@ -1099,8 +1106,13 @@ mod tests {
     }
     struct FakeResolver(Arc<FakeRunner>);
     impl RunnerResolver for FakeResolver {
-        fn resolve(&self, _: &ProviderKind) -> Result<&dyn AgentRunner, String> {
-            Ok(self.0.as_ref())
+        fn resolve(&self, kind: &ProviderKind) -> Result<&dyn AgentRunner, String> {
+            match kind {
+                ProviderKind::ClaudeCli | ProviderKind::AgyCli | ProviderKind::CodexCli => {
+                    Ok(self.0.as_ref())
+                }
+                other => Err(format!("no launch adapter for {other:?}")),
+            }
         }
     }
 
@@ -1683,5 +1695,95 @@ mod tests {
         };
         assert!(run_god_mode_task(&ctx, &state, &missing).is_err());
         assert!(world.logs.audit_kinds().contains(&"Outcome".to_string()));
+    }
+
+    #[test]
+    fn skips_unsupported_providers_in_tick_planning_and_switch_provider_failover() {
+        use crate::domain::routing::ModelTiers;
+
+        let mut world = World::new(
+            vec![
+                new_task("a1", "pa", TaskPriority::High),
+                new_task("b1", "pb", TaskPriority::Medium),
+                new_task("c1", "pc", TaskPriority::Low),
+            ],
+            vec![
+                rate_limited(),
+                completed(&["finished on supported alternate"]),
+                rate_limited(),
+            ],
+            FakeGate::scripted(vec![Some(GateVerdict::Passed)]),
+        );
+        // Supported providers have lower quota than enabled unsupported providers.
+        world.providers[0].available_quota_pct = 60; // antigravity (AgyCli)
+        world.providers[1].available_quota_pct = 80; // claude-personal (ClaudeCli)
+        world.providers.push(ProviderProfile {
+            id: "openrouter".into(),
+            display_name: "OpenRouter".into(),
+            kind: ProviderKind::OpenAiCompatibleApi,
+            enabled: true,
+            available_quota_pct: 100,
+            models: ModelTiers {
+                light: "or-light".into(),
+                standard: "or-std".into(),
+                deep: "or-deep".into(),
+            },
+        });
+        world.providers.push(ProviderProfile {
+            id: "acp-agent".into(),
+            display_name: "ACP Agent".into(),
+            kind: ProviderKind::Acp,
+            enabled: true,
+            available_quota_pct: 100,
+            models: ModelTiers {
+                light: "acp-l".into(),
+                standard: "acp-s".into(),
+                deep: "acp-d".into(),
+            },
+        });
+
+        let ctx = world.ctx();
+        let state = Mutex::new({
+            let mut s = GodModeState::new(1);
+            s.turn_on();
+            s
+        });
+
+        // 1. plan_god_mode_tick ignores 100%-quota unsupported providers and picks claude-personal (80%).
+        let launches = plan_god_mode_tick(&ctx, &state).unwrap();
+        assert_eq!(launches.len(), 1);
+        assert_eq!(launches[0].recommendation.provider_id, "claude-personal");
+
+        // 2. Rate limit on claude-personal triggers SwitchProvider, which skips unsupported providers
+        //    and fails over to antigravity (60%) to complete the task.
+        let report = run_god_mode_task(&ctx, &state, &launches[0]).unwrap();
+        assert_eq!(report.outcome, GodModeTaskOutcome::Done);
+        let tried: Vec<String> = world
+            .runner
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|r| r.recommendation.provider_id.clone())
+            .collect();
+        assert_eq!(tried, vec!["claude-personal", "antigravity"]);
+
+        // 3. On the next task, antigravity hits rate_limited(); SwitchProvider sees no supported
+        //    providers left (even though openrouter & acp-agent have 100%) and escalates cleanly,
+        //    after which plan_god_mode_tick pauses for QuotaExhausted.
+        let second = plan_god_mode_tick(&ctx, &state).unwrap();
+        assert_eq!(second[0].recommendation.provider_id, "antigravity");
+        let exhausted_report = run_god_mode_task(&ctx, &state, &second[0]).unwrap();
+        assert_eq!(exhausted_report.outcome, GodModeTaskOutcome::NeedsInput);
+        assert_eq!(
+            world.inputs.list_input_requests().unwrap()[0].kind,
+            NeedsInputKind::ProvidersExhausted
+        );
+
+        assert!(plan_god_mode_tick(&ctx, &state).unwrap().is_empty());
+        assert_eq!(
+            state.lock().unwrap().snapshot().status,
+            GodModeStatus::PausedForQuota
+        );
     }
 }

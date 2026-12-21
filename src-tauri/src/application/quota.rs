@@ -227,11 +227,20 @@ pub fn failover_session(
     let live_profiles = QuotaBalancer::apply_to_profiles(ctx.providers, &quotas);
     let others: Vec<ProviderProfile> = live_profiles
         .iter()
-        .filter(|p| p.id != old_session.provider_id)
+        .filter(|p| p.id != old_session.provider_id && ctx.runners.supports(&p.kind))
+        .cloned()
+        .collect();
+    let supported_quotas: Vec<QuotaState> = quotas
+        .iter()
+        .filter(|q| {
+            ctx.providers
+                .iter()
+                .any(|p| p.id == q.provider_id && ctx.runners.supports(&p.kind))
+        })
         .cloned()
         .collect();
     let alternate = RoutingPolicy::recommend(task.complexity(), &others)
-        .map_err(|_| no_alternative_message(&quotas, now_unix()))?;
+        .map_err(|_| no_alternative_message(&supported_quotas, now_unix()))?;
 
     let entries = ctx.logs.read_recent(session_id, HANDOFF_LOG_ENTRIES)?;
     let terminal_output = previous_output(sources, &old_session, &entries);
@@ -264,8 +273,8 @@ pub fn failover_session(
         .memory
         .save_handoff_md(project.id(), &filename, &handoff_md)?;
 
-    // Mark exhausted provider's 5h window at 0% (preserving weekly remaining) and close session.
-    set_provider_quota(quota_repo, ctx.providers, &old_session.provider_id, 0, None)?;
+    // Temporarily close the previous Running session so task concurrency allows spawning the
+    // replacement; quota is zeroed only after the replacement session actually starts.
     if old_session.status == SessionStatus::Running {
         let mut closed = old_session.clone();
         closed.status = SessionStatus::RateLimited;
@@ -307,6 +316,9 @@ pub fn failover_session(
             ));
         }
     };
+
+    // Mark exhausted provider's 5h window at 0% (preserving weekly remaining) now that failover started.
+    set_provider_quota(quota_repo, ctx.providers, &old_session.provider_id, 0, None)?;
 
     ctx.logs.append(
         &new_session.id,
@@ -508,7 +520,8 @@ mod tests {
         fn resolve(&self, kind: &ProviderKind) -> Result<&dyn AgentRunner, String> {
             match kind {
                 ProviderKind::ClaudeCli => Ok(&self.claude),
-                _ => Ok(&self.agy),
+                ProviderKind::AgyCli => Ok(&self.agy),
+                other => Err(format!("no launch adapter for {other:?}")),
             }
         }
     }
@@ -807,5 +820,269 @@ mod tests {
             tasks.find_by_id("t2").unwrap().unwrap().status(),
             KanbanStatus::InProgress
         );
+    }
+
+    #[test]
+    fn failover_skips_enabled_providers_where_runner_supports_is_false() {
+        use crate::domain::routing::ModelTiers;
+
+        let mut profiles = ProviderProfile::default_reference_profiles();
+        profiles[1].available_quota_pct = 70; // claude-personal (supported)
+        profiles.push(ProviderProfile {
+            id: "openrouter".into(),
+            display_name: "OpenRouter".into(),
+            kind: ProviderKind::OpenAiCompatibleApi,
+            enabled: true,
+            available_quota_pct: 100, // higher quota, but unsupported by RunnerResolver
+            models: ModelTiers {
+                light: "m-light".into(),
+                standard: "m-std".into(),
+                deep: "m-deep".into(),
+            },
+        });
+
+        let quota_repo = FakeQuotaRepo(Mutex::new(HashMap::new()));
+        set_provider_quota(&quota_repo, &profiles, "antigravity", 55, Some(80)).unwrap();
+
+        let project = Project::new(
+            "p1",
+            "Kleiber",
+            "~/Projects/kleiber",
+            ProjectKind::GitRepository,
+            ProjectPhase::Prioritized,
+        )
+        .unwrap();
+        let task = Task::new(NewTaskInput {
+            id: "t1".into(),
+            project_id: "p1".into(),
+            external_code: None,
+            title: "Skip unsupported provider".into(),
+            description: String::new(),
+            status: KanbanStatus::InProgress,
+            priority: TaskPriority::High,
+            complexity: TaskComplexity::Standard,
+            verification_command: None,
+            depends_on: vec![],
+            blocked_by: None,
+        })
+        .unwrap();
+        let old_session = SessionRecord {
+            id: "s-old".into(),
+            project_id: "p1".into(),
+            task_id: "t1".into(),
+            provider_id: "antigravity".into(),
+            provider_name: "Antigravity (Google AI Pro)".into(),
+            provider_kind: ProviderKind::AgyCli,
+            model: "gemini-4-carbon-medium".into(),
+            effort: ModelEffort::Medium,
+            mode: ExecutionMode::Conductor,
+            status: SessionStatus::Running,
+            allowed_mcps: vec![],
+            estimated_mcp_tokens_saved: 0,
+            rtk_enabled: true,
+            log_path: "s-old.jsonl".into(),
+            tmux_session: Some("kleiber-s-old".into()),
+            command_preview: "agy".into(),
+            started_at_unix: 100,
+            finished_at_unix: None,
+            exit_code: None,
+            output_summary: "Quota hit".into(),
+            worktree_path: None,
+        };
+
+        let projects = FakeProjects(vec![project]);
+        let tasks = FakeTasks(Mutex::new(vec![task]));
+        let sessions = FakeSessions(Mutex::new(vec![old_session.clone()]));
+        let resolver = FakeResolver {
+            claude: FakeRunner(ProviderKind::ClaudeCli),
+            agy: FakeRunner(ProviderKind::AgyCli),
+        };
+        let mcps = ZeroBloatMcpSelector::default_catalog();
+        let ctx = SessionUseCaseContext {
+            projects: &projects,
+            tasks: &tasks,
+            memory: &FakeMemory,
+            sessions: &sessions,
+            logs: &FakeLogs,
+            runners: &resolver,
+            providers: &profiles,
+            runtime_settings: &[],
+            mcp_catalog: &mcps,
+            rtk_enabled: true,
+            worktrees: None,
+            attachments: None,
+            permission_mode: Default::default(),
+        };
+        let sources = HandoffSources {
+            liveness: &FakeHost,
+            repository: &FakeHost,
+        };
+
+        let res = failover_session(&ctx, &quota_repo, &sources, "s-old").unwrap();
+        assert_eq!(res.new_session.provider_id, "claude-personal");
+
+        // When every supported alternate is out of quota, failover refuses cleanly without
+        // touching the active session or zeroing its 5h quota, even if OpenRouter is at 100%.
+        let quota_exhausted = FakeQuotaRepo(Mutex::new(HashMap::new()));
+        set_provider_quota(&quota_exhausted, &profiles, "antigravity", 55, Some(80)).unwrap();
+        set_provider_quota(&quota_exhausted, &profiles, "claude-personal", 0, Some(80)).unwrap();
+        let sessions_exhausted = FakeSessions(Mutex::new(vec![old_session]));
+        let ctx_exhausted = SessionUseCaseContext {
+            sessions: &sessions_exhausted,
+            ..ctx
+        };
+        let err =
+            failover_session(&ctx_exhausted, &quota_exhausted, &sources, "s-old").unwrap_err();
+        assert!(err.contains("no other provider has quota left"));
+        assert_eq!(
+            quota_exhausted
+                .find_by_provider("antigravity")
+                .unwrap()
+                .unwrap()
+                .window_5h_pct,
+            55
+        );
+    }
+
+    #[test]
+    fn failed_failover_launch_preserves_previous_provider_5h_quota_and_session() {
+        struct FailingRunner(bool);
+        impl AgentRunner for FailingRunner {
+            fn provider_kind(&self) -> ProviderKind {
+                ProviderKind::ClaudeCli
+            }
+            fn build_command(&self, req: &SessionRequest) -> Result<AgentCommandSpec, String> {
+                Ok(AgentCommandSpec {
+                    program: "claude".into(),
+                    args: vec![],
+                    env: vec![],
+                    working_dir: req.working_dir.clone(),
+                    command_preview: "claude".into(),
+                })
+            }
+            fn launch_session(&self, _: &SessionRequest) -> Result<SessionOutcome, String> {
+                if self.0 {
+                    Err("claude binary missing".into())
+                } else {
+                    Ok(SessionOutcome {
+                        status: SessionStatus::Failed,
+                        exit_code: Some(1),
+                        tmux_session: None,
+                        output_summary: "claude exited immediately".into(),
+                        raw_lines: vec![],
+                    })
+                }
+            }
+        }
+
+        struct FailingAlternateResolver {
+            claude: FailingRunner,
+            agy: FakeRunner,
+        }
+        impl RunnerResolver for FailingAlternateResolver {
+            fn resolve(&self, kind: &ProviderKind) -> Result<&dyn AgentRunner, String> {
+                match kind {
+                    ProviderKind::ClaudeCli => Ok(&self.claude),
+                    ProviderKind::AgyCli => Ok(&self.agy),
+                    other => Err(format!("unsupported {other:?}")),
+                }
+            }
+        }
+
+        for hard_err in [true, false] {
+            let profiles = ProviderProfile::default_reference_profiles();
+            let quota_repo = FakeQuotaRepo(Mutex::new(HashMap::new()));
+            set_provider_quota(&quota_repo, &profiles, "antigravity", 65, Some(80)).unwrap();
+
+            let project = Project::new(
+                "p1",
+                "Kleiber",
+                "~/Projects/kleiber",
+                ProjectKind::GitRepository,
+                ProjectPhase::Prioritized,
+            )
+            .unwrap();
+            let task = Task::new(NewTaskInput {
+                id: "t1".into(),
+                project_id: "p1".into(),
+                external_code: None,
+                title: "Preserve quota on failed failover".into(),
+                description: String::new(),
+                status: KanbanStatus::InProgress,
+                priority: TaskPriority::High,
+                complexity: TaskComplexity::Standard,
+                verification_command: None,
+                depends_on: vec![],
+                blocked_by: None,
+            })
+            .unwrap();
+            let old_session = SessionRecord {
+                id: "s-old".into(),
+                project_id: "p1".into(),
+                task_id: "t1".into(),
+                provider_id: "antigravity".into(),
+                provider_name: "Antigravity (Google AI Pro)".into(),
+                provider_kind: ProviderKind::AgyCli,
+                model: "gemini-4-carbon-medium".into(),
+                effort: ModelEffort::Medium,
+                mode: ExecutionMode::Conductor,
+                status: SessionStatus::Running,
+                allowed_mcps: vec![],
+                estimated_mcp_tokens_saved: 0,
+                rtk_enabled: true,
+                log_path: "s-old.jsonl".into(),
+                tmux_session: Some("kleiber-s-old".into()),
+                command_preview: "agy".into(),
+                started_at_unix: 100,
+                finished_at_unix: None,
+                exit_code: None,
+                output_summary: "Running".into(),
+                worktree_path: None,
+            };
+
+            let projects = FakeProjects(vec![project]);
+            let tasks = FakeTasks(Mutex::new(vec![task]));
+            let sessions = FakeSessions(Mutex::new(vec![old_session]));
+            let resolver = FailingAlternateResolver {
+                claude: FailingRunner(hard_err),
+                agy: FakeRunner(ProviderKind::AgyCli),
+            };
+            let mcps = ZeroBloatMcpSelector::default_catalog();
+            let ctx = SessionUseCaseContext {
+                projects: &projects,
+                tasks: &tasks,
+                memory: &FakeMemory,
+                sessions: &sessions,
+                logs: &FakeLogs,
+                runners: &resolver,
+                providers: &profiles,
+                runtime_settings: &[],
+                mcp_catalog: &mcps,
+                rtk_enabled: true,
+                worktrees: None,
+                attachments: None,
+                permission_mode: Default::default(),
+            };
+            let sources = HandoffSources {
+                liveness: &FakeHost,
+                repository: &FakeHost,
+            };
+
+            let err = failover_session(&ctx, &quota_repo, &sources, "s-old").unwrap_err();
+            if hard_err {
+                assert!(err.contains("claude binary missing"));
+            } else {
+                assert!(err.contains("claude exited immediately"));
+            }
+
+            let restored = sessions.find_by_id("s-old").unwrap().unwrap();
+            assert_eq!(restored.status, SessionStatus::Running);
+            assert!(restored.finished_at_unix.is_none());
+
+            let preserved_quota = quota_repo.find_by_provider("antigravity").unwrap().unwrap();
+            assert_eq!(preserved_quota.window_5h_pct, 65);
+            assert_eq!(preserved_quota.weekly_pct, 80);
+            assert_eq!(preserved_quota.available_pct, 65);
+        }
     }
 }

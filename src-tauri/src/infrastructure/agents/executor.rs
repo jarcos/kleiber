@@ -59,7 +59,11 @@ pub fn format_command_preview(env: &[(String, String)], program: &str, args: &[S
     parts.push(shell_quote(program));
     for arg in args {
         let shortened = if arg.len() > 80 {
-            format!("{}...", &arg[..77])
+            let mut cut = 77;
+            while !arg.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            format!("{}...", &arg[..cut])
         } else {
             arg.clone()
         };
@@ -85,6 +89,42 @@ mod tests {
         assert!(preview.contains("CLAUDE_CONFIG_DIR=~/.claude-personal"));
         assert!(preview.contains("claude --model opus"));
         assert!(preview.contains("..."));
+    }
+
+    #[test]
+    fn truncates_multibyte_utf8_arguments_on_char_boundaries_without_panicking() {
+        let cases: &[(usize, char)] = &[
+            // 2-byte 'ñ' straddling byte 77 (bytes 76..78)
+            (76, 'ñ'),
+            // 3-byte '—' ending at 77 (valid boundary) and straddling byte 77 (75..78, 76..79)
+            (74, '—'),
+            (75, '—'),
+            (76, '—'),
+            // 4-byte emoji straddling byte 77 at every continuation byte (74..78, 75..79, 76..80)
+            (74, '🚀'),
+            (75, '🚀'),
+            (76, '🚀'),
+        ];
+
+        for &(prefix_len, ch) in cases {
+            let arg = format!("{}{}{}", "a".repeat(prefix_len), ch, "z".repeat(20));
+            assert!(arg.len() > 80);
+            let preview = format_command_preview(&[], "claude", &[arg]);
+            if prefix_len + ch.len_utf8() <= 77 {
+                assert_eq!(
+                    preview,
+                    format!("claude '{}{}...'", "a".repeat(prefix_len), ch)
+                );
+            } else {
+                assert_eq!(preview, format!("claude {}...", "a".repeat(prefix_len)));
+            }
+        }
+
+        let brief = "# Fresh-Context Task Brief — Kleiber: Diseño & UTF-8 seguridad 🚀 con más texto para superar ochenta bytes".to_string();
+        assert!(!brief.is_char_boundary(77) || brief.len() > 80);
+        let brief_preview = format_command_preview(&[], "claude", &[brief]);
+        assert!(brief_preview.starts_with("claude '# Fresh-Context Task Brief — Kleiber:"));
+        assert!(brief_preview.ends_with("...'"));
     }
 
     #[test]
