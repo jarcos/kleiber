@@ -299,6 +299,7 @@ pub trait WorkspaceProvisioner: Send + Sync {
 /// Narrow port for a project's `KLEIBER.md` conventions file and its local Git excludes.
 pub trait ConventionsStore: Send + Sync {
     fn has_conventions(&self, project_path: &str) -> bool;
+    fn read_conventions(&self, project_path: &str) -> Result<Option<String>, String>;
     fn write_conventions(&self, project_path: &str, content: &str) -> Result<(), String>;
     /// Lists `patterns` in the repository's `.git/info/exclude` (idempotent).
     fn exclude_from_git(&self, project_path: &str, patterns: &[&str]) -> Result<(), String>;

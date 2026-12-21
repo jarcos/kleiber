@@ -273,6 +273,8 @@ function createInMemorySystem(
       reason: "Deep task",
     }),
     listProjects: vi.fn().mockImplementation(async () => [...projects]),
+    previewConventions: vi.fn().mockResolvedValue([]),
+    refreshConventions: vi.fn().mockResolvedValue([]),
     registerProject: vi.fn().mockImplementation(async (cmd) => {
       projects.push(cmd);
       return cmd;
@@ -1141,6 +1143,30 @@ describe("Kleiber 3-Pane Conductor App", () => {
         ui: expect.objectContaining({ themeMode: "light" }),
       }),
     );
+  });
+
+  it("refreshes conventions through Settings only after a preview", async () => {
+    const system = createInMemorySystem();
+    const report = {
+      project_id: "p1",
+      project_name: "Demo project",
+      status: "outdated",
+      detail: "Version 1 → 2",
+    };
+    system.previewConventions = vi.fn().mockResolvedValue([report]);
+    system.refreshConventions = vi.fn().mockResolvedValue([{ ...report, status: "refreshed" }]);
+    const user = userEvent.setup();
+    render(<App system={system} />);
+    await user.click(await screen.findByRole("button", { name: /Settings & Subscriptions/ }));
+    await user.click(await screen.findByRole("tab", { name: "Conventions" }));
+    expect(system.previewConventions).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Preview refresh" }));
+    expect(await screen.findByText("Demo project")).toBeVisible();
+    expect(system.refreshConventions).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Refresh Demo project" }));
+    expect(await screen.findByText("Refreshed")).toBeVisible();
+    expect(system.refreshConventions).toHaveBeenCalledWith(["p1"]);
+    expect(system.saveSettings).not.toHaveBeenCalled();
   });
 
   it("displays an alert when core communication fails with Error or Tauri string", async () => {

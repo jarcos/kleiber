@@ -1,3 +1,5 @@
+import type { ConventionsRefreshReport } from "../domain/conventions";
+import { ConventionsSection } from "./ConventionsSection";
 import {
   useCallback,
   useState,
@@ -64,6 +66,8 @@ interface SettingsModalProps {
   onSubscribeFileDrop: (
     handler: (event: FileDropEvent) => void,
   ) => Promise<() => void>;
+  onPreviewConventions: () => Promise<ConventionsRefreshReport[]>;
+  onRefreshConventions: (projectIds: string[]) => Promise<ConventionsRefreshReport[]>;
   onClose: () => void;
 }
 
@@ -71,6 +75,7 @@ const TABS = [
   { id: "general", label: "General" },
   { id: "appearance", label: "Appearance" },
   { id: "providers", label: "Providers" },
+  { id: "conventions", label: "Conventions" },
   { id: "updates", label: "Updates" },
 ] as const;
 
@@ -123,6 +128,8 @@ export function SettingsModal({
   onPtySubscribeData,
   onPtySubscribeExit,
   onSubscribeFileDrop,
+  onPreviewConventions,
+  onRefreshConventions,
   onClose,
 }: SettingsModalProps) {
   const [signinProviderId, setSigninProviderId] = useState<string | null>(null);
@@ -756,6 +763,9 @@ export function SettingsModal({
                   })}
                 </div>
               </section>
+            </SettingsPanel>
+            <SettingsPanel id="conventions" active={tab}>
+              <ConventionsSection onPreview={onPreviewConventions} onRefresh={onRefreshConventions} />
             </SettingsPanel>
             <SettingsPanel id="updates" active={tab}>
               <section className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--bg-window)] px-3.5 py-2.5">

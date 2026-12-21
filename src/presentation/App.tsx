@@ -1485,6 +1485,8 @@ export function App({ system }: AppProps) {
             onPtySubscribeData={ptySubscribeData}
             onPtySubscribeExit={ptySubscribeExit}
             onSubscribeFileDrop={subscribeFileDrop}
+            onPreviewConventions={() => system.previewConventions()}
+            onRefreshConventions={(ids) => system.refreshConventions(ids)}
             onClose={() => setSettingsOpen(false)}
           />
         )}

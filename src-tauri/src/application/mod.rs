@@ -1,5 +1,6 @@
 pub mod appearance;
 pub mod attachments;
+pub mod conventions;
 #[cfg(test)]
 mod failover_tests;
 pub mod god_mode;

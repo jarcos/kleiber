@@ -12,6 +12,7 @@ use crate::application::attachments::{
     create_task_with_attachments, delete_task, pick_image_files, preview_image_sources,
     read_task_attachment_preview, remove_task_attachment, ImageSourcePreview,
 };
+use crate::application::conventions::{refresh_projects, RefreshReport};
 use crate::application::god_mode::{
     answer_input_request, god_mode_overview, plan_god_mode_tick, reconcile_interrupted_sessions,
     run_god_mode_task, set_god_mode_enabled, set_project_god_mode_excluded, stop_all_god_mode,
@@ -778,6 +779,31 @@ pub fn recommend_routing(
 #[tauri::command]
 pub fn cmd_list_projects(state: State<'_, AppState>) -> Result<Vec<Project>, String> {
     list_projects(state.sqlite.as_ref())
+}
+
+#[tauri::command]
+pub fn cmd_preview_conventions(state: State<'_, AppState>) -> Result<Vec<RefreshReport>, String> {
+    let projects = list_projects(state.sqlite.as_ref())?;
+    Ok(refresh_projects(
+        &projects,
+        state.conventions.as_ref(),
+        KLEIBER_CONVENTIONS_TEMPLATE,
+        None,
+    ))
+}
+
+#[tauri::command]
+pub fn cmd_refresh_conventions(
+    state: State<'_, AppState>,
+    project_ids: Vec<String>,
+) -> Result<Vec<RefreshReport>, String> {
+    let projects = list_projects(state.sqlite.as_ref())?;
+    Ok(refresh_projects(
+        &projects,
+        state.conventions.as_ref(),
+        KLEIBER_CONVENTIONS_TEMPLATE,
+        Some(&project_ids),
+    ))
 }
 
 #[tauri::command]

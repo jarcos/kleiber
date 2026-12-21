@@ -33,8 +33,10 @@ impl WorkflowProfile {
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ConventionsError {
-    #[error("conventions template is missing the Kleiber profile markers")]
+    #[error("missing, reversed or ambiguous Kleiber profile markers")]
     MissingProfileMarkers,
+    #[error("missing or invalid conventions version")]
+    InvalidVersion,
 }
 
 /// Extracts the owner (user or organization) from a remote Git URL.
@@ -153,6 +155,77 @@ pub fn render_conventions(
         profile.render_block(),
         &template[end..]
     ))
+}
+
+/// A version-aware refresh decision. Only older, unambiguous managed copies are writable.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RefreshPlan {
+    Current(u32),
+    Newer(u32),
+    Outdated {
+        from: u32,
+        to: u32,
+        content: String,
+        external: bool,
+    },
+}
+
+fn split_profile(content: &str) -> Result<(&str, &str, &str), ConventionsError> {
+    let (head, rest) = content
+        .split_once(PROFILE_START_MARKER)
+        .ok_or(ConventionsError::MissingProfileMarkers)?;
+    let (profile, tail) = rest
+        .split_once(PROFILE_END_MARKER)
+        .ok_or(ConventionsError::MissingProfileMarkers)?;
+    if head.contains(PROFILE_END_MARKER)
+        || rest.contains(PROFILE_START_MARKER)
+        || tail.contains(PROFILE_END_MARKER)
+    {
+        return Err(ConventionsError::MissingProfileMarkers);
+    }
+    Ok((head, profile, tail))
+}
+
+fn conventions_version(head: &str, tail: &str) -> Result<u32, ConventionsError> {
+    let mut versions = head
+        .lines()
+        .chain(tail.lines())
+        .filter_map(|line| line.trim().strip_prefix("Conventions version:"));
+    let version = versions
+        .next()
+        .and_then(|line| line.trim().strip_prefix("**"))
+        .and_then(|line| line.split_once("**"))
+        .and_then(|(number, _)| number.parse().ok())
+        .ok_or(ConventionsError::InvalidVersion)?;
+    if versions.next().is_some() {
+        return Err(ConventionsError::InvalidVersion);
+    }
+    Ok(version)
+}
+
+pub fn plan_refresh(template: &str, existing: &str) -> Result<RefreshPlan, ConventionsError> {
+    let (head, _, tail) = split_profile(template)?;
+    let to = conventions_version(head, tail)?;
+    let (old_head, profile, old_tail) = split_profile(existing)?;
+    let from = conventions_version(old_head, old_tail)?;
+    match from.cmp(&to) {
+        std::cmp::Ordering::Equal => Ok(RefreshPlan::Current(from)),
+        std::cmp::Ordering::Greater => Ok(RefreshPlan::Newer(from)),
+        std::cmp::Ordering::Less => {
+            let external = profile.lines().any(|line| {
+                line.trim()
+                    .strip_prefix("- **Workflow**:")
+                    .and_then(|value| value.split_whitespace().next())
+                    == Some("external")
+            });
+            Ok(RefreshPlan::Outdated {
+                from,
+                to,
+                external,
+                content: format!("{head}{PROFILE_START_MARKER}{profile}{PROFILE_END_MARKER}{tail}"),
+            })
+        }
+    }
 }
 
 /// Appends the missing `patterns` to an exclude file's content, leaving it untouched
@@ -323,6 +396,73 @@ mod tests {
         let reversed = format!("{PROFILE_END_MARKER}\n{PROFILE_START_MARKER}\n");
         assert_eq!(
             render_conventions(&reversed, &profile),
+            Err(ConventionsError::MissingProfileMarkers)
+        );
+    }
+
+    #[test]
+    fn refreshes_only_older_versions_preserving_profile_bytes() {
+        let template = format!("Conventions version: **12** (today)\n{TEMPLATE}new tail\n");
+        let profile = "\r\n- **Workflow**: external (PRs)\r\n  custom Ω  \r\n\r\n";
+        let old = format!("Conventions version: **2**\nold head\n{PROFILE_START_MARKER}{profile}{PROFILE_END_MARKER}\nold tail");
+        let expected = format!("Conventions version: **12** (today)\n# KLEIBER.md\n\n## Project profile\n\n{PROFILE_START_MARKER}{profile}{PROFILE_END_MARKER}\n\n## 1. Precedence\nnew tail\n");
+        assert_eq!(
+            plan_refresh(&template, &old).unwrap(),
+            RefreshPlan::Outdated {
+                from: 2,
+                to: 12,
+                content: expected.clone(),
+                external: true,
+            }
+        );
+        assert_eq!(
+            plan_refresh(&template, &expected).unwrap(),
+            RefreshPlan::Current(12)
+        );
+        assert_eq!(
+            plan_refresh(&template, &expected.replace("**12**", "**13**")).unwrap(),
+            RefreshPlan::Newer(13)
+        );
+        let trunk = old.replace("external (PRs)", "trunk");
+        assert!(matches!(
+            plan_refresh(&template, &trunk),
+            Ok(RefreshPlan::Outdated {
+                external: false,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn skips_missing_reversed_or_ambiguous_markers_and_invalid_versions() {
+        let template = format!("Conventions version: **2**\n{TEMPLATE}");
+        for invalid in [
+            "Conventions version: **1**".to_string(),
+            format!("Conventions version: **1**\n{PROFILE_END_MARKER}\n{PROFILE_START_MARKER}"),
+            format!("Conventions version: **1**\n{TEMPLATE}{PROFILE_END_MARKER}"),
+            format!("Conventions version: **1**\n{TEMPLATE}{PROFILE_START_MARKER}"),
+        ] {
+            assert_eq!(
+                plan_refresh(&template, &invalid),
+                Err(ConventionsError::MissingProfileMarkers)
+            );
+        }
+        for invalid in [
+            TEMPLATE.to_string(),
+            format!("Conventions version: **abc**\n{TEMPLATE}"),
+            format!("Conventions version: **1**\nConventions version: **2**\n{TEMPLATE}"),
+        ] {
+            assert_eq!(
+                plan_refresh(&template, &invalid),
+                Err(ConventionsError::InvalidVersion)
+            );
+        }
+        assert_eq!(
+            plan_refresh(TEMPLATE, &template),
+            Err(ConventionsError::InvalidVersion)
+        );
+        assert_eq!(
+            plan_refresh("no markers", &template),
             Err(ConventionsError::MissingProfileMarkers)
         );
     }

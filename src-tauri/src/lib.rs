@@ -269,6 +269,8 @@ pub fn run() {
             interfaces::commands::get_health,
             interfaces::commands::recommend_routing,
             interfaces::commands::cmd_list_projects,
+            interfaces::commands::cmd_preview_conventions,
+            interfaces::commands::cmd_refresh_conventions,
             interfaces::commands::cmd_register_project,
             interfaces::commands::cmd_onboard_workspace,
             interfaces::commands::cmd_pick_workspace_directory,

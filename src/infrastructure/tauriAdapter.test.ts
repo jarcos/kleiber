@@ -30,6 +30,17 @@ describe("TauriSystemAdapter", () => {
     expect(await adapter.recommendRouting("light")).toEqual(recommendation);
   });
 
+  it("previews conventions and refreshes only the selected projects over IPC", async () => {
+    const call = vi.fn().mockResolvedValue([]);
+    const adapter = new TauriSystemAdapter(call);
+    expect(await adapter.previewConventions()).toEqual([]);
+    expect(await adapter.refreshConventions(["p1", "p2"])).toEqual([]);
+    expect(call.mock.calls).toEqual([
+      ["cmd_preview_conventions"],
+      ["cmd_refresh_conventions", { projectIds: ["p1", "p2"] }],
+    ]);
+  });
+
   it("invokes all portfolio, Kanban, and memory IPC commands", async () => {
     const call = vi.fn().mockResolvedValue({});
     const unlisten = vi.fn();

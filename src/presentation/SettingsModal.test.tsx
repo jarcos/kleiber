@@ -48,6 +48,8 @@ function setup() {
       onPtySubscribeData={subscribe}
       onPtySubscribeExit={subscribe}
       onSubscribeFileDrop={subscribe}
+      onPreviewConventions={vi.fn().mockResolvedValue([])}
+      onRefreshConventions={vi.fn().mockResolvedValue([])}
       onClose={vi.fn()}
     />,
   );
@@ -67,6 +69,7 @@ describe("SettingsModal tabs", () => {
       "General",
       "Appearance",
       "Providers",
+      "Conventions",
       "Updates",
     ]);
     expect(t.tab("General")).toHaveAttribute("aria-selected", "true");
@@ -78,6 +81,7 @@ describe("SettingsModal tabs", () => {
   it.each([
     ["Appearance", "Reset to defaults"],
     ["Providers", "+ Connect Provider"],
+    ["Conventions", "Preview refresh"],
     ["Updates", "Check for Updates"],
   ])("shows only the %s section when selected", async (name, control) => {
     const t = setup();

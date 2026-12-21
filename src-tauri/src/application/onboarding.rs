@@ -501,6 +501,9 @@ mod tests {
         excluded: Mutex<Vec<(String, Vec<String>)>>,
     }
     impl ConventionsStore for FakeConventions {
+        fn read_conventions(&self, project_path: &str) -> Result<Option<String>, String> {
+            Ok(self.written.lock().unwrap().get(project_path).cloned())
+        }
         fn has_conventions(&self, project_path: &str) -> bool {
             self.existing
                 .lock()

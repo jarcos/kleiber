@@ -1,3 +1,4 @@
+import type { ConventionsRefreshReport } from "../domain/conventions";
 import type { LayoutSettings } from "../domain/layout";
 import type { AppearanceSettings, FontFamily } from "../domain/appearance";
 import { invoke } from "@tauri-apps/api/core";
@@ -124,6 +125,14 @@ export class TauriSystemAdapter implements SystemPort {
 
   listProjects(): Promise<Project[]> {
     return this.call<Project[]>("cmd_list_projects");
+  }
+
+  previewConventions(): Promise<ConventionsRefreshReport[]> {
+    return this.call<ConventionsRefreshReport[]>("cmd_preview_conventions");
+  }
+
+  refreshConventions(projectIds: string[]): Promise<ConventionsRefreshReport[]> {
+    return this.call<ConventionsRefreshReport[]>("cmd_refresh_conventions", { projectIds });
   }
 
   registerProject(command: RegisterProjectCommand): Promise<Project> {

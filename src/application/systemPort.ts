@@ -1,3 +1,4 @@
+import type { ConventionsRefreshReport } from "../domain/conventions";
 import type {
   AppearanceSettings,
   FontFamily,
@@ -68,6 +69,8 @@ export interface SystemPort {
     providers?: ProviderProfile[],
   ): Promise<ModelRecommendation>;
   listProjects(): Promise<Project[]>;
+  previewConventions(): Promise<ConventionsRefreshReport[]>;
+  refreshConventions(projectIds: string[]): Promise<ConventionsRefreshReport[]>;
   registerProject(command: RegisterProjectCommand): Promise<Project>;
   onboardWorkspace(request: OnboardingRequest): Promise<OnboardingReport>;
   pickWorkspaceDirectory(): Promise<string | null>;
