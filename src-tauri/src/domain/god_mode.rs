@@ -12,6 +12,7 @@ use thiserror::Error;
 use crate::domain::gate::GateVerdict;
 use crate::domain::project::{Project, ProjectKind};
 use crate::domain::routing::{ModelRecommendation, ProviderProfile, RoutingPolicy, TaskComplexity};
+use crate::domain::session::{detect_waiting_for_input, strip_ansi_and_osc};
 use crate::domain::task::{Task, TaskPriority};
 
 /// Default global limit of simultaneous sessions (manual sessions count toward it).
@@ -290,6 +291,7 @@ pub struct GodModeState {
     in_flight: Vec<InFlightTask>,
     last_served_by_project: HashMap<String, u64>,
     idle_reason: Option<IdleReason>,
+    supervised_fingerprints: HashMap<String, String>,
 }
 
 impl Default for GodModeState {
@@ -306,6 +308,7 @@ impl GodModeState {
             in_flight: Vec::new(),
             last_served_by_project: HashMap::new(),
             idle_reason: None,
+            supervised_fingerprints: HashMap::new(),
         }
     }
 
@@ -377,6 +380,32 @@ impl GodModeState {
     pub fn finish(&mut self, task_id: &str) -> Option<InFlightTask> {
         let index = self.in_flight.iter().position(|t| t.task_id == task_id)?;
         Some(self.in_flight.remove(index))
+    }
+
+    /// True when God Mode has already supervised `session_id` at this exact pane fingerprint.
+    pub fn is_manual_fingerprint_seen(&self, session_id: &str, fingerprint: &str) -> bool {
+        self.supervised_fingerprints
+            .get(session_id)
+            .map(|seen| seen == fingerprint)
+            .unwrap_or(false)
+    }
+
+    /// Records the pane fingerprint evaluated for a manual session so it is not re-evaluated
+    /// until the terminal output changes.
+    pub fn record_manual_fingerprint(&mut self, session_id: &str, fingerprint: &str) {
+        self.supervised_fingerprints
+            .insert(session_id.to_string(), fingerprint.to_string());
+    }
+
+    /// Clears a manual session's fingerprint (e.g. after sending an operator answer into tmux).
+    pub fn clear_manual_fingerprint(&mut self, session_id: &str) {
+        self.supervised_fingerprints.remove(session_id);
+    }
+
+    /// Removes fingerprints of sessions that are no longer running.
+    pub fn prune_manual_fingerprints(&mut self, active_session_ids: &HashSet<String>) {
+        self.supervised_fingerprints
+            .retain(|id, _| active_session_ids.contains(id));
     }
 
     /// Asks the engine for launches until it goes idle, reserving a slot for each one.
@@ -572,10 +601,13 @@ impl GodModeOutcomePolicy {
                     reason: "No .gate or verification command: review the result before marking it Done."
                         .to_string(),
                 },
-                (GateVerdict::Failed, _) => Self::retry_or_escalate(
-                    attempt,
-                    &format!("Verification gate failed:\n{}", tail_output.trim()),
-                ),
+                (GateVerdict::Failed, _) => {
+                    let (clean, _) = strip_ansi_and_osc(tail_output);
+                    Self::retry_or_escalate(
+                        attempt,
+                        &format!("Verification gate failed:\n{}", clean.trim()),
+                    )
+                }
             },
         }
     }
@@ -629,6 +661,319 @@ pub fn unattended_brief_note() -> String {
          - If you need a credential or secret, stop and print one line: `{NEEDS_CREDENTIAL_MARKER} <what you need>`.\n\
          - Finish only when the verification gate passes; follow the project's own commit conventions.\n"
     )
+}
+
+/// Live activity state of a manual (`Conductor` / `tmux`) session as seen by God Mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ManualSessionActivity {
+    /// Actively working on a turn; counts toward the global concurrency limit.
+    Working,
+    /// Blocked on an interactive prompt or explicit question; does not starve God Mode slots.
+    WaitingForInput,
+    /// Sitting idle at the CLI prompt; does not starve God Mode slots.
+    IdleAtPrompt,
+}
+
+impl ManualSessionActivity {
+    /// Only actively working manual sessions occupy a global concurrency slot.
+    pub fn occupies_concurrency_slot(self) -> bool {
+        matches!(self, Self::Working)
+    }
+}
+
+/// Pure assessment of a captured `tmux` pane from a manual interactive CLI session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManualPaneAssessment {
+    pub activity: ManualSessionActivity,
+    pub summary: String,
+    pub waiting_reason: Option<String>,
+    pub needs_human_decision: bool,
+    pub has_agent_output: bool,
+}
+
+/// Serializable summary of an open manual (`Conductor`) session shown in the God Mode view.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ManualSessionRow {
+    pub session_id: String,
+    pub task_id: String,
+    pub task_title: String,
+    pub project_id: String,
+    pub provider_name: String,
+    pub model: String,
+    pub tmux_session: String,
+    pub activity: ManualSessionActivity,
+    pub occupies_slot: bool,
+    pub summary: String,
+    pub started_at_unix: u64,
+}
+
+fn is_rule_line(line: &str) -> bool {
+    !line.is_empty()
+        && line.chars().all(|c| {
+            matches!(
+                c,
+                '─' | '━' | '═' | '-' | '_' | '┄' | '┅' | '┈' | '┉' | ' ' | '\t'
+            )
+        })
+}
+
+fn is_chrome_or_footer_line(line: &str) -> bool {
+    let lower = line.to_lowercase();
+    if is_rule_line(line) {
+        return true;
+    }
+    let chrome_markers = [
+        "? for shortcuts",
+        "shift+tab to cycle",
+        "esc to interrupt",
+        "ctrl+c to cancel",
+        "ctrl+o to expand",
+        "bypass permissions",
+        "accept edits on",
+        "plan mode on",
+        "esc close ·",
+        "c copy path",
+        "claude code v",
+        "tips for getting started",
+        "welcome to ",
+        "type your message",
+        "model:",
+        "context left",
+        "tokens used",
+    ];
+    if chrome_markers.iter().any(|m| lower.contains(m)) {
+        return true;
+    }
+    if line.starts_with("auto · ") || line.starts_with("GPT-") || line.starts_with("gpt-") {
+        return true;
+    }
+    if line.starts_with('✻') && lower.contains(" for ") {
+        return true;
+    }
+    false
+}
+
+fn is_prompt_line(line: &str) -> bool {
+    line == ">"
+        || line.starts_with("> ")
+        || line == "❯"
+        || line.starts_with("❯ ")
+        || line == "›"
+        || line.starts_with("› ")
+}
+
+fn is_active_working_line(line: &str) -> bool {
+    let lower = line.to_lowercase();
+    if lower.contains("esc to interrupt")
+        || lower.contains("ctrl+c to cancel")
+        || lower.contains("working…")
+        || lower.contains("thinking…")
+        || lower.contains("running…")
+        || lower.contains("generating…")
+        || lower.contains("compacting…")
+        || lower.contains("streaming…")
+    {
+        return true;
+    }
+    let first = line.chars().next().unwrap_or(' ');
+    if matches!(
+        first,
+        '⠋' | '⠙' | '⠹' | '⠸' | '⠼' | '⠴' | '⠦' | '⠧' | '⠇' | '⠏'
+    ) {
+        return true;
+    }
+    if matches!(first, '✳' | '✽' | '✶' | '✢' | '·') && (line.contains('…') || line.contains("..."))
+    {
+        return true;
+    }
+    false
+}
+
+fn truncate_summary(text: &str, max_chars: usize) -> String {
+    let compact: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out = String::new();
+    for (i, ch) in compact.chars().enumerate() {
+        if i >= max_chars {
+            out.push('…');
+            break;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn line_requests_human_decision(line: &str) -> bool {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_lowercase();
+    if trimmed.ends_with('?') || trimmed.contains('¿') {
+        return true;
+    }
+    let decision_phrases = [
+        "would you like me to",
+        "should i ",
+        "shall i ",
+        "do you want me to",
+        "quieres que",
+        "¿quieres",
+        "ready to release",
+        "confirm before",
+        "please confirm",
+        "let me know if you want",
+    ];
+    decision_phrases.iter().any(|p| lower.contains(p))
+}
+
+/// Computes a deterministic fingerprint of the normalized visible tail of a `tmux` pane.
+pub fn pane_fingerprint(raw_pane: &str) -> String {
+    let (plain, _) = strip_ansi_and_osc(raw_pane);
+    let lines: Vec<&str> = plain
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let start = lines.len().saturating_sub(24);
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for line in &lines[start..] {
+        for b in line.as_bytes() {
+            hash ^= u64::from(*b);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        hash ^= b'\n' as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+/// Classifies a captured `tmux` pane from Claude Code, Antigravity, or Codex so God Mode knows
+/// whether the session is actively working, waiting for input, or idle at its prompt.
+pub fn classify_manual_pane(raw_pane: &str) -> ManualPaneAssessment {
+    let (plain, _) = strip_ansi_and_osc(raw_pane);
+    let lines: Vec<&str> = plain
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    if lines.is_empty() {
+        return ManualPaneAssessment {
+            activity: ManualSessionActivity::Working,
+            summary: "Starting session…".to_string(),
+            waiting_reason: None,
+            needs_human_decision: false,
+            has_agent_output: false,
+        };
+    }
+
+    let tail_start = lines.len().saturating_sub(40);
+    let tail = &lines[tail_start..];
+    let tail_text = tail.join("\n");
+
+    if let Some((_kind, question)) = detect_needs_input(&tail_text) {
+        let summary = truncate_summary(&question, 160);
+        return ManualPaneAssessment {
+            activity: ManualSessionActivity::WaitingForInput,
+            summary: summary.clone(),
+            waiting_reason: Some(summary),
+            needs_human_decision: true,
+            has_agent_output: true,
+        };
+    }
+
+    let recent_start = tail.len().saturating_sub(12);
+    let recent_text = tail[recent_start..].join("\n");
+    if let Some(reason) = detect_waiting_for_input(&recent_text) {
+        let meaningful = tail
+            .iter()
+            .rev()
+            .find(|l| !is_chrome_or_footer_line(l) && !is_prompt_line(l))
+            .copied()
+            .unwrap_or(reason);
+        return ManualPaneAssessment {
+            activity: ManualSessionActivity::WaitingForInput,
+            summary: truncate_summary(meaningful, 160),
+            waiting_reason: Some(reason.to_string()),
+            needs_human_decision: true,
+            has_agent_output: true,
+        };
+    }
+
+    let bottom_start = tail.len().saturating_sub(8);
+    let bottom = &tail[bottom_start..];
+    if bottom.iter().any(|l| is_active_working_line(l)) {
+        let meaningful = tail
+            .iter()
+            .rev()
+            .find(|l| !is_chrome_or_footer_line(l) && !is_prompt_line(l))
+            .copied()
+            .unwrap_or("Working…");
+        return ManualPaneAssessment {
+            activity: ManualSessionActivity::Working,
+            summary: truncate_summary(meaningful, 160),
+            waiting_reason: None,
+            needs_human_decision: false,
+            has_agent_output: true,
+        };
+    }
+
+    let prompt_rel = bottom.iter().rposition(|l| is_prompt_line(l));
+    let has_idle_footer = bottom.iter().any(|l| {
+        let lower = l.to_lowercase();
+        lower.contains("? for shortcuts")
+            || lower.contains("shift+tab to cycle")
+            || lower.contains("esc close ·")
+            || l.starts_with("auto · ")
+            || l.starts_with("GPT-")
+            || l.starts_with("gpt-")
+    });
+
+    if prompt_rel.is_some() || has_idle_footer {
+        let prompt_idx = prompt_rel
+            .map(|rel| bottom_start + rel)
+            .unwrap_or(tail.len());
+        let above = &tail[..prompt_idx];
+        let meaningful_lines: Vec<&str> = above
+            .iter()
+            .copied()
+            .filter(|l| !is_chrome_or_footer_line(l) && !is_prompt_line(l))
+            .collect();
+        let has_agent_output = !meaningful_lines.is_empty();
+        let summary = meaningful_lines
+            .last()
+            .map(|l| truncate_summary(l, 160))
+            .unwrap_or_else(|| "Idle at prompt.".to_string());
+        let check_from = meaningful_lines.len().saturating_sub(4);
+        let decision_line = meaningful_lines[check_from..]
+            .iter()
+            .rev()
+            .find(|l| line_requests_human_decision(l))
+            .copied();
+        let needs_human_decision = decision_line.is_some();
+        let waiting_reason = decision_line.map(|l| truncate_summary(l, 160));
+        return ManualPaneAssessment {
+            activity: ManualSessionActivity::IdleAtPrompt,
+            summary,
+            waiting_reason,
+            needs_human_decision,
+            has_agent_output,
+        };
+    }
+
+    let meaningful = tail
+        .iter()
+        .rev()
+        .find(|l| !is_chrome_or_footer_line(l) && !is_prompt_line(l))
+        .copied()
+        .unwrap_or("Working…");
+    ManualPaneAssessment {
+        activity: ManualSessionActivity::Working,
+        summary: truncate_summary(meaningful, 160),
+        waiting_reason: None,
+        needs_human_decision: false,
+        has_agent_output: true,
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1371,5 +1716,118 @@ mod tests {
         let global = GodModeAuditEvent::global(AuditEventKind::StopAll, "kill switch", 7);
         assert!(global.task_id.is_none());
         assert_eq!(global.reason, "kill switch");
+    }
+
+    #[test]
+    fn classifies_idle_prompts_across_claude_antigravity_and_codex() {
+        let claude = "\
+All unit tests pass and sh .gate exited 0.
+✻ Crunched for 1m 12s
+──────────────────────────────────────────
+❯ 
+──────────────────────────────────────────
+  shift+tab to cycle";
+        let assessed = classify_manual_pane(claude);
+        assert_eq!(assessed.activity, ManualSessionActivity::IdleAtPrompt);
+        assert!(!assessed.activity.occupies_concurrency_slot());
+        assert!(assessed.has_agent_output);
+        assert!(!assessed.needs_human_decision);
+        assert!(assessed.summary.contains("sh .gate exited 0"));
+
+        let agy = "\
+Release v0.1.27 is live on GitHub.
+──────────────────────────────────────────
+> 
+──────────────────────────────────────────
+? for shortcuts    auto · Gemini 4 Neon · high";
+        let assessed = classify_manual_pane(agy);
+        assert_eq!(assessed.activity, ManualSessionActivity::IdleAtPrompt);
+        assert!(assessed.has_agent_output);
+        assert!(!assessed.needs_human_decision);
+        assert!(assessed.summary.contains("Release v0.1.27"));
+
+        let codex = "\
+Updated the documentation and tests.
+Should I cut a release tag now?
+──────────────────────────────────────────
+› 
+──────────────────────────────────────────
+GPT-5 · ~/project";
+        let assessed = classify_manual_pane(codex);
+        assert_eq!(assessed.activity, ManualSessionActivity::IdleAtPrompt);
+        assert!(assessed.has_agent_output);
+        assert!(assessed.needs_human_decision);
+        assert_eq!(
+            assessed.waiting_reason.as_deref(),
+            Some("Should I cut a release tag now?")
+        );
+    }
+
+    #[test]
+    fn classifies_working_waiting_and_empty_manual_panes() {
+        let empty = classify_manual_pane("   \n\n  ");
+        assert_eq!(empty.activity, ManualSessionActivity::Working);
+        assert!(empty.activity.occupies_concurrency_slot());
+        assert!(!empty.has_agent_output);
+
+        let working = "Running cargo test...\n⠋ Compiling kleiber (esc to interrupt)";
+        let assessed = classify_manual_pane(working);
+        assert_eq!(assessed.activity, ManualSessionActivity::Working);
+        assert!(assessed.activity.occupies_concurrency_slot());
+
+        let approval = "Edited src/lib.rs\nDo you want to proceed?\n1. Yes\n2. Allow once";
+        let assessed = classify_manual_pane(approval);
+        assert_eq!(assessed.activity, ManualSessionActivity::WaitingForInput);
+        assert!(!assessed.activity.occupies_concurrency_slot());
+        assert!(assessed.needs_human_decision);
+
+        let explicit = "Finished analysis.\nKLEIBER_NEEDS_INPUT: Should we deploy to staging?";
+        let assessed = classify_manual_pane(explicit);
+        assert_eq!(assessed.activity, ManualSessionActivity::WaitingForInput);
+        assert_eq!(
+            assessed.waiting_reason.as_deref(),
+            Some("Should we deploy to staging?")
+        );
+
+        let welcome_only = "Claude Code v1.0\nTips for getting started\n──────────\n❯ \n──────────";
+        let assessed = classify_manual_pane(welcome_only);
+        assert_eq!(assessed.activity, ManualSessionActivity::IdleAtPrompt);
+        assert!(!assessed.has_agent_output);
+    }
+
+    #[test]
+    fn pane_fingerprint_is_deterministic_and_ignores_ansi_escapes() {
+        let plain = "Done.\n❯ \n";
+        let colored = "\x1b[32mDone.\x1b[0m\n❯ \n";
+        assert_eq!(pane_fingerprint(plain), pane_fingerprint(colored));
+        assert_ne!(pane_fingerprint(plain), pane_fingerprint("Changed.\n❯ \n"));
+
+        let mut state = GodModeState::new(2);
+        assert!(!state.is_manual_fingerprint_seen("s1", "abc"));
+        state.record_manual_fingerprint("s1", "abc");
+        assert!(state.is_manual_fingerprint_seen("s1", "abc"));
+        assert!(!state.is_manual_fingerprint_seen("s1", "def"));
+        let keep: HashSet<String> = ["s1".to_string()].into_iter().collect();
+        state.prune_manual_fingerprints(&keep);
+        assert!(state.is_manual_fingerprint_seen("s1", "abc"));
+        state.clear_manual_fingerprint("s1");
+        assert!(!state.is_manual_fingerprint_seen("s1", "abc"));
+    }
+
+    #[test]
+    fn strips_ansi_escapes_from_failed_gate_escalation_question() {
+        let decision = GodModeOutcomePolicy::after_attempt(
+            ProjectKind::GitRepository,
+            MAX_GATE_ATTEMPTS,
+            &AttemptSignal::Gate {
+                verdict: GateVerdict::Failed,
+                tail_output: "\x1b[41mERROR\x1b[0m build failed".into(),
+            },
+        );
+        let AttemptDecision::Escalate { question, .. } = decision else {
+            panic!("expected escalation");
+        };
+        assert!(question.contains("ERROR build failed"));
+        assert!(!question.contains("\x1b["));
     }
 }

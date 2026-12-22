@@ -3,6 +3,7 @@ pub mod domain;
 pub mod infrastructure;
 pub mod interfaces;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -108,6 +109,7 @@ fn spawn_god_mode_scheduler(
 ) {
     thread::spawn(move || {
         let mut last_headline = String::new();
+        let supervising_manual = Arc::new(AtomicBool::new(false));
         loop {
             thread::sleep(Duration::from_secs(3));
             let state = app_handle.state::<AppState>();
@@ -123,6 +125,26 @@ fn spawn_god_mode_scheduler(
                             }
                         });
                     }
+                }
+                if supervising_manual
+                    .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_ok()
+                {
+                    let sup_handle = app_handle.clone();
+                    let sup_flag = supervising_manual.clone();
+                    thread::spawn(move || {
+                        let sup_state = sup_handle.state::<AppState>();
+                        let changed = sup_state
+                            .god_mode_supervise_manual()
+                            .map(|actions| !actions.is_empty())
+                            .unwrap_or(false);
+                        sup_flag.store(false, Ordering::SeqCst);
+                        if changed {
+                            if let Ok(snapshot) = sup_state.god_mode_snapshot() {
+                                let _ = sup_handle.emit(GOD_MODE_CHANGED_EVENT, &snapshot);
+                            }
+                        }
+                    });
                 }
             }
             if let Ok(snapshot) = state.god_mode_snapshot() {
@@ -333,6 +355,7 @@ pub fn run() {
             interfaces::commands::cmd_set_god_mode_enabled,
             interfaces::commands::cmd_set_god_mode_limit,
             interfaces::commands::cmd_god_mode_stop_all,
+            interfaces::commands::cmd_god_mode_suspend_session,
             interfaces::commands::cmd_answer_input_request,
             interfaces::commands::cmd_set_project_god_mode_excluded,
             interfaces::commands::cmd_get_telemetry_overview,

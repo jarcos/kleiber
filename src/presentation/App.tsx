@@ -1027,7 +1027,35 @@ export function App({ system }: AppProps) {
   async function answerGodModeInput(requestId: string, answer: string) {
     await runGodModeAction(async () => {
       const request = await system.answerInputRequest(requestId, answer);
-      return `Answer saved; ${request.task_id} is back in the God Mode queue.`;
+      const isLiveManual = (godMode?.manual_sessions ?? []).some(
+        (m) => m.task_id === request.task_id,
+      );
+      return isLiveManual
+        ? `Answer sent directly to the live terminal for ${request.task_id}.`
+        : `Answer saved; ${request.task_id} is back in the God Mode queue.`;
+    });
+  }
+
+  async function verifyManualSessionFromGodMode(sessionId: string) {
+    await runGodModeAction(async () => {
+      const outcome = await system.verifySessionGate(sessionId);
+      return outcome.task_closed
+        ? `Gate passed: ${outcome.task_id} marked Done and session closed.`
+        : `Gate verdict (${outcome.evaluation.verdict}): ${outcome.task_id} remains open.`;
+    });
+  }
+
+  async function markTaskDoneFromGodMode(taskId: string) {
+    await runGodModeAction(async () => {
+      await system.moveTask(taskId, "done");
+      return `Task ${taskId} marked Done and live session closed.`;
+    });
+  }
+
+  async function suspendManualSessionFromGodMode(sessionId: string) {
+    await runGodModeAction(async () => {
+      const session = await system.suspendGodModeSession(sessionId);
+      return `Session suspended for ${session.task_id}; click Resume later to continue.`;
     });
   }
 
@@ -1325,6 +1353,9 @@ export function App({ system }: AppProps) {
             onChangeLimit={changeGodModeLimit}
             onAnswer={answerGodModeInput}
             onToggleProjectExcluded={toggleProjectGodModeExcluded}
+            onVerifyManualSession={verifyManualSessionFromGodMode}
+            onMarkTaskDone={markTaskDoneFromGodMode}
+            onSuspendManualSession={suspendManualSessionFromGodMode}
             onOpenTask={(projectId, taskId) => {
               setScope({ kind: "project", projectId });
               setListTab("now");

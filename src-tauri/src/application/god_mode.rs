@@ -13,9 +13,9 @@ use serde::{Deserialize, Serialize};
 use crate::application::improvement::record_session_telemetry;
 use crate::application::kanban::block_task;
 use crate::application::ports::{
-    Clock, GateRunner, GodModeSettingsRepository, InputRequestRepository, Notifier,
-    QuotaRepository, SessionLogStore, SessionRepository, SessionTerminator, TaskRepository,
-    TelemetryRepository,
+    Clock, GateRunner, GodModeSettingsRepository, InputRequestRepository, ManualSessionController,
+    Notifier, QuotaRepository, SessionLogStore, SessionRepository, SessionTerminator,
+    TaskRepository, TelemetryRepository,
 };
 use crate::application::quota::{
     profiles_with_live_quotas, record_launch_quota, set_provider_quota,
@@ -25,17 +25,22 @@ use crate::application::verification::verify_session;
 use crate::application::worktrees::{release_session_worktree, WorktreeRelease};
 use crate::domain::gate::CompletionRule;
 use crate::domain::god_mode::{
-    detect_needs_input, render_operator_answers, unattended_brief_note, AttemptDecision,
-    AttemptSignal, AuditEventKind, DecisionEngine, GodModeAuditEvent, GodModeCandidate,
-    GodModeEligibility, GodModeOutcomePolicy, GodModeSnapshot, GodModeState, InFlightTask,
-    InputRequest, LaunchDecision, NeedsInputKind, RunningSlot,
+    classify_manual_pane, detect_needs_input, pane_fingerprint, render_operator_answers,
+    unattended_brief_note, AttemptDecision, AttemptSignal, AuditEventKind, DecisionEngine,
+    GodModeAuditEvent, GodModeCandidate, GodModeEligibility, GodModeOutcomePolicy, GodModeSnapshot,
+    GodModeState, InFlightTask, InputRequest, LaunchDecision, ManualPaneAssessment,
+    ManualSessionActivity, ManualSessionRow, NeedsInputKind, RunningSlot,
 };
 use crate::domain::routing::{ProviderProfile, RoutingPolicy};
-use crate::domain::session::{ExecutionMode, SessionLogEntry, SessionRecord, SessionStatus};
+use crate::domain::session::{
+    strip_ansi_and_osc, ExecutionMode, SessionLogEntry, SessionRecord, SessionStatus,
+};
 use crate::domain::task::{KanbanStatus, Task};
 
 /// Reserved log id: the audit trail lives in `~/.kleiber/logs/god-mode.jsonl`.
 pub const GOD_MODE_AUDIT_LOG_ID: &str = "god-mode";
+/// Minimum age of a live manual session before God Mode may auto-close it on an idle green `.gate`.
+pub const MANUAL_SUPERVISION_GRACE_SECS: u64 = 30;
 
 /// Dependencies of every God Mode use case, wired at the composition root.
 pub struct GodModeContext<'a> {
@@ -48,6 +53,7 @@ pub struct GodModeContext<'a> {
     pub settings: &'a dyn GodModeSettingsRepository,
     pub inputs: &'a dyn InputRequestRepository,
     pub terminator: &'a dyn SessionTerminator,
+    pub manual: &'a dyn ManualSessionController,
     pub engine: &'a dyn DecisionEngine,
     pub clock: &'a dyn Clock,
 }
@@ -92,9 +98,27 @@ pub struct GodModeRunningRow {
 pub struct GodModeOverview {
     pub snapshot: GodModeSnapshot,
     pub running: Vec<GodModeRunningRow>,
+    #[serde(default)]
+    pub manual_sessions: Vec<ManualSessionRow>,
+    #[serde(default)]
+    pub manual_active_count: usize,
     pub queued: Vec<GodModeCandidate>,
     pub waiting: Vec<InputRequest>,
     pub excluded_project_ids: Vec<String>,
+}
+
+/// Outcome of supervising one live manual (`Conductor`) session during a God Mode pass.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ManualSupervisionAction {
+    ClosedDone {
+        session_id: String,
+        task_id: String,
+    },
+    Escalated {
+        session_id: String,
+        task_id: String,
+        request_id: String,
+    },
 }
 
 fn lock(state: &Mutex<GodModeState>) -> Result<std::sync::MutexGuard<'_, GodModeState>, String> {
@@ -166,8 +190,30 @@ fn launchable_live_profiles(ctx: &GodModeContext<'_>) -> Result<Vec<ProviderProf
         .collect())
 }
 
+fn inspect_manual_pane(
+    manual: &dyn ManualSessionController,
+    tmux_session: &str,
+) -> (ManualPaneAssessment, String) {
+    match manual.capture_pane(tmux_session) {
+        Ok(pane) => (classify_manual_pane(&pane), pane_fingerprint(&pane)),
+        Err(_) => (
+            ManualPaneAssessment {
+                activity: ManualSessionActivity::Working,
+                summary: "Live terminal session.".to_string(),
+                waiting_reason: None,
+                needs_human_decision: false,
+                has_agent_output: false,
+            },
+            String::new(),
+        ),
+    }
+}
+
 /// One scheduler tick: asks the decision engine for launches until the global limit, the
 /// per-project rule, the queue or quota stops it. Returns the launches to dispatch.
+///
+/// Manual (`Conductor` / `tmux`) sessions only count toward the global concurrency limit while
+/// they are actively working — idle or waiting manual sessions never starve God Mode's queue.
 pub fn plan_god_mode_tick(
     ctx: &GodModeContext<'_>,
     state: &Mutex<GodModeState>,
@@ -175,20 +221,36 @@ pub fn plan_god_mode_tick(
     if !lock(state)?.is_enabled() {
         return Ok(Vec::new());
     }
-    let candidates = eligible_candidates(ctx)?;
     let providers = launchable_live_profiles(ctx)?;
-    let running: Vec<RunningSlot> = ctx
+    let all_running: Vec<SessionRecord> = ctx
         .session
         .sessions
         .list(None)?
         .into_iter()
         .filter(|s| s.status == SessionStatus::Running)
-        .map(|s| RunningSlot {
-            project_id: s.project_id,
-            task_id: s.task_id,
-            god_mode: false,
-        })
         .collect();
+    let live_task_ids: HashSet<&str> = all_running.iter().map(|s| s.task_id.as_str()).collect();
+    let candidates: Vec<GodModeCandidate> = eligible_candidates(ctx)?
+        .into_iter()
+        .filter(|c| !live_task_ids.contains(c.task_id.as_str()))
+        .collect();
+    let mut running = Vec::new();
+    for session in &all_running {
+        let occupies_slot = match session.tmux_session.as_deref() {
+            Some(tmux) => inspect_manual_pane(ctx.manual, tmux)
+                .0
+                .activity
+                .occupies_concurrency_slot(),
+            None => true,
+        };
+        if occupies_slot {
+            running.push(RunningSlot {
+                project_id: session.project_id.clone(),
+                task_id: session.task_id.clone(),
+                god_mode: false,
+            });
+        }
+    }
     let now = ctx.clock.now_unix();
 
     let (launches, idle_before, idle_after) = {
@@ -208,6 +270,246 @@ pub fn plan_god_mode_tick(
         )?;
     }
     Ok(launches)
+}
+
+fn escalate_manual_session(
+    ctx: &GodModeContext<'_>,
+    session: &SessionRecord,
+    task: &Task,
+    kind: NeedsInputKind,
+    reason: &str,
+    question: &str,
+) -> Result<ManualSupervisionAction, String> {
+    let now = ctx.clock.now_unix();
+    let request = InputRequest::open(task.id(), task.project_id(), kind, reason, question, now)
+        .map_err(|e| e.to_string())?;
+    ctx.inputs.save_input_request(&request)?;
+    block_task(ctx.session.tasks, task.id(), &request.blocker_text())?;
+    let _ = ctx.notifier.notify(
+        &format!("Kleiber God Mode: {}", kind.label()),
+        &format!("{}: {}", task.title(), request.question),
+        "high",
+    );
+    audit(
+        ctx.session.logs,
+        &GodModeAuditEvent {
+            session_id: Some(session.id.clone()),
+            outcome: Some(request.id.clone()),
+            ..GodModeAuditEvent::for_task(
+                AuditEventKind::Escalated,
+                task.id(),
+                task.project_id(),
+                reason,
+                now,
+            )
+        },
+    )?;
+    Ok(ManualSupervisionAction::Escalated {
+        session_id: session.id.clone(),
+        task_id: task.id().to_string(),
+        request_id: request.id,
+    })
+}
+
+/// Supervises live manual (`Conductor` / `tmux`) sessions while God Mode is enabled:
+/// - Escalates sessions waiting for user input or confirmation to `Needs input`.
+/// - Runs `.gate` once per idle pane fingerprint: closes the task and cleans up `tmux` on green,
+///   or escalates red/unverified/decision-required sessions to `Needs input`.
+pub fn supervise_manual_sessions(
+    ctx: &GodModeContext<'_>,
+    state: &Mutex<GodModeState>,
+) -> Result<Vec<ManualSupervisionAction>, String> {
+    if !lock(state)?.is_enabled() {
+        return Ok(Vec::new());
+    }
+    let live_manual: Vec<SessionRecord> = ctx
+        .session
+        .sessions
+        .list(None)?
+        .into_iter()
+        .filter(|s| s.status == SessionStatus::Running && s.tmux_session.is_some())
+        .collect();
+    let active_ids: HashSet<String> = live_manual.iter().map(|s| s.id.clone()).collect();
+    lock(state)?.prune_manual_fingerprints(&active_ids);
+
+    let excluded: HashSet<String> = ctx.settings.excluded_project_ids()?.into_iter().collect();
+    let mut open_input_tasks: HashSet<String> = ctx
+        .inputs
+        .list_input_requests()?
+        .into_iter()
+        .filter(InputRequest::is_open)
+        .map(|r| r.task_id)
+        .collect();
+
+    let now = ctx.clock.now_unix();
+    let mut actions = Vec::new();
+
+    for session in live_manual {
+        if excluded.contains(&session.project_id) || open_input_tasks.contains(&session.task_id) {
+            continue;
+        }
+        let Some(tmux) = session.tmux_session.clone() else {
+            continue;
+        };
+        let Some(task) = ctx.session.tasks.find_by_id(&session.task_id)? else {
+            continue;
+        };
+        if task.is_done() {
+            continue;
+        }
+
+        let (assessment, fingerprint) = inspect_manual_pane(ctx.manual, &tmux);
+        if fingerprint.is_empty()
+            || lock(state)?.is_manual_fingerprint_seen(&session.id, &fingerprint)
+        {
+            continue;
+        }
+
+        match assessment.activity {
+            ManualSessionActivity::Working => {}
+            ManualSessionActivity::WaitingForInput => {
+                lock(state)?.record_manual_fingerprint(&session.id, &fingerprint);
+                let question = assessment
+                    .waiting_reason
+                    .unwrap_or_else(|| assessment.summary.clone());
+                let action = escalate_manual_session(
+                    ctx,
+                    &session,
+                    &task,
+                    NeedsInputKind::DecisionRequired,
+                    "Manual session is waiting for your input.",
+                    &question,
+                )?;
+                open_input_tasks.insert(session.task_id.clone());
+                actions.push(action);
+            }
+            ManualSessionActivity::IdleAtPrompt => {
+                if !assessment.has_agent_output {
+                    continue;
+                }
+                if assessment.needs_human_decision {
+                    lock(state)?.record_manual_fingerprint(&session.id, &fingerprint);
+                    let question = assessment
+                        .waiting_reason
+                        .unwrap_or_else(|| assessment.summary.clone());
+                    let action = escalate_manual_session(
+                        ctx,
+                        &session,
+                        &task,
+                        NeedsInputKind::DecisionRequired,
+                        "Manual session is idle and asking for your decision.",
+                        &question,
+                    )?;
+                    open_input_tasks.insert(session.task_id.clone());
+                    actions.push(action);
+                    continue;
+                }
+                if now.saturating_sub(session.started_at_unix) < MANUAL_SUPERVISION_GRACE_SECS {
+                    continue;
+                }
+
+                lock(state)?.record_manual_fingerprint(&session.id, &fingerprint);
+                let verification = verify_session(
+                    ctx.session.projects,
+                    ctx.session.tasks,
+                    ctx.session.sessions,
+                    ctx.session.memory,
+                    ctx.gate_runner,
+                    &session.id,
+                    CompletionRule::RequireVerifiedGate,
+                )?;
+                let failure = (!verification.task_closed && !verification.needs_human_review)
+                    .then(|| verification.evaluation.tail_output.clone());
+                let _ = record_session_telemetry(
+                    ctx.telemetry,
+                    &session,
+                    task.complexity(),
+                    verification.evaluation.verdict,
+                    failure,
+                );
+
+                if verification.task_closed {
+                    let _ = ctx.manual.close_session(&tmux);
+                    if let Some(worktrees) = ctx.session.worktrees {
+                        let _ = release_session_worktree(
+                            ctx.session.projects,
+                            worktrees,
+                            &session,
+                            true,
+                        );
+                    }
+                    let _ = resolve_open_input_requests_for_task(
+                        ctx.inputs,
+                        task.id(),
+                        "Closed automatically on green .gate.",
+                        now,
+                    );
+                    lock(state)?.clear_manual_fingerprint(&session.id);
+                    let _ = ctx.notifier.notify(
+                        "Kleiber God Mode: task completed",
+                        &format!(
+                            "{}: verification gate passed; manual session closed.",
+                            task.title()
+                        ),
+                        "default",
+                    );
+                    audit(
+                        ctx.session.logs,
+                        &GodModeAuditEvent {
+                            session_id: Some(session.id.clone()),
+                            provider_id: Some(session.provider_id.clone()),
+                            model: Some(session.model.clone()),
+                            outcome: Some("Done".to_string()),
+                            ..GodModeAuditEvent::for_task(
+                                AuditEventKind::Outcome,
+                                task.id(),
+                                task.project_id(),
+                                "Manual session idle with green .gate; task closed.",
+                                now,
+                            )
+                        },
+                    )?;
+                    actions.push(ManualSupervisionAction::ClosedDone {
+                        session_id: session.id.clone(),
+                        task_id: task.id().to_string(),
+                    });
+                } else if verification.needs_human_review {
+                    let question = format!(
+                        "Last output: {}\n\nReply to continue in the live terminal, or mark the task Done.",
+                        assessment.summary
+                    );
+                    let action = escalate_manual_session(
+                        ctx,
+                        &session,
+                        &task,
+                        NeedsInputKind::DecisionRequired,
+                        "Manual session is idle with no automatic .gate.",
+                        &question,
+                    )?;
+                    open_input_tasks.insert(session.task_id.clone());
+                    actions.push(action);
+                } else {
+                    let (clean_tail, _) = strip_ansi_and_osc(&verification.evaluation.tail_output);
+                    let question = format!(
+                        "Verification gate failed:\n{}\n\nReply to send instructions to the live terminal, or open it to fix.",
+                        clean_tail.trim()
+                    );
+                    let action = escalate_manual_session(
+                        ctx,
+                        &session,
+                        &task,
+                        NeedsInputKind::RetryCapReached,
+                        "Manual session is idle, but .gate failed.",
+                        &question,
+                    )?;
+                    open_input_tasks.insert(session.task_id.clone());
+                    actions.push(action);
+                }
+            }
+        }
+    }
+
+    Ok(actions)
 }
 
 fn session_output(ctx: &GodModeContext<'_>, session: &SessionRecord) -> String {
@@ -675,6 +977,143 @@ pub fn answer_input_request(
     Ok(request)
 }
 
+/// Records the human's answer: if the task has a live manual `tmux` session, forwards the answer
+/// directly into that terminal and clears its supervision fingerprint; otherwise re-queues the
+/// task for its next autonomous God Mode session.
+pub fn answer_input_request_with_dispatch(
+    ctx: &GodModeContext<'_>,
+    state: &Mutex<GodModeState>,
+    request_id: &str,
+    answer: &str,
+) -> Result<InputRequest, String> {
+    let mut request = ctx
+        .inputs
+        .find_input_request(request_id)?
+        .ok_or_else(|| format!("input request '{request_id}' does not exist"))?;
+    let now = ctx.clock.now_unix();
+    request.answer(answer, now).map_err(|e| e.to_string())?;
+
+    let live_manual = ctx
+        .session
+        .sessions
+        .list(Some(&request.project_id))?
+        .into_iter()
+        .find(|s| {
+            s.task_id == request.task_id
+                && s.status == SessionStatus::Running
+                && s.tmux_session.is_some()
+        });
+
+    if let Some(session) = live_manual {
+        let tmux = session.tmux_session.as_deref().unwrap_or_default();
+        ctx.manual.send_input(tmux, answer.trim())?;
+        ctx.inputs.save_input_request(&request)?;
+        lock(state)?.clear_manual_fingerprint(&session.id);
+        if let Some(mut task) = ctx.session.tasks.find_by_id(&request.task_id)? {
+            task.unblock();
+            let _ = task.move_to(KanbanStatus::InProgress, &HashSet::new());
+            ctx.session.tasks.save(&task)?;
+        }
+        audit(
+            ctx.session.logs,
+            &GodModeAuditEvent {
+                session_id: Some(session.id),
+                ..GodModeAuditEvent::for_task(
+                    AuditEventKind::Answered,
+                    &request.task_id,
+                    &request.project_id,
+                    "Operator answered; sent directly into live manual session.",
+                    now,
+                )
+            },
+        )?;
+        return Ok(request);
+    }
+
+    ctx.inputs.save_input_request(&request)?;
+    if let Some(mut task) = ctx.session.tasks.find_by_id(&request.task_id)? {
+        task.unblock();
+        ctx.session.tasks.save(&task)?;
+    }
+    audit(
+        ctx.session.logs,
+        &GodModeAuditEvent::for_task(
+            AuditEventKind::Answered,
+            &request.task_id,
+            &request.project_id,
+            "Operator answered; task re-queued with the answer in its context pack.",
+            now,
+        ),
+    )?;
+    Ok(request)
+}
+
+/// Closes every open `InputRequest` belonging to `task_id` (used when the task is marked Done).
+pub fn resolve_open_input_requests_for_task(
+    inputs: &dyn InputRequestRepository,
+    task_id: &str,
+    resolution_note: &str,
+    now_unix: u64,
+) -> Result<usize, String> {
+    let mut resolved = 0;
+    for mut request in inputs.list_input_requests()? {
+        if request.task_id == task_id && request.is_open() {
+            request
+                .answer(resolution_note, now_unix)
+                .map_err(|e| e.to_string())?;
+            inputs.save_input_request(&request)?;
+            resolved += 1;
+        }
+    }
+    Ok(resolved)
+}
+
+/// Suspends a live manual (`Conductor`) session cleanly from God Mode: detaches & terminates its
+/// `tmux` session and marks the session `Completed`, while keeping the task open so `Resume`
+/// continues the conversation later.
+pub fn suspend_manual_session(
+    ctx: &GodModeContext<'_>,
+    state: &Mutex<GodModeState>,
+    session_id: &str,
+) -> Result<SessionRecord, String> {
+    let mut session = ctx
+        .session
+        .sessions
+        .find_by_id(session_id)?
+        .ok_or_else(|| format!("session '{session_id}' does not exist"))?;
+    if session.status != SessionStatus::Running {
+        return Err(format!("session '{session_id}' is not running"));
+    }
+    let tmux = session
+        .tmux_session
+        .clone()
+        .ok_or_else(|| format!("session '{session_id}' is not a manual terminal session"))?;
+
+    let _ = ctx.manual.close_session(&tmux);
+    let now = ctx.clock.now_unix();
+    session.status = SessionStatus::Completed;
+    session.finished_at_unix = Some(now);
+    session.output_summary = "Suspended from God Mode; click Resume to continue.".to_string();
+    ctx.session.sessions.save(&session)?;
+    lock(state)?.clear_manual_fingerprint(&session.id);
+
+    audit(
+        ctx.session.logs,
+        &GodModeAuditEvent {
+            session_id: Some(session.id.clone()),
+            outcome: Some("Suspended".to_string()),
+            ..GodModeAuditEvent::for_task(
+                AuditEventKind::Outcome,
+                &session.task_id,
+                &session.project_id,
+                "Manual session suspended from God Mode; task stays open for Resume.",
+                now,
+            )
+        },
+    )?;
+    Ok(session)
+}
+
 /// Startup reconciliation: an autonomous (non-tmux) session can never survive an app restart,
 /// so any still marked Running is closed and its task returns to the ready queue.
 pub fn reconcile_interrupted_sessions(
@@ -728,7 +1167,7 @@ pub fn set_project_god_mode_excluded(
     ctx.settings.excluded_project_ids()
 }
 
-/// Builds the God Mode view: running (with log links), queued and waiting tasks.
+/// Builds the God Mode view: running (with log links), manual sessions, queued and waiting tasks.
 pub fn god_mode_overview(
     ctx: &GodModeContext<'_>,
     state: &Mutex<GodModeState>,
@@ -739,9 +1178,52 @@ pub fn god_mode_overview(
         .iter()
         .map(|t| t.task_id.as_str())
         .collect();
+
+    let all_tasks: std::collections::HashMap<String, String> = ctx
+        .session
+        .tasks
+        .list_all()?
+        .into_iter()
+        .map(|t| (t.id().to_string(), t.title().to_string()))
+        .collect();
+
+    let mut manual_sessions = Vec::new();
+    let mut manual_task_ids: HashSet<String> = HashSet::new();
+    for session in ctx.session.sessions.list(None)? {
+        if session.status != SessionStatus::Running {
+            continue;
+        }
+        let Some(tmux) = session.tmux_session.clone() else {
+            continue;
+        };
+        let (assessment, _) = inspect_manual_pane(ctx.manual, &tmux);
+        let occupies_slot = assessment.activity.occupies_concurrency_slot();
+        let task_title = all_tasks
+            .get(&session.task_id)
+            .cloned()
+            .unwrap_or_else(|| session.task_id.clone());
+        manual_task_ids.insert(session.task_id.clone());
+        manual_sessions.push(ManualSessionRow {
+            session_id: session.id,
+            task_id: session.task_id,
+            task_title,
+            project_id: session.project_id,
+            provider_name: session.provider_name,
+            model: session.model,
+            tmux_session: tmux,
+            activity: assessment.activity,
+            occupies_slot,
+            summary: assessment.summary,
+            started_at_unix: session.started_at_unix,
+        });
+    }
+    manual_sessions.sort_by_key(|m| m.started_at_unix);
+    let manual_active_count = manual_sessions.iter().filter(|m| m.occupies_slot).count();
+
     let mut queued: Vec<GodModeCandidate> = eligible_candidates(ctx)?
         .into_iter()
         .filter(|c| !in_flight.contains(c.task_id.as_str()))
+        .filter(|c| !manual_task_ids.contains(&c.task_id))
         .collect();
     queued.sort_by_key(|c| (c.priority, c.age_rank));
 
@@ -767,6 +1249,8 @@ pub fn god_mode_overview(
     Ok(GodModeOverview {
         snapshot,
         running,
+        manual_sessions,
+        manual_active_count,
         queued,
         waiting,
         excluded_project_ids: ctx.settings.excluded_project_ids()?,
@@ -1051,6 +1535,48 @@ mod tests {
         }
     }
 
+    #[derive(Default)]
+    struct FakeManualSessions {
+        panes: Mutex<HashMap<String, Result<String, String>>>,
+        sent: Mutex<Vec<(String, String)>>,
+        closed: Mutex<Vec<String>>,
+    }
+    impl FakeManualSessions {
+        fn set_pane(&self, tmux: &str, pane: &str) {
+            self.panes
+                .lock()
+                .unwrap()
+                .insert(tmux.to_string(), Ok(pane.to_string()));
+        }
+        fn set_capture_error(&self, tmux: &str, err: &str) {
+            self.panes
+                .lock()
+                .unwrap()
+                .insert(tmux.to_string(), Err(err.to_string()));
+        }
+    }
+    impl ManualSessionController for FakeManualSessions {
+        fn capture_pane(&self, tmux_session: &str) -> Result<String, String> {
+            self.panes
+                .lock()
+                .unwrap()
+                .get(tmux_session)
+                .cloned()
+                .unwrap_or_else(|| Ok(String::new()))
+        }
+        fn send_input(&self, tmux_session: &str, input: &str) -> Result<(), String> {
+            self.sent
+                .lock()
+                .unwrap()
+                .push((tmux_session.to_string(), input.to_string()));
+            Ok(())
+        }
+        fn close_session(&self, tmux_session: &str) -> Result<(), String> {
+            self.closed.lock().unwrap().push(tmux_session.to_string());
+            Ok(())
+        }
+    }
+
     struct FakeClock(Mutex<u64>);
     impl Clock for FakeClock {
         fn now_unix(&self) -> u64 {
@@ -1165,6 +1691,7 @@ mod tests {
         settings: FakeSettings,
         inputs: FakeInputs,
         terminator: FakeTerminator,
+        manual: FakeManualSessions,
         clock: FakeClock,
         runner: Arc<FakeRunner>,
         resolver: FakeResolver,
@@ -1202,6 +1729,7 @@ mod tests {
                 settings: FakeSettings::default(),
                 inputs: FakeInputs::default(),
                 terminator: FakeTerminator::default(),
+                manual: FakeManualSessions::default(),
                 clock: FakeClock(Mutex::new(1_000)),
                 resolver: FakeResolver(runner.clone()),
                 runner,
@@ -1234,6 +1762,7 @@ mod tests {
                 settings: &self.settings,
                 inputs: &self.inputs,
                 terminator: &self.terminator,
+                manual: &self.manual,
                 engine: &DeterministicDecisionEngine,
                 clock: &self.clock,
             }
@@ -1785,5 +2314,291 @@ mod tests {
             state.lock().unwrap().snapshot().status,
             GodModeStatus::PausedForQuota
         );
+    }
+
+    #[test]
+    fn idle_manual_sessions_do_not_starve_god_mode_slots_while_working_ones_do() {
+        let world = World::new(
+            vec![
+                new_task("m1", "pc", TaskPriority::Low),
+                new_task("m2", "pc", TaskPriority::Low),
+                new_task("m3", "pc", TaskPriority::Low),
+                new_task("a1", "pa", TaskPriority::High),
+                new_task("b1", "pb", TaskPriority::High),
+            ],
+            vec![completed(&["ok"])],
+            FakeGate::scripted(vec![Some(GateVerdict::Passed)]),
+        );
+        for task_id in ["m1", "m2", "m3"] {
+            world.running_manual_session("pc", task_id, ExecutionMode::Conductor);
+            world.manual.set_pane(
+                &format!("kleiber-{task_id}"),
+                "All tests pass.\n──────────\n❯ \n──────────\nshift+tab to cycle",
+            );
+        }
+        let ctx = world.ctx();
+        let state = Mutex::new({
+            let mut s = GodModeState::new(2);
+            s.turn_on();
+            s
+        });
+
+        let overview = god_mode_overview(&ctx, &state).unwrap();
+        assert_eq!(overview.manual_sessions.len(), 3);
+        assert_eq!(overview.manual_active_count, 0);
+        assert!(overview.manual_sessions.iter().all(|m| !m.occupies_slot));
+        assert!(overview
+            .queued
+            .iter()
+            .all(|c| !matches!(c.task_id.as_str(), "m1" | "m2" | "m3")));
+
+        // 3 idle manual sessions must not block the 2-slot God Mode queue.
+        let launches = plan_god_mode_tick(&ctx, &state).unwrap();
+        let ids: Vec<&str> = launches.iter().map(|l| l.task_id.as_str()).collect();
+        assert_eq!(ids, vec!["a1", "b1"]);
+
+        // Now mark one manual session actively working; it must occupy a slot.
+        let state2 = Mutex::new({
+            let mut s = GodModeState::new(2);
+            s.turn_on();
+            s
+        });
+        world.manual.set_pane(
+            "kleiber-m1",
+            "Running tests...\n⠋ working (esc to interrupt)",
+        );
+        world
+            .manual
+            .set_capture_error("kleiber-m2", "tmux unavailable");
+        let overview2 = god_mode_overview(&ctx, &state2).unwrap();
+        assert_eq!(overview2.manual_active_count, 2);
+        assert!(plan_god_mode_tick(&ctx, &state2).unwrap().is_empty());
+        assert_eq!(
+            state2.lock().unwrap().snapshot().idle_reason,
+            Some(IdleReason::AtCapacity)
+        );
+    }
+
+    #[test]
+    fn supervise_manual_sessions_handles_green_red_unverified_questions_and_exclusions() {
+        let mut t_green = new_task("t-green", "pa", TaskPriority::High);
+        t_green
+            .move_to(KanbanStatus::InProgress, &HashSet::new())
+            .unwrap();
+        let mut t_red = new_task("t-red", "pb", TaskPriority::High);
+        t_red
+            .move_to(KanbanStatus::InProgress, &HashSet::new())
+            .unwrap();
+        let mut t_question = new_task("t-ask", "pa", TaskPriority::Medium);
+        t_question
+            .move_to(KanbanStatus::InProgress, &HashSet::new())
+            .unwrap();
+        let mut t_wait = new_task("t-wait", "pb", TaskPriority::Medium);
+        t_wait
+            .move_to(KanbanStatus::InProgress, &HashSet::new())
+            .unwrap();
+        let mut t_notes = new_task("t-notes", "notes", TaskPriority::Low);
+        t_notes
+            .move_to(KanbanStatus::InProgress, &HashSet::new())
+            .unwrap();
+        let mut t_excl = new_task("t-excl", "pc", TaskPriority::Low);
+        t_excl
+            .move_to(KanbanStatus::InProgress, &HashSet::new())
+            .unwrap();
+
+        let world = World::new(
+            vec![t_green, t_red, t_question, t_wait, t_notes, t_excl],
+            vec![completed(&["ok"])],
+            FakeGate::scripted(vec![
+                Some(GateVerdict::Passed),
+                Some(GateVerdict::Failed),
+                None,
+            ]),
+        );
+        world.settings.set_project_excluded("pc", true).unwrap();
+
+        world.running_manual_session("pa", "t-green", ExecutionMode::Conductor);
+        world.manual.set_pane(
+            "kleiber-t-green",
+            "Implemented feature and verified locally.\n──────────\n❯ \n──────────\nshift+tab to cycle",
+        );
+
+        world.running_manual_session("pb", "t-red", ExecutionMode::Conductor);
+        world.manual.set_pane(
+            "kleiber-t-red",
+            "Edited files.\n──────────\n> \n──────────\n? for shortcuts",
+        );
+
+        world.running_manual_session("pa", "t-ask", ExecutionMode::Conductor);
+        world.manual.set_pane(
+            "kleiber-t-ask",
+            "Everything is green.\nShould I publish release v0.1.28 now?\n──────────\n› \n──────────\nGPT-5 · ~/repo",
+        );
+
+        world.running_manual_session("pb", "t-wait", ExecutionMode::Conductor);
+        world.manual.set_pane(
+            "kleiber-t-wait",
+            "Running command\nDo you want to proceed?\n1. Yes\n2. Allow once",
+        );
+
+        world.running_manual_session("notes", "t-notes", ExecutionMode::Conductor);
+        world.manual.set_pane(
+            "kleiber-t-notes",
+            "Drafted the architecture memo.\n──────────\n❯ \n──────────\nshift+tab to cycle",
+        );
+
+        world.running_manual_session("pc", "t-excl", ExecutionMode::Conductor);
+        world.manual.set_pane(
+            "kleiber-t-excl",
+            "Finished work.\n──────────\n❯ \n──────────\nshift+tab to cycle",
+        );
+
+        let ctx = world.ctx();
+        let off = Mutex::new(GodModeState::new(4));
+        assert!(supervise_manual_sessions(&ctx, &off).unwrap().is_empty());
+
+        let state = enabled_state();
+        let actions = supervise_manual_sessions(&ctx, &state).unwrap();
+        assert_eq!(actions.len(), 5);
+
+        // t-green closed and tmux terminated.
+        assert_eq!(
+            world.tasks.find_by_id("t-green").unwrap().unwrap().status(),
+            KanbanStatus::Done
+        );
+        assert_eq!(
+            *world.manual.closed.lock().unwrap(),
+            vec!["kleiber-t-green".to_string()]
+        );
+
+        // Excluded project pc was never touched.
+        assert_eq!(
+            world.tasks.find_by_id("t-excl").unwrap().unwrap().status(),
+            KanbanStatus::InProgress
+        );
+
+        // Escalations recorded once for t-red, t-ask, t-wait, t-notes.
+        let requests = world.inputs.list_input_requests().unwrap();
+        let escalated_tasks: HashSet<&str> = requests.iter().map(|r| r.task_id.as_str()).collect();
+        assert_eq!(
+            escalated_tasks,
+            ["t-red", "t-ask", "t-wait", "t-notes"]
+                .into_iter()
+                .collect()
+        );
+        let red_req = requests.iter().find(|r| r.task_id == "t-red").unwrap();
+        assert_eq!(red_req.kind, NeedsInputKind::RetryCapReached);
+        let ask_req = requests.iter().find(|r| r.task_id == "t-ask").unwrap();
+        assert!(ask_req.question.contains("publish release v0.1.28"));
+
+        // Second pass with unchanged panes produces zero duplicate actions.
+        assert!(supervise_manual_sessions(&ctx, &state).unwrap().is_empty());
+    }
+
+    #[test]
+    fn answering_live_manual_request_sends_to_tmux_and_suspend_keeps_task_open() {
+        let mut t1 = new_task("t1", "pa", TaskPriority::High);
+        t1.move_to(KanbanStatus::InProgress, &HashSet::new())
+            .unwrap();
+        let t2 = new_task("t2", "pb", TaskPriority::Medium);
+
+        let world = World::new(
+            vec![t1, t2],
+            vec![completed(&["ok"])],
+            FakeGate::scripted(vec![Some(GateVerdict::Passed)]),
+        );
+        world.running_manual_session("pa", "t1", ExecutionMode::Conductor);
+        let req_live = InputRequest::open(
+            "t1",
+            "pa",
+            NeedsInputKind::DecisionRequired,
+            "Waiting",
+            "Proceed with release?",
+            10,
+        )
+        .unwrap();
+        world.inputs.save_input_request(&req_live).unwrap();
+        block_task(&world.tasks, "t1", &req_live.blocker_text()).unwrap();
+
+        let req_queued = InputRequest::open(
+            "t2",
+            "pb",
+            NeedsInputKind::DecisionRequired,
+            "Waiting",
+            "SQLite or JSON?",
+            11,
+        )
+        .unwrap();
+        world.inputs.save_input_request(&req_queued).unwrap();
+        block_task(&world.tasks, "t2", &req_queued.blocker_text()).unwrap();
+
+        let ctx = world.ctx();
+        let state = enabled_state();
+        state
+            .lock()
+            .unwrap()
+            .record_manual_fingerprint("manual-t1", "fp-1");
+
+        // Answering a task with a live manual session sends directly to tmux and clears fingerprint.
+        let answered =
+            answer_input_request_with_dispatch(&ctx, &state, &req_live.id, "Yes, release it")
+                .unwrap();
+        assert!(!answered.is_open());
+        assert_eq!(
+            *world.manual.sent.lock().unwrap(),
+            vec![("kleiber-t1".to_string(), "Yes, release it".to_string())]
+        );
+        assert!(!state
+            .lock()
+            .unwrap()
+            .is_manual_fingerprint_seen("manual-t1", "fp-1"));
+        assert_eq!(
+            world.tasks.find_by_id("t1").unwrap().unwrap().status(),
+            KanbanStatus::InProgress
+        );
+
+        // Answering a task without a live manual session re-queues it to Todo.
+        answer_input_request_with_dispatch(&ctx, &state, &req_queued.id, "SQLite").unwrap();
+        assert_eq!(
+            world.tasks.find_by_id("t2").unwrap().unwrap().status(),
+            KanbanStatus::Todo
+        );
+
+        // Suspending the live manual session closes tmux, completes the session, and leaves t1 open.
+        let suspended = suspend_manual_session(&ctx, &state, "manual-t1").unwrap();
+        assert_eq!(suspended.status, SessionStatus::Completed);
+        assert!(suspended.output_summary.contains("Resume"));
+        assert_eq!(
+            *world.manual.closed.lock().unwrap(),
+            vec!["kleiber-t1".to_string()]
+        );
+        assert_eq!(
+            world.tasks.find_by_id("t1").unwrap().unwrap().status(),
+            KanbanStatus::InProgress
+        );
+        assert!(suspend_manual_session(&ctx, &state, "manual-t1").is_err());
+        assert!(suspend_manual_session(&ctx, &state, "missing").is_err());
+
+        // Auto-resolving open requests when a task is marked Done.
+        let extra = InputRequest::open(
+            "t1",
+            "pa",
+            NeedsInputKind::DecisionRequired,
+            "r",
+            "Still needed?",
+            99,
+        )
+        .unwrap();
+        world.inputs.save_input_request(&extra).unwrap();
+        let resolved =
+            resolve_open_input_requests_for_task(&world.inputs, "t1", "Task marked Done.", 100)
+                .unwrap();
+        assert_eq!(resolved, 1);
+        assert!(world
+            .inputs
+            .list_input_requests()
+            .unwrap()
+            .iter()
+            .all(|r| !r.is_open()));
     }
 }

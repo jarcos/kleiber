@@ -1,10 +1,13 @@
 import { useState, type FormEvent } from "react";
 import {
   buildGodModeIndicator,
+  buildGodModeSlotSummary,
+  manualActivityLabel,
   needsInputLabel,
   partitionProjectsForGodMode,
   type GodModeOverview,
   type InputRequest,
+  type ManualSessionActivity,
 } from "../domain/godMode";
 import type { Project } from "../domain/portfolio";
 
@@ -17,6 +20,9 @@ interface GodModeViewProps {
   onAnswer: (requestId: string, answer: string) => Promise<void>;
   onToggleProjectExcluded: (projectId: string, excluded: boolean) => Promise<void>;
   onOpenTask: (projectId: string, taskId: string) => void;
+  onVerifyManualSession?: (sessionId: string) => Promise<void>;
+  onMarkTaskDone?: (taskId: string) => Promise<void>;
+  onSuspendManualSession?: (sessionId: string) => Promise<void>;
 }
 
 const TONE_COLOR = {
@@ -25,19 +31,31 @@ const TONE_COLOR = {
   paused: "text-[var(--amber)]",
 } as const;
 
+const MANUAL_ACTIVITY_TONE: Record<ManualSessionActivity, string> = {
+  working: "text-[var(--green)]",
+  waiting_for_input: "text-[var(--amber)]",
+  idle_at_prompt: "text-[var(--ink-muted)]",
+};
+
 const SECTION =
   "rounded-[10px] border border-[var(--border)] bg-[var(--bg-sidebar)] p-4";
 const SECTION_TITLE =
   "text-ui-11 font-medium uppercase tracking-[0.4px] text-[var(--ink-muted)]";
 const BUTTON =
   "h-[30px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-ui-12 font-medium text-[var(--ink-primary)] hover:border-[var(--border-hover)] disabled:opacity-40";
+const MINI_BUTTON =
+  "h-[26px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 text-ui-11 font-medium text-[var(--ink-primary)] hover:border-[var(--border-hover)] disabled:opacity-40";
 
 function AnswerForm({
   request,
+  hasLiveTerminal,
   onAnswer,
+  onMarkDone,
 }: {
   request: InputRequest;
+  hasLiveTerminal: boolean;
   onAnswer: (requestId: string, answer: string) => Promise<void>;
+  onMarkDone?: (taskId: string) => Promise<void>;
 }) {
   const [answer, setAnswer] = useState("");
   async function submit(event: FormEvent) {
@@ -52,12 +70,25 @@ function AnswerForm({
         aria-label={`Answer for ${request.task_id}`}
         value={answer}
         onChange={(e) => setAnswer(e.target.value)}
-        placeholder="Your answer; the task is re-queued with it"
+        placeholder={
+          hasLiveTerminal
+            ? "Reply directly to the live terminal"
+            : "Your answer; the task is re-queued with it"
+        }
         className="min-w-0 flex-1 rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1.5 text-ui-12 text-[var(--ink-secondary)]"
       />
       <button type="submit" disabled={!answer.trim()} className={BUTTON}>
-        Answer &amp; Re-queue
+        {hasLiveTerminal ? "Answer & Send" : "Answer & Re-queue"}
       </button>
+      {onMarkDone && (
+        <button
+          type="button"
+          onClick={() => void onMarkDone(request.task_id)}
+          className={BUTTON}
+        >
+          Mark Done
+        </button>
+      )}
     </form>
   );
 }
@@ -71,11 +102,17 @@ export function GodModeView({
   onAnswer,
   onToggleProjectExcluded,
   onOpenTask,
+  onVerifyManualSession,
+  onMarkTaskDone,
+  onSuspendManualSession,
 }: GodModeViewProps) {
   const snapshot = overview?.snapshot ?? null;
   const indicator = buildGodModeIndicator(snapshot);
+  const slotSummary = buildGodModeSlotSummary(overview);
   const enabled = snapshot?.enabled ?? false;
   const running = overview?.running ?? [];
+  const manualSessions = overview?.manual_sessions ?? [];
+  const liveManualTaskIds = new Set(manualSessions.map((m) => m.task_id));
   const queued = overview?.queued ?? [];
   const waiting = overview?.waiting ?? [];
   const projectRows = partitionProjectsForGodMode(
@@ -137,10 +174,12 @@ export function GodModeView({
 
       <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-6 py-5">
         <p className="text-ui-12 text-[var(--ink-body)]">
-          {indicator.detail} God Mode runs ready, unblocked tasks across
-          opted-in projects without supervision. Tasks reach Done only on a
-          green <code className="kleiber-mono">.gate</code>; anything else waits
-          for you here. It always starts off when Kleiber launches.
+          {indicator.detail}
+          {slotSummary ? ` ${slotSummary}` : ""} God Mode runs ready, unblocked
+          tasks across opted-in projects without supervision and supervises idle
+          manual terminals. Tasks reach Done only on a green{" "}
+          <code className="kleiber-mono">.gate</code>; anything else waits for
+          you here. It always starts off when Kleiber launches.
         </p>
 
         <section className={SECTION} aria-label="Running God Mode tasks">
@@ -181,6 +220,93 @@ export function GodModeView({
           )}
         </section>
 
+        {manualSessions.length > 0 && (
+          <section className={SECTION} aria-label="Open manual sessions">
+            <p className={SECTION_TITLE}>
+              Manual sessions ({manualSessions.length})
+            </p>
+            <ul className="mt-2 space-y-2.5 text-ui-12">
+              {manualSessions.map((row) => (
+                <li
+                  key={row.session_id}
+                  className="flex flex-col gap-1.5 border-t border-[var(--border)] pt-2.5 first:border-t-0 first:pt-0"
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0 truncate">
+                      <button
+                        type="button"
+                        onClick={() => onOpenTask(row.project_id, row.task_id)}
+                        className="font-medium text-[var(--ink-primary)] hover:underline"
+                      >
+                        {row.task_title}
+                      </button>
+                      <span className="text-[var(--ink-muted)]">
+                        {" "}
+                        · {projectName(row.project_id)} · {row.provider_name} (
+                        {row.model})
+                      </span>
+                      <span
+                        className={`kleiber-mono ml-2 text-ui-11 ${MANUAL_ACTIVITY_TONE[row.activity]}`}
+                      >
+                        {manualActivityLabel(row.activity)}
+                      </span>
+                      <span className="kleiber-mono ml-1.5 text-ui-10h text-[var(--ink-muted)]">
+                        · {row.occupies_slot ? "uses slot" : "idle · free"}
+                      </span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {onVerifyManualSession && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void onVerifyManualSession(row.session_id)
+                          }
+                          className={MINI_BUTTON}
+                        >
+                          Run .gate
+                        </button>
+                      )}
+                      {onMarkTaskDone && (
+                        <button
+                          type="button"
+                          onClick={() => void onMarkTaskDone(row.task_id)}
+                          className={MINI_BUTTON}
+                        >
+                          Mark Done
+                        </button>
+                      )}
+                      {onSuspendManualSession && (
+                        <button
+                          type="button"
+                          title="Close terminal and keep the task open for Resume"
+                          onClick={() =>
+                            void onSuspendManualSession(row.session_id)
+                          }
+                          className={MINI_BUTTON}
+                        >
+                          Suspend
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onOpenTask(row.project_id, row.task_id)}
+                        className="shrink-0 px-1.5 text-ui-11 text-[var(--blue)] hover:underline"
+                      >
+                        Open
+                      </button>
+                    </div>
+                  </div>
+                  {row.summary && (
+                    <p className="truncate text-ui-11 text-[var(--ink-body)]">
+                      {row.summary}
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
         <section className={SECTION} aria-label="Tasks waiting for input">
           <p className={SECTION_TITLE}>Needs input ({waiting.length})</p>
           {waiting.length === 0 ? (
@@ -207,10 +333,15 @@ export function GodModeView({
                     </button>
                   </p>
                   <p className="text-[var(--ink-body)]">{request.reason}</p>
-                  <p className="font-medium text-[var(--ink-secondary)]">
+                  <p className="whitespace-pre-wrap font-medium text-[var(--ink-secondary)]">
                     {request.question}
                   </p>
-                  <AnswerForm request={request} onAnswer={onAnswer} />
+                  <AnswerForm
+                    request={request}
+                    hasLiveTerminal={liveManualTaskIds.has(request.task_id)}
+                    onAnswer={onAnswer}
+                    onMarkDone={onMarkTaskDone}
+                  />
                 </li>
               ))}
             </ul>

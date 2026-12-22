@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   buildGodModeIndicator,
+  buildGodModeSlotSummary,
   describeIdleReason,
+  manualActivityLabel,
   needsInputLabel,
   partitionProjectsForGodMode,
+  type GodModeOverview,
   type GodModeSnapshot,
 } from "./godMode";
 import type { Project } from "./portfolio";
@@ -77,6 +80,28 @@ describe("God Mode presentation rules", () => {
     expect(needsInputLabel("credential_required")).toBe("Credential required");
     expect(needsInputLabel("retry_cap_reached")).toBe("Retry cap reached");
     expect(needsInputLabel("providers_exhausted")).toBe("All providers exhausted");
+
+    expect(manualActivityLabel("working")).toBe("Working");
+    expect(manualActivityLabel("waiting_for_input")).toBe("Needs input");
+    expect(manualActivityLabel("idle_at_prompt")).toBe("Idle at prompt");
+
+    expect(buildGodModeSlotSummary(null)).toBeNull();
+    const baseOverview: GodModeOverview = {
+      snapshot: snapshot({ status: "running", enabled: true }),
+      running: [],
+      manual_sessions: [],
+      manual_active_count: 0,
+      queued: [],
+      waiting: [],
+      excluded_project_ids: [],
+    };
+    expect(buildGodModeSlotSummary(baseOverview)).toBeNull();
+    expect(
+      buildGodModeSlotSummary({ ...baseOverview, manual_active_count: 1 }),
+    ).toContain("1 active manual session currently counts");
+    expect(
+      buildGodModeSlotSummary({ ...baseOverview, manual_active_count: 2 }),
+    ).toContain("2 active manual sessions currently count");
   });
 
   it("splits projects into opted-in and excluded lists", () => {

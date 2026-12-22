@@ -170,6 +170,7 @@ export interface SystemPort {
   setGodModeEnabled(enabled: boolean): Promise<GodModeSnapshot>;
   setGodModeLimit(limit: number): Promise<GodModeSnapshot>;
   stopAllGodMode(): Promise<StopAllReport>;
+  suspendGodModeSession(sessionId: string): Promise<SessionRecord>;
   answerInputRequest(requestId: string, answer: string): Promise<InputRequest>;
   setProjectGodModeExcluded(
     projectId: string,

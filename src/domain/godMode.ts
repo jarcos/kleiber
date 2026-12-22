@@ -55,6 +55,25 @@ export interface InputRequest {
   answered_at_unix: number | null;
 }
 
+export type ManualSessionActivity =
+  | "working"
+  | "waiting_for_input"
+  | "idle_at_prompt";
+
+export interface ManualSessionRow {
+  session_id: string;
+  task_id: string;
+  task_title: string;
+  project_id: string;
+  provider_name: string;
+  model: string;
+  tmux_session: string;
+  activity: ManualSessionActivity;
+  occupies_slot: boolean;
+  summary: string;
+  started_at_unix: number;
+}
+
 export interface GodModeRunningRow {
   task: InFlightTask;
   log_path: string | null;
@@ -63,6 +82,8 @@ export interface GodModeRunningRow {
 export interface GodModeOverview {
   snapshot: GodModeSnapshot;
   running: GodModeRunningRow[];
+  manual_sessions?: ManualSessionRow[];
+  manual_active_count?: number;
   queued: GodModeCandidate[];
   waiting: InputRequest[];
   excluded_project_ids: string[];
@@ -96,12 +117,30 @@ const NEEDS_INPUT_LABELS: Record<NeedsInputKind, string> = {
   providers_exhausted: "All providers exhausted",
 };
 
+const MANUAL_ACTIVITY_LABELS: Record<ManualSessionActivity, string> = {
+  working: "Working",
+  waiting_for_input: "Needs input",
+  idle_at_prompt: "Idle at prompt",
+};
+
 export function describeIdleReason(reason: IdleReason | null): string {
   return reason ? IDLE_REASONS[reason] : "";
 }
 
 export function needsInputLabel(kind: NeedsInputKind): string {
   return NEEDS_INPUT_LABELS[kind];
+}
+
+export function manualActivityLabel(activity: ManualSessionActivity): string {
+  return MANUAL_ACTIVITY_LABELS[activity];
+}
+
+export function buildGodModeSlotSummary(
+  overview: GodModeOverview | null,
+): string | null {
+  const active = overview?.manual_active_count ?? 0;
+  if (active <= 0) return null;
+  return `${active} active manual session${active === 1 ? "" : "s"} currently count${active === 1 ? "s" : ""} toward the concurrency limit.`;
 }
 
 /** Header and tray summary of the scheduler. */

@@ -17,7 +17,7 @@ import { DEFAULT_APPEARANCE } from "../domain/appearance";
 import { DEFAULT_LAYOUT } from "../domain/layout";
 import { App } from "./App";
 
-function createGodModeFake() {
+function createGodModeFake(over: Partial<GodModeOverview> = {}) {
   const overview: GodModeOverview = {
     snapshot: {
       status: "off",
@@ -27,6 +27,8 @@ function createGodModeFake() {
       idle_reason: null,
     },
     running: [],
+    manual_sessions: [],
+    manual_active_count: 0,
     queued: [
       {
         task_id: "t1",
@@ -51,6 +53,7 @@ function createGodModeFake() {
       },
     ],
     excluded_project_ids: [],
+    ...over,
   };
   let changed: ((snapshot: GodModeOverview["snapshot"]) => void) | null = null;
   return {
@@ -59,6 +62,7 @@ function createGodModeFake() {
       getGodModeOverview: vi.fn().mockImplementation(async () => ({
         ...overview,
         snapshot: { ...overview.snapshot },
+        manual_sessions: [...(overview.manual_sessions ?? [])],
       })),
       setGodModeEnabled: vi.fn().mockImplementation(async (enabled: boolean) => {
         overview.snapshot.enabled = enabled;
@@ -101,6 +105,38 @@ function createGodModeFake() {
         overview.running = [];
         return { stopped_tasks: ["t1"], terminated_sessions: ["sess-god"] };
       }),
+      suspendGodModeSession: vi
+        .fn()
+        .mockImplementation(async (sessionId: string) => {
+          const found = (overview.manual_sessions ?? []).find(
+            (m) => m.session_id === sessionId,
+          );
+          overview.manual_sessions = (overview.manual_sessions ?? []).filter(
+            (m) => m.session_id !== sessionId,
+          );
+          return {
+            id: sessionId,
+            project_id: found?.project_id ?? "p1",
+            task_id: found?.task_id ?? "t1",
+            provider_id: "claude-personal",
+            provider_name: found?.provider_name ?? "Claude Code",
+            provider_kind: "claude_cli",
+            model: found?.model ?? "sonnet",
+            effort: "medium",
+            mode: "conductor",
+            status: "completed",
+            allowed_mcps: [],
+            estimated_mcp_tokens_saved: 0,
+            rtk_enabled: false,
+            log_path: "",
+            tmux_session: found?.tmux_session ?? null,
+            command_preview: "claude",
+            started_at_unix: 1,
+            finished_at_unix: 2,
+            exit_code: 0,
+            output_summary: "Suspended from God Mode; click Resume to continue.",
+          };
+        }),
       answerInputRequest: vi
         .fn()
         .mockImplementation(async (requestId: string, answer: string) => {
@@ -1816,6 +1852,84 @@ describe("Kleiber 3-Pane Conductor App", () => {
       await screen.findByRole("button", { name: "Turn God Mode On" }),
     );
     expect(await screen.findByText(/no providers/)).toBeInTheDocument();
+  });
+
+  it("displays open manual sessions in God Mode with Run .gate, Suspend, Mark Done, and Answer & Send", async () => {
+    const godMode = createGodModeFake({
+      manual_sessions: [
+        {
+          session_id: "sess-man-1",
+          task_id: "t1",
+          task_title: "Fix audio session memory leak",
+          project_id: "p1",
+          provider_name: "Claude Code",
+          model: "sonnet",
+          tmux_session: "kleiber-t1",
+          activity: "idle_at_prompt",
+          occupies_slot: false,
+          summary: "All tests pass and sh .gate exited 0.",
+          started_at_unix: 100,
+        },
+      ],
+      manual_active_count: 1,
+      waiting: [
+        {
+          id: "input-t1-2",
+          task_id: "t1",
+          project_id: "p1",
+          kind: "decision_required",
+          reason: "Manual session is idle and asking for your decision.",
+          question: "Should I cut release v0.1.28?",
+          answer: null,
+          created_at_unix: 2,
+          answered_at_unix: null,
+        },
+      ],
+    });
+    const system = createInMemorySystem(godMode);
+    const user = userEvent.setup();
+    render(<App system={system} />);
+
+    await user.click(await screen.findByTestId("god-mode-indicator"));
+    const manualSection = await screen.findByRole("region", {
+      name: "Open manual sessions",
+    });
+    expect(manualSection).toHaveTextContent("Idle at prompt");
+    expect(manualSection).toHaveTextContent("idle · free");
+    expect(manualSection).toHaveTextContent("sh .gate exited 0");
+
+    // Live manual request uses Answer & Send.
+    await user.type(
+      screen.getByRole("textbox", { name: "Answer for t1" }),
+      "Yes, release it",
+    );
+    await user.click(screen.getByRole("button", { name: "Answer & Send" }));
+    expect(system.answerInputRequest).toHaveBeenCalledWith(
+      "input-t1-2",
+      "Yes, release it",
+    );
+    expect(
+      await screen.findByText(/Answer sent directly to the live terminal/),
+    ).toBeInTheDocument();
+
+    // Run .gate and Mark Done from the manual session row.
+    await user.click(
+      within(manualSection).getByRole("button", { name: "Run .gate" }),
+    );
+    expect(system.verifySessionGate).toHaveBeenCalledWith("sess-man-1");
+
+    await user.click(
+      within(manualSection).getByRole("button", { name: "Mark Done" }),
+    );
+    expect(system.moveTask).toHaveBeenCalledWith("t1", "done");
+
+    await user.click(
+      within(manualSection).getByRole("button", { name: "Suspend" }),
+    );
+    expect(system.suspendGodModeSession).toHaveBeenCalledWith("sess-man-1");
+    expect(
+      await screen.findByText(/Session suspended for t1/),
+    ).toBeInTheDocument();
   });
 });
 

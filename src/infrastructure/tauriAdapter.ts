@@ -459,6 +459,12 @@ export class TauriSystemAdapter implements SystemPort {
     return this.call<StopAllReport>("cmd_god_mode_stop_all");
   }
 
+  suspendGodModeSession(sessionId: string): Promise<SessionRecord> {
+    return this.call<SessionRecord>("cmd_god_mode_suspend_session", {
+      sessionId,
+    });
+  }
+
   answerInputRequest(requestId: string, answer: string): Promise<InputRequest> {
     return this.call<InputRequest>("cmd_answer_input_request", {
       requestId,

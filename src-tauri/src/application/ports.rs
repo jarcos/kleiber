@@ -401,3 +401,13 @@ pub trait TaskDeleter: Send + Sync {
 pub trait ImagePicker: Send + Sync {
     fn pick_images(&self) -> Result<Vec<String>, String>;
 }
+
+/// Narrow port letting God Mode inspect, reply to, and cleanly close live manual (`tmux`) sessions.
+pub trait ManualSessionController: Send + Sync {
+    /// Captures the visible terminal pane of a live manual session.
+    fn capture_pane(&self, tmux_session: &str) -> Result<String, String>;
+    /// Sends a line of operator input (followed by Enter) into a live manual session.
+    fn send_input(&self, tmux_session: &str, input: &str) -> Result<(), String>;
+    /// Detaches any attached PTY and terminates the manual `tmux` session cleanly.
+    fn close_session(&self, tmux_session: &str) -> Result<(), String>;
+}

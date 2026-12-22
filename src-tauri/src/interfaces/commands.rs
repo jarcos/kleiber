@@ -14,9 +14,11 @@ use crate::application::attachments::{
 };
 use crate::application::conventions::{refresh_projects, RefreshReport};
 use crate::application::god_mode::{
-    answer_input_request, god_mode_overview, plan_god_mode_tick, reconcile_interrupted_sessions,
-    run_god_mode_task, set_god_mode_enabled, set_project_god_mode_excluded, stop_all_god_mode,
-    GodModeContext, GodModeOverview, GodModeTaskReport, StopAllReport,
+    answer_input_request_with_dispatch, god_mode_overview, plan_god_mode_tick,
+    reconcile_interrupted_sessions, resolve_open_input_requests_for_task, run_god_mode_task,
+    set_god_mode_enabled, set_project_god_mode_excluded, stop_all_god_mode,
+    supervise_manual_sessions, suspend_manual_session, GodModeContext, GodModeOverview,
+    GodModeTaskReport, ManualSupervisionAction, StopAllReport,
 };
 use crate::application::improvement::{
     decide_proposal, evaluate_improvement_proposals, get_telemetry_overview,
@@ -36,10 +38,10 @@ use crate::application::portfolio::{
 };
 use crate::application::ports::{
     AttachmentStore, ClipboardWriter, ConventionsStore, DirectoryPicker, GateRunner,
-    GitHostIdentity, ImagePicker, MemoryStore, Notifier, ProviderReadinessProbe, QuotaProbe,
-    RunnerResolver, SessionLivenessProbe, SessionLogStore, SessionRepository, SkillSyncStore,
-    SystemClock, SystemFontCatalog, TaskImporter, TaskRepository, TriageRunner, WorkspaceInspector,
-    WorkspaceProvisioner, WorktreeManager,
+    GitHostIdentity, ImagePicker, ManualSessionController, MemoryStore, Notifier,
+    ProviderReadinessProbe, QuotaProbe, RunnerResolver, SessionLivenessProbe, SessionLogStore,
+    SessionRepository, SkillSyncStore, SystemClock, SystemFontCatalog, TaskImporter,
+    TaskRepository, TriageRunner, WorkspaceInspector, WorkspaceProvisioner, WorktreeManager,
 };
 use crate::application::quota::{
     failover_session, list_provider_quotas, profiles_with_live_quotas, record_launch_quota,
@@ -628,6 +630,16 @@ impl AppState {
         let task = move_task(self.sqlite.as_ref(), task_id, next_status)?;
         if next_status == KanbanStatus::Done {
             self.close_task_live_sessions(task_id);
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let _ = resolve_open_input_requests_for_task(
+                self.sqlite.as_ref(),
+                task_id,
+                "Task marked Done.",
+                now,
+            );
         }
         Ok(task)
     }
@@ -648,6 +660,16 @@ impl AppState {
                     let _ = kill_tmux_session(&SystemProcessExecutor, tmux);
                 }
                 self.release_task_worktrees(&session.task_id);
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let _ = resolve_open_input_requests_for_task(
+                    self.sqlite.as_ref(),
+                    &session.task_id,
+                    "Verification gate passed; task closed.",
+                    now,
+                );
             }
             let complexity = TaskRepository::find_by_id(self.sqlite.as_ref(), &session.task_id)?
                 .map(|t| t.complexity())
@@ -677,6 +699,23 @@ impl AppState {
         &self,
         run: impl FnOnce(&GodModeContext<'_>) -> Result<T, String>,
     ) -> Result<T, String> {
+        struct AppManualSessionController<'a> {
+            liveness: &'a dyn SessionLivenessProbe,
+            pty: &'a PtySessionManager,
+        }
+        impl ManualSessionController for AppManualSessionController<'_> {
+            fn capture_pane(&self, tmux_session: &str) -> Result<String, String> {
+                self.liveness.capture_tmux_pane(tmux_session)
+            }
+            fn send_input(&self, tmux_session: &str, input: &str) -> Result<(), String> {
+                send_tmux_keys(&SystemProcessExecutor, tmux_session, input)
+            }
+            fn close_session(&self, tmux_session: &str) -> Result<(), String> {
+                self.pty.detach(tmux_session);
+                kill_tmux_session(&SystemProcessExecutor, tmux_session)
+            }
+        }
+
         let cfg = self.current_config();
         let ntfy = NtfyNotifier::system(cfg.ntfy_server.clone(), cfg.ntfy_topic.clone());
         let desktop = self.desktop_notifier.lock().unwrap().clone();
@@ -685,6 +724,10 @@ impl AppState {
             channels.push(desktop);
         }
         let notifier = FanoutNotifier::new(channels);
+        let manual = AppManualSessionController {
+            liveness: self.liveness.as_ref(),
+            pty: &self.pty,
+        };
         let ctx = GodModeContext {
             session: self.session_context(&cfg, &cfg.providers),
             quotas: self.sqlite.as_ref(),
@@ -694,6 +737,7 @@ impl AppState {
             settings: self.sqlite.as_ref(),
             inputs: self.sqlite.as_ref(),
             terminator: self.processes.as_ref(),
+            manual: &manual,
             engine: &DeterministicDecisionEngine,
             clock: &SystemClock,
         };
@@ -757,6 +801,17 @@ impl AppState {
         self.with_god_mode(|ctx| plan_god_mode_tick(ctx, &self.god_mode))
     }
 
+    /// Supervises live manual (`Conductor` / `tmux`) sessions while God Mode is enabled.
+    pub fn god_mode_supervise_manual(&self) -> Result<Vec<ManualSupervisionAction>, String> {
+        let _ = reconcile_live_sessions(self.sqlite.as_ref(), self.liveness.as_ref(), None);
+        self.with_god_mode(|ctx| supervise_manual_sessions(ctx, &self.god_mode))
+    }
+
+    /// Suspends a live manual (`Conductor`) session cleanly while keeping its task open for Resume.
+    pub fn god_mode_suspend_session(&self, session_id: &str) -> Result<SessionRecord, String> {
+        self.with_god_mode(|ctx| suspend_manual_session(ctx, &self.god_mode, session_id))
+    }
+
     /// Runs one dispatched God Mode task to completion (blocking; call from a worker thread).
     pub fn god_mode_run(&self, launch: &LaunchDecision) -> Result<GodModeTaskReport, String> {
         self.with_god_mode(|ctx| run_god_mode_task(ctx, &self.god_mode, launch))
@@ -767,14 +822,9 @@ impl AppState {
     }
 
     pub fn answer_input(&self, request_id: &str, answer: &str) -> Result<InputRequest, String> {
-        answer_input_request(
-            self.sqlite.as_ref(),
-            self.sqlite.as_ref(),
-            self.logs.as_ref(),
-            &SystemClock,
-            request_id,
-            answer,
-        )
+        self.with_god_mode(|ctx| {
+            answer_input_request_with_dispatch(ctx, &self.god_mode, request_id, answer)
+        })
     }
 
     pub fn set_project_god_mode_excluded(
@@ -1546,11 +1596,29 @@ pub async fn cmd_god_mode_stop_all(
 
 #[tauri::command]
 pub fn cmd_answer_input_request(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     request_id: String,
     answer: String,
 ) -> Result<InputRequest, String> {
-    state.answer_input(&request_id, &answer)
+    let request = state.answer_input(&request_id, &answer)?;
+    if let Ok(snapshot) = state.god_mode_snapshot() {
+        let _ = app.emit(GOD_MODE_CHANGED_EVENT, &snapshot);
+    }
+    Ok(request)
+}
+
+#[tauri::command]
+pub async fn cmd_god_mode_suspend_session(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<SessionRecord, String> {
+    let session = state.god_mode_suspend_session(&session_id)?;
+    if let Ok(snapshot) = state.god_mode_snapshot() {
+        let _ = app.emit(GOD_MODE_CHANGED_EVENT, &snapshot);
+    }
+    Ok(session)
 }
 
 #[tauri::command]
@@ -2559,5 +2627,110 @@ mod tests {
         assert!(state.remove_mcp_server("missing").is_err());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn app_state_supervises_and_suspends_manual_sessions_and_clears_input_requests_on_done() {
+        let state = AppState::in_memory();
+        let cfg = state.current_config();
+        register_project(
+            state.sqlite.as_ref(),
+            RegisterProjectCommand {
+                id: "p-gm-manual".into(),
+                name: "Manual Sup".into(),
+                relative_path: "/tmp/kleiber-manual-sup".into(),
+                kind: ProjectKind::GitRepository,
+                phase: ProjectPhase::Active,
+            },
+            cfg.max_prioritized_projects,
+        )
+        .unwrap();
+        create_task(
+            state.sqlite.as_ref(),
+            state.sqlite.as_ref(),
+            NewTaskInput {
+                id: "t-sup".into(),
+                project_id: "p-gm-manual".into(),
+                external_code: None,
+                title: "Manual supervised task".into(),
+                description: String::new(),
+                status: KanbanStatus::InProgress,
+                priority: crate::domain::task::TaskPriority::High,
+                complexity: TaskComplexity::Standard,
+                verification_command: None,
+                depends_on: vec![],
+                blocked_by: None,
+            },
+        )
+        .unwrap();
+        let req = InputRequest::open(
+            "t-sup",
+            "p-gm-manual",
+            crate::domain::god_mode::NeedsInputKind::DecisionRequired,
+            "Waiting",
+            "Ship it?",
+            42,
+        )
+        .unwrap();
+        crate::application::ports::InputRequestRepository::save_input_request(
+            state.sqlite.as_ref(),
+            &req,
+        )
+        .unwrap();
+
+        SessionRepository::save(
+            state.sqlite.as_ref(),
+            &SessionRecord {
+                id: "sess-manual-sup".into(),
+                project_id: "p-gm-manual".into(),
+                task_id: "t-sup".into(),
+                provider_id: "claude-personal".into(),
+                provider_name: "Claude Code".into(),
+                provider_kind: ProviderKind::ClaudeCli,
+                model: "sonnet".into(),
+                effort: crate::domain::routing::ModelEffort::Medium,
+                mode: ExecutionMode::Conductor,
+                status: SessionStatus::Running,
+                allowed_mcps: vec![],
+                estimated_mcp_tokens_saved: 0,
+                rtk_enabled: false,
+                log_path: String::new(),
+                tmux_session: Some("kleiber-nonexistent-test-session".into()),
+                command_preview: "claude".into(),
+                started_at_unix: 1,
+                finished_at_unix: None,
+                exit_code: None,
+                output_summary: String::new(),
+                worktree_path: None,
+            },
+        )
+        .unwrap();
+
+        // When God Mode is off, supervision is a no-op.
+        assert!(state.god_mode_supervise_manual().unwrap().is_empty());
+
+        // Suspending a running manual session marks it Completed while keeping task open.
+        // Re-save as Running since reconcile_live_sessions marked the non-existent tmux ended.
+        let mut rec = SessionRepository::find_by_id(state.sqlite.as_ref(), "sess-manual-sup")
+            .unwrap()
+            .unwrap();
+        rec.status = SessionStatus::Running;
+        SessionRepository::save(state.sqlite.as_ref(), &rec).unwrap();
+        let suspended = state.god_mode_suspend_session("sess-manual-sup").unwrap();
+        assert_eq!(suspended.status, SessionStatus::Completed);
+
+        // Moving task to Done auto-resolves open input requests for it.
+        let done = state
+            .move_task_with_cleanup("t-sup", KanbanStatus::Done)
+            .unwrap();
+        assert_eq!(done.status(), KanbanStatus::Done);
+        let open = crate::application::ports::InputRequestRepository::list_input_requests(
+            state.sqlite.as_ref(),
+        )
+        .unwrap()
+        .into_iter()
+        .filter(InputRequest::is_open)
+        .count();
+        assert_eq!(open, 0);
     }
 }

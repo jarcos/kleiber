@@ -283,6 +283,7 @@ describe("TauriSystemAdapter", () => {
     await adapter.setGodModeEnabled(true);
     await adapter.setGodModeLimit(3);
     await adapter.stopAllGodMode();
+    await adapter.suspendGodModeSession("sess-1");
     await adapter.answerInputRequest("input-t1-1", "Use SQLite");
     await adapter.setProjectGodModeExcluded("p1", true);
     expect(call.mock.calls).toEqual([
@@ -290,6 +291,7 @@ describe("TauriSystemAdapter", () => {
       ["cmd_set_god_mode_enabled", { enabled: true }],
       ["cmd_set_god_mode_limit", { limit: 3 }],
       ["cmd_god_mode_stop_all"],
+      ["cmd_god_mode_suspend_session", { sessionId: "sess-1" }],
       ["cmd_answer_input_request", { requestId: "input-t1-1", answer: "Use SQLite" }],
       ["cmd_set_project_god_mode_excluded", { projectId: "p1", excluded: true }],
     ]);
