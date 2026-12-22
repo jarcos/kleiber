@@ -550,8 +550,7 @@ impl AppState {
         let _ = reconcile_live_sessions(self.sqlite.as_ref(), self.liveness.as_ref(), None);
         let old_tmux = SessionRepository::find_by_id(self.sqlite.as_ref(), session_id)?
             .and_then(|s| s.tmux_session);
-        let live = self.live_providers(&cfg);
-        let ctx = self.session_context(&cfg, &live);
+        let ctx = self.session_context(&cfg, &cfg.providers);
         let repository = GitStateReader::system();
         let sources = HandoffSources {
             liveness: self.liveness.as_ref(),
@@ -1653,6 +1652,45 @@ mod tests {
     use crate::domain::project::ProjectKind;
     use crate::domain::routing::ProviderKind;
     use crate::domain::session::ExecutionMode;
+
+    #[test]
+    fn manual_review_bugs_import_once_with_reproduction_details() {
+        let state = AppState::in_memory();
+        register_project(
+            state.sqlite.as_ref(),
+            RegisterProjectCommand {
+                id: "review".into(),
+                name: "Review".into(),
+                relative_path: "~/Projects/review".into(),
+                kind: ProjectKind::GitRepository,
+                phase: ProjectPhase::Queue,
+            },
+            state.current_config().max_prioritized_projects,
+        )
+        .unwrap();
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/review-bugs.json");
+        let import = || {
+            state
+                .run_import("review", path, ImportFormat::FeaturesJson)
+                .unwrap()
+        };
+        let first = import();
+        assert!(first.imported > 0);
+        assert_eq!(first.skipped_duplicates, 0);
+        let second = import();
+        assert_eq!(second.imported, 0);
+        assert_eq!(second.skipped_duplicates, first.imported);
+        let tasks = state.sqlite.list_by_project("review").unwrap();
+        assert_eq!(tasks.len(), first.imported);
+        for task in tasks {
+            assert!(task.external_code().is_some());
+            assert_eq!(task.status(), KanbanStatus::Todo);
+            assert!(task.description().contains("Reproduce"));
+            assert!(task.description().contains("Expected"));
+            assert!(task.description().contains("Actual"));
+            assert_eq!(task.verification_command(), Some("sh .gate"));
+        }
+    }
 
     #[test]
     fn app_state_integrates_sqlite_importers_and_launch_preview() {

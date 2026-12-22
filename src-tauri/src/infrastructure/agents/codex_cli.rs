@@ -93,11 +93,17 @@ impl AgentRunner for CodexCliAdapter {
     fn build_command(&self, request: &SessionRequest) -> Result<AgentCommandSpec, String> {
         let program = request
             .provider_binary
-            .clone()
-            .unwrap_or_else(|| "codex".to_string());
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("codex")
+            .to_string();
 
         let mut env = Vec::new();
-        if let Some(home) = &request.provider_config_dir {
+        if let Some(home) = request
+            .provider_config_dir
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
             env.push((
                 "CODEX_HOME".to_string(),
                 expand_user_path(home).display().to_string(),
@@ -356,5 +362,85 @@ mod tests {
 
         request.recommendation.effort = ModelEffort::Low;
         assert!(args_of(&request).contains(&"model_reasoning_effort=\"low\"".to_string()));
+    }
+
+    #[test]
+    fn signin_spec_matches_task_execution_codex_home_and_default_fallback() {
+        use crate::application::readiness::build_signin_spec;
+        use crate::application::sessions::ProviderRuntimeSettings;
+        use crate::domain::routing::{ModelTiers, ProviderProfile};
+
+        let profiles = vec![ProviderProfile {
+            id: "codex-work".into(),
+            display_name: "Codex Work".into(),
+            kind: ProviderKind::CodexCli,
+            enabled: true,
+            available_quota_pct: 100,
+            models: ModelTiers {
+                light: "mini".into(),
+                standard: "gpt-test".into(),
+                deep: "pro".into(),
+            },
+        }];
+        let runtimes = vec![ProviderRuntimeSettings {
+            provider_id: "codex-work".into(),
+            binary: Some("/opt/bin/codex".into()),
+            config_dir: Some("~/.codex-work".into()),
+        }];
+
+        let expanded = expand_user_path("~/.codex-work").display().to_string();
+        let signin = build_signin_spec(&profiles, &runtimes, "codex-work", Some(expanded)).unwrap();
+
+        let mut request = sample_request(ExecutionMode::Conductor);
+        request.recommendation.provider_id = "codex-work".into();
+        request.provider_binary = runtimes[0].binary.clone();
+        request.provider_config_dir = runtimes[0].config_dir.clone();
+        let task_spec = CodexCliAdapter::default().build_command(&request).unwrap();
+        let task_account_env: Vec<(String, String)> = task_spec
+            .env
+            .into_iter()
+            .filter(|(k, _)| k != SESSION_ID_ENV)
+            .collect();
+
+        assert_eq!(signin.program, task_spec.program);
+        assert_eq!(signin.args, vec!["login"]);
+        assert_eq!(signin.env, task_account_env);
+
+        let default_signin = build_signin_spec(&profiles, &[], "codex-work", None).unwrap();
+        let mut default_request = sample_request(ExecutionMode::Conductor);
+        default_request.recommendation.provider_id = "codex-work".into();
+        let default_task_spec = CodexCliAdapter::default()
+            .build_command(&default_request)
+            .unwrap();
+        let default_task_env: Vec<(String, String)> = default_task_spec
+            .env
+            .into_iter()
+            .filter(|(k, _)| k != SESSION_ID_ENV)
+            .collect();
+        assert!(default_signin.env.is_empty());
+        assert_eq!(default_signin.env, default_task_env);
+
+        let blank_runtimes = vec![ProviderRuntimeSettings {
+            provider_id: "codex-work".into(),
+            binary: Some("   ".into()),
+            config_dir: Some("   ".into()),
+        }];
+        let blank_signin =
+            build_signin_spec(&profiles, &blank_runtimes, "codex-work", Some("   ".into()))
+                .unwrap();
+        default_request.provider_binary = Some("   ".into());
+        default_request.provider_config_dir = Some("   ".into());
+        let blank_task_spec = CodexCliAdapter::default()
+            .build_command(&default_request)
+            .unwrap();
+        let blank_task_env: Vec<(String, String)> = blank_task_spec
+            .env
+            .into_iter()
+            .filter(|(k, _)| k != SESSION_ID_ENV)
+            .collect();
+        assert_eq!(blank_signin.program, "codex");
+        assert_eq!(blank_signin.program, blank_task_spec.program);
+        assert!(blank_signin.env.is_empty());
+        assert_eq!(blank_signin.env, blank_task_env);
     }
 }

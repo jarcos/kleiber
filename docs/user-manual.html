@@ -1,0 +1,1625 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kleiber · Manual de usuario</title>
+<style>
+*{box-sizing:border-box}
+:root{
+ color-scheme:light;--bg:#fffefa;--side:#f7f6f1;--ink:#221f1b;--text:#45433f;--soft:#716d64;
+ --edge:#e5e2db;--chip:#f1efe9;--gold:#915007;--sel:#ffedc8;--accent:#bc650c;--bar:72px;
+ --mono:ui-monospace,SFMono-Regular,Consolas,monospace;
+ font:16px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+ background:var(--bg);color:var(--text)
+}
+:root.dark{color-scheme:dark;--bg:#191816;--side:#1f1e1b;--ink:#fff8e9;--text:#d5d1c9;--soft:#b6afa4;--edge:#393733;--chip:#2b2926;--gold:#ffc768;--sel:#46321c;--accent:#ffa93d}
+body,h1,h2,h3,p,ol,ul,form{margin:0}
+button,input{font:inherit;color:inherit}
+button,a{-webkit-tap-highlight-color:transparent}
+button{border:none;background:none;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:8px;color:var(--soft);border-radius:8px}
+button:hover,nav a:hover,#results a:hover,footer a:hover{background:var(--chip);color:var(--ink)}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+svg:not([viewBox]){width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+a{color:var(--gold);text-underline-offset:3px}
+header,.brand,.brand a,.actions,.languages,#trail,footer,.tracker,dialog form{display:flex;align-items:center}
+header{height:var(--bar);justify-content:space-between;padding:0 3vw 0 27px;background:var(--bg);border-bottom:1px solid var(--edge);position:sticky;top:0;z-index:5;gap:22px}
+.brand{gap:17px}
+.brand a{gap:10px;font-size:23px;font-weight:690;letter-spacing:-.9px;color:var(--ink);text-decoration:none}
+#manual{font-size:14px;color:var(--soft);border-left:1px solid var(--edge);padding-left:17px}
+#search{width:min(33vw,390px);border:1px solid var(--edge);background:var(--side);font-size:14px;justify-content:start;padding:7px 12px;gap:10px}
+#search:hover{border-color:var(--soft)}
+kbd{font:13px var(--mono);border:1px solid var(--edge);padding:3px 6px;border-radius:5px;margin-left:auto;background:var(--bg)}
+.actions{gap:6px}
+.languages{border:1px solid var(--edge);background:var(--side);padding:3px;border-radius:10px;margin-right:10px}
+.languages button{font:600 12px var(--mono);padding:7px 11px;border-radius:6px}
+.languages [aria-pressed=true]{background:var(--ink);color:var(--bg)}
+#menu{display:none}
+.layout{display:grid;grid-template-columns:clamp(272px,22vw,330px) minmax(0,1fr)}
+aside{background:var(--side);position:sticky;top:var(--bar);border-right:1px solid var(--edge);height:calc(100dvh - var(--bar));overflow:auto;scrollbar-width:thin;padding:23px 15px 40px}
+nav h3,.eyebrow,#count{font:600 11px/1.3 var(--mono);text-transform:uppercase;letter-spacing:1.3px}
+nav h3{margin:24px 12px 9px;color:var(--soft)}
+nav h3:first-child{margin-top:5px}
+nav a{display:flex;gap:13px;align-items:baseline;color:var(--text);font-size:14px;font-weight:490;line-height:1.35;padding:9px 12px;text-decoration:none;border-radius:8px}
+nav small{font:12px var(--mono);color:var(--soft)}
+nav a[aria-current]{background:var(--sel);color:var(--gold);font-weight:650}
+nav a[aria-current] small{color:inherit}
+main{width:min(86%,880px);margin:0 auto;padding:24px 0 62px;min-width:0}
+#trail{gap:10px;color:var(--soft);font-size:13px;margin:0 0 15px}
+#trail button{margin-left:auto}
+#cover{position:relative;overflow:hidden;background:linear-gradient(112deg,#1d1b19 45%,#372714);border-radius:18px;color:#fffaf0;isolation:isolate;padding:36px 40px;min-height:202px;display:flex;flex-direction:column;justify-content:center;align-items:start;gap:16px}
+#cover svg{position:absolute;height:100%;width:52%;right:0;top:0;z-index:-1;mask-image:linear-gradient(90deg,transparent,#000 38%)}
+.eyebrow{color:#ffbf59;display:flex;gap:10px;align-items:center}
+.eyebrow:before{content:"";height:1px;background:currentColor;width:24px}
+h1{overflow-wrap:anywhere;font:500 clamp(38px,3.8vw,60px)/1.04 Georgia,serif;letter-spacing:-.045em;max-width:62%;text-wrap:balance;outline:none}
+.version{color:#e1dbd1;font-size:13px;letter-spacing:.3px}
+article{overflow-wrap:anywhere;line-height:1.72;font-size:16px;letter-spacing:.001em}
+article[lang=en]:not([data-active]),.ready section:not(.current),.ready section>h2,.ready article:not([data-active]){display:none}
+section{padding:9px 3px 0}
+.intro{font-size:17px;line-height:1.65}
+section p,section ul,section ol,.table,pre{margin-top:20px}
+strong,h2,h3,th{color:var(--ink);font-weight:620}
+section h3{font-size:23px;letter-spacing:-.5px;line-height:1.3;margin-top:35px}
+section li+li{margin-top:12px}
+section ol,section ul{padding-left:24px}
+li::marker{font-weight:bold;color:var(--accent)}
+li{padding-left:6px}
+.tracker{margin-top:31px;border-bottom:1px solid var(--edge);gap:14px;flex-wrap:wrap;padding:0 0 14px}
+.tracker strong{font-size:21px;letter-spacing:-.5px;margin-right:auto}
+.tracker span{color:var(--soft);font-size:13px}
+progress{accent-color:var(--accent);width:100px;height:7px;appearance:none;border:0;background:var(--edge);border-radius:6px;overflow:hidden}
+progress::-webkit-progress-bar{background:var(--edge)}
+progress::-webkit-progress-value{background:var(--accent)}
+progress::-moz-progress-bar{background:var(--accent)}
+.steps{padding:0;margin-top:0;list-style:none;counter-reset:step}
+.steps .step{margin:0;padding:23px 4px 23px 56px;position:relative;border-bottom:1px solid var(--edge);counter-increment:step}
+.step label{cursor:pointer;display:flex;align-items:center;font-size:18px;line-height:1.4;margin-bottom:8px;font-weight:630;letter-spacing:-.3px;color:var(--ink)}
+.step label:before{content:counter(step,decimal-leading-zero);position:absolute;left:1px;top:21px;color:var(--gold);background:var(--sel);border-radius:10px;font:550 14px/35px var(--mono);width:35px;text-align:center}
+.step input{order:1;cursor:pointer;flex:none;margin:0 0 0 auto;accent-color:var(--accent);width:19px;height:19px}
+.step input:checked+span{color:var(--gold);text-decoration:line-through}
+.notice,.steps+p{background:var(--side);padding:16px 21px;border-left:3px solid #d18a1c;border-radius:0 9px 9px 0}
+.table{border:1px solid var(--edge);border-radius:12px;overflow-x:auto}
+table{border-collapse:collapse;font-size:15px;line-height:1.55;width:100%;text-align:left;overflow-wrap:normal}
+th,td{padding:14px 16px;vertical-align:top;min-width:108px}
+th{background:var(--side);font-size:13px}
+td{border-top:1px solid var(--edge);min-width:145px}
+td:first-child{font-weight:550;color:var(--ink)}
+td:not(:first-child){min-width:200px}
+td code{overflow-wrap:anywhere}
+code{font: .88em/1.5 var(--mono);padding:2px 5px;background:var(--chip);border-radius:5px;color:var(--ink)}
+pre{background:#211f1d;color:#fae3b6;padding:0;border-radius:13px;overflow:hidden}
+pre code{display:block;color:inherit;padding:18px 22px;overflow:auto;background:none;font-size:14px;line-height:1.6}
+.codebar{border-radius:12px 12px 0 0;background:#211f1d;margin-top:20px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #49433c;color:#ffca73;font:12px var(--mono);padding:7px 12px 7px 20px}
+.codebar+pre{margin-top:0;border-radius:0 0 12px 12px}
+.codebar button{font:500 13px -apple-system,sans-serif;color:#eee7dd}
+.codebar button:hover{background:#39342f}
+footer{margin-top:40px;padding-top:20px;border-top:1px solid var(--edge);gap:12px}
+footer a{text-decoration:none;display:flex;align-items:center;gap:12px;color:var(--ink);font-weight:550;font-size:15px;max-width:49%;padding:10px 12px;line-height:1.35;border-radius:10px}
+footer small{display:block;color:var(--soft);font-weight:400;margin-bottom:4px}
+footer .next{margin-left:auto;text-align:right}
+dialog{background:var(--bg);border:1px solid var(--edge);border-radius:16px;padding:0;width:min(94vw,640px);color:var(--text);box-shadow:0 18px 75px #100f0e44;margin:10vh auto;max-height:80dvh}
+dialog::backdrop,#shade{background:#1b191768;backdrop-filter:blur(4px)}
+dialog form{gap:12px;border-bottom:1px solid var(--edge);padding:15px 20px}
+#query{outline:none;border:none;background:transparent;flex:1;min-width:0;font-size:17px}
+#count{padding:18px 22px 10px;color:var(--soft)}
+#results{max-height:54dvh;overflow:auto;padding:0 9px 10px}
+#results a{display:block;border-radius:9px;padding:11px 14px;text-decoration:none;font-size:15px;color:var(--text)}
+#results .chosen{background:var(--sel)}
+#results small{display:block;font-size:13px;color:var(--text);line-height:1.45}
+mark{background:#ffcb64;color:#261500;border-radius:3px}
+#feedback:not(:empty){position:fixed;left:50%;transform:translateX(-50%);bottom:24px;background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:10px;font-size:14px;z-index:10}
+@media(max-width:1060px){main{width:90%}#manual{display:none}#cover{padding:30px}}
+@media(max-width:850px){
+ :root{--bar:60px}
+ header{gap:6px;padding:0 14px}
+ .layout{display:block}
+ #menu{display:inline-flex}
+ .brand{gap:6px}
+ .brand a{font-size:20px}
+ .brand a svg{width:31px;height:31px}
+ aside{display:none;position:fixed;left:0;z-index:4;width:min(88vw,322px)}
+ aside.open{display:block}
+ #shade{position:fixed;inset:var(--bar) 0 0;z-index:3}
+ main{width:92%;padding-top:12px}
+ #trail{margin-bottom:8px}
+}
+@media screen and (max-width:680px){
+ #search{width:auto;margin-left:auto;border:none;background:none;padding:8px}
+ #search span,kbd{display:none}
+ .languages{margin-right:1px}
+ .languages button{padding:7px 9px}
+ .actions{gap:0}
+ #cover{padding:24px;min-height:170px;border-radius:13px;gap:12px}
+ h1{max-width:85%;font-size:clamp(31px,8.5vw,39px)}
+ #cover svg{width:50%;opacity:.6;mask-image:linear-gradient(90deg,transparent 15%,#000)}
+ .intro,article{font-size:15.5px}
+ .tracker{gap:6px}
+ .tracker strong{font-size:18px}
+ progress{width:55px}
+ .steps .step{padding:20px 1px}
+ .step label{gap:10px;font-size:17px}
+ .step label:before{position:static;font-size:12px;line-height:29px;width:29px}
+ footer a{font-size:13px;padding:4px}
+ .table{border:none;overflow:visible}
+ table,tbody,tr,td{display:block}
+ thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+ tr{margin:12px 0;border:1px solid var(--edge);border-radius:12px;overflow:hidden}
+ td{padding:11px 15px;overflow-wrap:anywhere}
+ td:first-child{background:var(--side);border:none;font-weight:650}
+ td+td:before{content:attr(data-label);font-size:12px;color:var(--soft);display:block;font-weight:600;margin-bottom:4px}
+}
+@media(max-width:470px){header{padding:0 7px;gap:1px}.brand{gap:0}.brand a{font-size:18px;gap:6px}.brand a svg{width:26px;height:26px}.actions button,#search{padding:7px}}
+@media(max-width:355px){.brand a svg{display:none}.tracker progress{display:none}}
+@media screen{.match{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}}
+@media print{
+ :root,:root.dark{color-scheme:light;--bg:white;--side:white;--edge:#aaa;--text:black;--ink:black;--soft:#444;--gold:#523919;--chip:#eee}
+ header,aside,footer,#cover,#trail,.tracker,.step input,#feedback,dialog,#shade,.codebar{display:none!important}
+ .layout,main,.ready article[data-active] section,.ready article[data-active] section h2{display:block!important}
+ main{width:100%;padding:0}
+ article,.intro,table,pre code{font-size:10pt;line-height:1.45}
+ section+section{break-before:page}
+ h2,h3{break-after:avoid}
+ tr,pre,li{break-inside:avoid}
+ pre code{white-space:pre-wrap;overflow-wrap:anywhere;color:black}
+ .step input:checked+span{text-decoration:none}
+ .table{overflow:visible}
+ td,td:not(:first-child),th{min-width:0;padding:7px;overflow-wrap:anywhere}
+}
+
+</style>
+</head>
+<body>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute"><symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><path d="M17 17l5 5M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0"/></symbol><symbol id="i-print" viewBox="0 0 24 24"><path d="M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6zM17 11.5h1"/></symbol><symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/></symbol><symbol id="i-sun" viewBox="0 0 24 24"><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0"/></symbol><symbol id="i-close" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></symbol><symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 9h11v12H9zM5 16H3V3h12v2"/></symbol><symbol id="i-left" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></symbol><symbol id="i-right" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol><symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14l4-4M7 11 5 13a4 4 0 0 0 6 6l2-2M11 7l2-2a4 4 0 0 1 6 6l-2 2"/></symbol><symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/></symbol></svg>
+<header>
+  <div class="brand">
+    <button id="menu" aria-controls="index" aria-expanded="false"><svg><use href="#i-menu"/></svg></button>
+    <a href="#first-task"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="36" height="36" aria-hidden="true">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1c1917" />
+      <stop offset="100%" stop-color="#0c0a09" />
+    </linearGradient>
+    <linearGradient id="baton" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#f59e0b" />
+      <stop offset="100%" stop-color="#fef3c7" />
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="224" fill="url(#bg)" />
+  <circle cx="512" cy="512" r="340" fill="none" stroke="#44403c" stroke-width="18" stroke-dasharray="140 50" />
+  <circle cx="512" cy="512" r="240" fill="none" stroke="#78716c" stroke-width="14" stroke-dasharray="90 45" />
+  <line x1="250" y1="774" x2="774" y2="250" stroke="url(#baton)" stroke-width="44" stroke-linecap="round" />
+  <circle cx="250" cy="774" r="46" fill="#d97706" />
+  <circle cx="774" cy="250" r="24" fill="#fef3c7" />
+</svg>
+Kleiber</a>
+    <span id="manual">Manual de usuario</span>
+  </div>
+  <button id="search"><svg><use href="#i-search"/></svg><span></span><kbd>/</kbd></button>
+  <div class="actions">
+    <div class="languages"><button id="es" lang="es" aria-label="Español">ES</button><button id="en" lang="en" aria-label="English">EN</button></div>
+    <button id="theme"><svg><use href="#i-moon"/></svg></button>
+    <button id="print"><svg><use href="#i-print"/></svg></button>
+  </div>
+</header>
+<div id="shade" hidden></div>
+<div class="layout">
+<aside id="index"><nav></nav></aside>
+<main>
+  <div id="trail"><svg><use href="#i-book"/></svg><span></span><button id="link"><svg><use href="#i-link"/></svg></button></div>
+  <div id="cover">
+    <div class="eyebrow"></div><h1 tabindex="-1"></h1>
+    <div class="version">Kleiber &nbsp; / &nbsp; macOS &nbsp; · &nbsp; v0.1.32</div>
+    <svg aria-hidden="true" viewBox="0 0 450 210" preserveAspectRatio="xMaxYMid slice">
+      <defs>
+        <linearGradient id="gold"><stop stop-color="#f8a22a" stop-opacity="0"/><stop offset=".46" stop-color="#ffb243"/><stop offset="1" stop-color="#ffe4ab"/></linearGradient>
+      </defs>
+      <g fill="none" stroke="url(#gold)" stroke-width="1" opacity=".8"><path d="M-20 130 C126 166 130 -54 240 103 S385 108 482 -74"/><path d="M-20 133 C126 161 130 -47 240 105 S385 101 482 -65"/><path d="M-20 136 C126 156 130 -40 240 107 S385 94 482 -56"/><path d="M-20 139 C126 151 130 -33 240 109 S385 87 482 -47"/><path d="M-20 142 C126 146 130 -26 240 111 S385 80 482 -38"/><path d="M-20 145 C126 141 130 -19 240 113 S385 73 482 -29"/><path d="M-20 148 C126 136 130 -12 240 115 S385 66 482 -20"/><path d="M-20 151 C126 131 130 -5 240 117 S385 59 482 -11"/><path d="M-20 154 C126 126 130 2 240 119 S385 52 482 -2"/><path d="M-20 157 C126 121 130 9 240 121 S385 45 482 7"/><path d="M-20 160 C126 116 130 16 240 123 S385 38 482 16"/><path d="M-20 163 C126 111 130 23 240 125 S385 31 482 25"/><path d="M-20 166 C126 106 130 30 240 127 S385 24 482 34"/><path d="M-20 169 C126 101 130 37 240 129 S385 17 482 43"/><path d="M-20 172 C126 96 130 44 240 131 S385 10 482 52"/><path d="M-20 175 C126 91 130 51 240 133 S385 3 482 61"/><path d="M-20 178 C126 86 130 58 240 135 S385 -4 482 70"/><path d="M-20 181 C126 81 130 65 240 137 S385 -11 482 79"/><path d="M-20 184 C126 76 130 72 240 139 S385 -18 482 88"/><path d="M-20 187 C126 71 130 79 240 141 S385 -25 482 97"/><path d="M-20 190 C126 66 130 86 240 143 S385 -32 482 106"/><path d="M-20 193 C126 61 130 93 240 145 S385 -39 482 115"/><path d="M-20 196 C126 56 130 100 240 147 S385 -46 482 124"/><path d="M-20 199 C126 51 130 107 240 149 S385 -53 482 133"/><path d="M-20 202 C126 46 130 114 240 151 S385 -60 482 142"/></g>
+      <circle cx="277" cy="111" r="95" stroke="#fddc98" stroke-opacity=".38" fill="none" stroke-dasharray="2 7"/>
+      <path d="M204 184L363 25" stroke="#ffedc8" stroke-width="3" stroke-linecap="round"/>
+      <circle cx="204" cy="184" r="7" fill="#ffb541"/><circle cx="363" cy="25" r="4" fill="#ffedc8"/>
+    </svg>
+  </div>
+  <noscript>Activa JavaScript para navegar en ambos idiomas. Enable JavaScript for bilingual navigation.</noscript>
+<article lang="es" data-source-sha256="ae1bd9e436c381ed341b6c84218a2b5f25b9ed1807fc768b9c751177a06d74b6">
+<section data-slug="first-task"><h2>Tu primera tarea</h2>
+<div class="intro"><p>Esta guía cubre la <strong>versión 0.1.32</strong> para macOS. Kleiber guarda los proyectos, las tareas y los registros de sesión en tu Mac. Puedes organizar el trabajo sin usar un agente. Al iniciar uno, su herramienta de línea de comandos (CLI) puede enviar contenido del proyecto al proveedor y modificar archivos según los permisos que le concedas.</p></div>
+<div class="tracker"><strong>Guía paso a paso</strong><span></span><progress max="5" value="0"></progress></div><ol class="steps">
+<li class="step"><label><input type="checkbox" value="0"><span>Instala Kleiber</span></label>Si tu Mac tiene un chip de Apple, abre el archivo firmado <code>Kleiber_*_aarch64.dmg</code> de <a target="_blank" rel="noopener" href="https://github.com/jarcos/kleiber/releases">Releases</a> y arrastra Kleiber a Aplicaciones. Para compilarlo desde el código fuente, consulta la <a target="_blank" rel="noopener" href="../README.md#quick-start">guía de desarrollo</a>. Instala Git para trabajar con repositorios, la CLI del agente que elijas para usar IA y <code>tmux</code> para las sesiones interactivas.</li>
+<li class="step"><label><input type="checkbox" value="1"><span>Configura tus proveedores</span></label>Abre <strong>Settings &amp; Subscriptions</strong> con <strong>⌘,</strong>. En <strong>Providers</strong>, deja conectados solo los proveedores instalados y disponibles. Guarda los cambios, vuelve a abrir los ajustes y comprueba el inicio de sesión. Mantén <strong>General → Default terminal permission mode</strong> en <strong>Ask</strong> mientras te familiarizas con los valores predeterminados de la CLI.</li>
+<li class="step"><label><input type="checkbox" value="2"><span>Conecta un proyecto</span></label>Pulsa <strong>+</strong> junto a <strong>Focus</strong>. Elige <strong>Local Folder</strong>, busca un repositorio de prácticas de confianza con un archivo <code>.gate</code> que funcione, elige <strong>Prioritized</strong>, revisa el flujo de trabajo y conecta la carpeta. Pulsa <strong>Open Workspace</strong>. El asistente puede escribir archivos, como se explica en el capítulo siguiente.</li>
+<li class="step"><label><input type="checkbox" value="3"><span>Crea una tarea</span></label>Pulsa <strong>+</strong> en el panel central. Elige <strong>Manual</strong>, confirma el proyecto de destino y escribe «Corregir el ejemplo de instalación». Añade «Corrige el comando de ejemplo en README.md. Deja el código intacto. Ejecuta la verificación existente». Selecciona <strong>Medium</strong> y <strong>Light</strong> y pulsa <strong>Create task</strong>.</li>
+<li class="step"><label><input type="checkbox" value="4"><span>Ejecuta y verifica</span></label>Selecciona la tarea en <strong>Now</strong>. Elige <strong>Conductor</strong>, comprueba el proveedor y el modelo y pulsa <strong>Start Agent</strong>. Lee la terminal y revisa los cambios antes de cerrar. Cuando el agente termine, pulsa <strong>Run .gate</strong>. Si la verificación se supera, la sesión se cierra y la tarea pasa a <strong>Done</strong>. Si falla, queda abierta para corregirla.</li>
+</ol>
+<p>Para probar Kleiber sin una CLI, crea un espacio desde <strong>New Local → Non-Code Workspace</strong>, añade a mano «Revisar el programa del curso» y prueba <strong>Workspace → Export kanban.md</strong>. Tras revisar el programa, pulsa <strong>Mark Done</strong>.</p>
+</section>
+<section data-slug="workspaces"><h2>Espacios de trabajo</h2>
+<p>Abre <strong>New Project / Workspace</strong> desde Focus o con <strong>⌘K</strong>. Elige el origen antes de editar el nombre y la ruta local sugeridos.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Origen</th>
+<th>Qué necesitas</th>
+<th>Ejemplo</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Clone Git Repo</td>
+<td>Una URL remota y un destino nuevo o vacío. Git gestiona la autenticación.</td>
+<td>Usa <code>https://github.com/jarcos/kleiber.git</code> o la dirección SSH <code>git@github.com:jarcos/kleiber.git</code>. Comprueba el nombre y la ruta sugeridos.</td>
+</tr>
+<tr>
+<td>Local Folder</td>
+<td>Una carpeta existente. Usa <strong>Auto-detect (.git)</strong> o indica Git Repository o Non-Code Workspace.</td>
+<td>Conecta <code>~/Projects/atlas</code> sin volver a clonarlo.</td>
+</tr>
+<tr>
+<td>New Local</td>
+<td>Una carpeta nueva o vacía. Elige Git Repository para ejecutar <code>git init</code> o Non-Code Workspace para archivos sin Git.</td>
+<td>Crea <code>~/Projects/field-notes</code> para tus notas de investigación.</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>General → Default Workspaces Folder</strong> define la carpeta base sugerida. Si la dejas vacía, Kleiber la deduce de los proyectos registrados o usa <code>~/Projects</code>. Evita segmentos como <code>..</code> en la ruta. Para un destino que ya contiene archivos, elige <strong>Local Folder</strong>.</p>
+<p><strong>Initial Phase</strong> empieza en <strong>Queue</strong>. Solo los proyectos <strong>Prioritized</strong> ocupan plazas en Focus. Los de las fases <strong>Active</strong>, <strong>Pilot</strong>, <strong>Clock</strong> y <strong>Queue</strong> siguen accesibles en <strong>parked workspaces</strong>. Cambia la fase desde <strong>Workspace → Focus Phase</strong>. El límite inicial es de tres proyectos. En Settings → General puedes elegir entre uno y cinco. Si alcanzas el límite, cambia de fase otro proyecto antes de dar prioridad al nuevo. Aparcar un proyecto <strong>no lo excluye de la automatización</strong>.</p>
+<h3>Flujo de trabajo y archivos del proyecto</h3>
+<p>En Git, elige <strong>Trunk</strong> para trabajar directamente en main o <strong>External</strong> para usar ramas por tarea y solicitudes de integración. <strong>Auto</strong> elige Trunk si no hay remoto o si el propietario coincide con tu usuario de GitHub CLI. Para los demás remotos, incluidos los de propiedad incierta, elige External. Si main está protegida en un repositorio de equipo, selecciona External expresamente. Estas indicaciones orientan al agente. Los permisos del repositorio siguen vigentes.</p>
+<p>Sigue el progreso del asistente y revisa las tecnologías detectadas, los manifiestos, la rama, el comando de verificación y los archivos del proyecto. El asistente puede generar <code>MEMORY.md</code> y crea <code>KLEIBER.md</code> con el perfil del proyecto si falta. Conserva los archivos existentes. En proyectos Git externos añade <code>KLEIBER.md</code>, <code>MEMORY.md</code> y <code>.claude/skills/</code> a <code>.git/info/exclude</code>. Revisa los cambios antes de hacer un commit, en especial los demás archivos generados.</p>
+<p>Edita <strong>Project profile</strong> entre los marcadores de <a target="_blank" rel="noopener" href="./conventions/KLEIBER.md">KLEIBER.md</a> para especificar el despliegue, el idioma y los archivos que los agentes deben dejar intactos. Para actualizar convenciones antiguas, abre <strong>Settings → Conventions → Preview refresh</strong>. Revisa cada resultado y usa <strong>Refresh</strong> para un proyecto o <strong>Refresh all</strong> para todos los desactualizados. La acción vuelve a leer los archivos, conserva el perfil y escribe los cambios de inmediato. Guarda una copia de las modificaciones fuera del perfil porque la plantilla sustituye ese texto. Kleiber omite los archivos que faltan, las versiones inválidas y los marcadores ambiguos. Respeta las versiones más recientes.</p>
+</section>
+<section data-slug="navigation"><h2>Navegación</h2>
+<p>En la barra izquierda eliges el proyecto o una vista global. El panel central muestra las tareas y el derecho presenta la tarea seleccionada, el plan de inicio, la terminal o la última sesión. Al abrir la aplicación, Kleiber da preferencia a un proyecto prioritario. La cifra de cada proyecto indica sus tareas abiertas. El punto ámbar señala una decisión pendiente, el azul indica actividad, el verde indica otras tareas abiertas y el gris indica que no hay tareas abiertas. Las decisiones tienen preferencia.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Vista</th>
+<th>Para qué sirve</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Now</td>
+<td>Agrupa las tareas del proyecto en Awaiting Decision, In Progress, Verification, To Do y Backlog, por ese orden.</td>
+</tr>
+<tr>
+<td>Done</td>
+<td>Reúne las tareas terminadas del proyecto. Los seis estados aparecen como grupos y encabezados al exportar. No hay un tablero de seis columnas para arrastrar tarjetas.</td>
+</tr>
+<tr>
+<td>Decisions</td>
+<td>Reúne las tareas en Awaiting Decision de todos los proyectos. Responde a las preguntas de God Mode desde su propia vista.</td>
+</tr>
+<tr>
+<td>Ready Queue</td>
+<td>Muestra To Do e In Progress de todos los proyectos. Comprueba las dependencias, ya que también aparecen tareas que aún no se pueden iniciar.</td>
+</tr>
+<tr>
+<td>Orchestrator &amp; Insights</td>
+<td>Permite ejecutar un lote limitado, revisar estadísticas y valorar propuestas.</td>
+</tr>
+<tr>
+<td>God Mode</td>
+<td>Gestiona la programación continua, las preguntas y los proyectos excluidos. El indicador de la barra lateral también abre esta vista.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Con <strong>⌘K</strong> puedes buscar en títulos, subtítulos y etiquetas. Escribe parte de una ruta, un título, un modelo o un resumen de sesión y pulsa un resultado. Aparecen hasta 12. Los resultados <strong>Start</strong> seleccionan una tarea abierta para revisarla. Inicia el trabajo en el panel derecho. Los resultados de sesiones llevan a la tarea y pueden mostrar el intento más reciente aunque elijas otro anterior. Para ver un registro histórico exacto, consulta su archivo JSONL.</p>
+<h3>Atajos de teclado</h3>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Teclas</th>
+<th>Acción</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>⌘K · ⌘, · ⌘/ o ⌘?</td>
+<td>Abren o cierran la paleta, los ajustes o la referencia de atajos, respectivamente.</td>
+</tr>
+<tr>
+<td>⌘1 a ⌘9</td>
+<td>Seleccionan una pestaña de terminal por su posición en el proyecto activo.</td>
+</tr>
+<tr>
+<td>⌘⇧[ o ⌘⇧]</td>
+<td>Retroceden o avanzan entre las pestañas de forma circular.</td>
+</tr>
+<tr>
+<td>⌘T</td>
+<td>Inicia la tarea seleccionada en el modo actual si está inactiva y en To Do, Backlog o In Progress. En los demás casos abre New Task cuando está disponible. Usa <strong>+</strong> para crear siempre una tarea.</td>
+</tr>
+<tr>
+<td>⌘W</td>
+<td>Cierra un diálogo o descarta una pestaña finalizada. Una sesión activa sigue en ejecución.</td>
+</tr>
+<tr>
+<td>⌘B</td>
+<td>Oculta o muestra toda la barra lateral durante la sesión de la aplicación.</td>
+</tr>
+<tr>
+<td>Opción+↑ u Opción+↓</td>
+<td>Mueven la tarea que tiene el foco dentro de su grupo.</td>
+</tr>
+<tr>
+<td>Esc</td>
+<td>Cierra diálogos o cancela el arrastre de una tarea. Guarda los borradores antes de cerrar.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Los atajos con Comando funcionan incluso con el foco en la terminal. Las combinaciones con Control siguen disponibles para la CLI. Pulsa el icono de la barra de menús de macOS o <strong>Show Kleiber</strong> para volver a la ventana. Desde ese menú también puedes activar o desactivar God Mode, detener todas sus sesiones o salir de Kleiber. Los menús de la aplicación incluyen información sobre Kleiber, edición, ocultación, tamaño de ventana y pantalla completa.</p>
+</section>
+<section data-slug="tasks"><h2>Tareas</h2>
+<h3>Crear y refinar</h3>
+<p><strong>Manual</strong> guarda una tarea en To Do con título obligatorio, descripción opcional, prioridad y complejidad. Los valores iniciales son Medium y Standard. La prioridad ordena el trabajo autónomo y la complejidad elige el nivel de modelo. Para una corrección de texto urgente y sencilla, elige High y Light. Para revisar un diseño con varias restricciones, prueba Standard o Deep. Usa la importación JSON para definir códigos de dependencias y comprobaciones por tarea.</p>
+<p><strong>Ask Agent</strong> abre una conversación para definir la tarea. Elige el proyecto y deja el proveedor en Auto o selecciona una CLI habilitada. Auto usa el nivel Light y la cuota disponible. Cada turno satisfactorio de definición o refinamiento se registra como una ejecución Light. Prueba «Define una exportación CSV con pruebas para resultados vacíos. Pregunta qué separador admitimos». Pulsa <strong>Scope with Agent</strong>. Un turno satisfactorio <strong>ya guarda la tarea</strong>. Revisa el estado, el proveedor, el resumen y las preguntas. Responde «Usa comas y conserva los campos entre comillas» con <strong>Refine Task</strong> para actualizar la misma tarjeta. <strong>Close Session</strong> la deja guardada. Si aparece <strong>Start Implementing Now</strong>, podrás iniciarla con los ajustes de ejecución actuales. Comprueba por separado el proveedor de ejecución y el que definió la tarea.</p>
+<p>El agente usa la memoria del proyecto, la conversación actual y la tarea existente si la estás refinando. Un bloqueo puede dejarla en Awaiting Decision. Si la respuesta indica que el trabajo ha empezado, puede pasar a In Progress. Si la CLI devuelve texto sin estructura, revisa la tarea que Kleiber genera a partir de tu petición. Si al guardar manualmente en otro espacio sigues en la vista anterior, abre <strong>Now</strong> en el proyecto que elegiste.</p>
+<h3>Adjuntar imágenes</h3>
+<p>En cualquiera de los dos modos, arrastra archivos al recuadro de imágenes o pulsa <strong>Choose images…</strong>. Para una tarea de diseño, adjunta <code>before.png</code> y <code>expected.webp</code> y describe la diferencia. Revisa las miniaturas y elimina los archivos incorrectos con <strong>×</strong>. Cada tarea admite hasta ocho imágenes PNG, JPEG, GIF o WebP de hasta 10 MiB cada una. Se rechazan archivos vacíos y duplicados con el mismo tamaño y nombre, sin distinguir mayúsculas ASCII.</p>
+<p>Si falla una copia durante la creación manual, se revierten los cambios. Ask Agent comprueba los archivos antes de consultar al agente, incluye las rutas en la petición y adjunta las copias tras guardar. Si falla este último paso, la tarea se conserva. Corrige los archivos y vuelve a refinarla. Los adjuntos anteriores se mantienen. El panel derecho muestra miniaturas, nombres y tamaños y permite eliminar imágenes. Si el proveedor no puede leerlas, describe su contenido.</p>
+<h3>Ordenar, pausar y eliminar</h3>
+<ul>
+<li>Arrastra la tarea hasta la línea de inserción o selecciónala y usa Opción+↑/↓. Solo puedes cambiar el orden relativo dentro del mismo proyecto y estado. El orden se conserva y afecta a la exportación, pero no a la programación automática.</li>
+<li>Usa <strong>Show full spec</strong> para las descripciones largas y revisa <strong>Depends on</strong> cuando aparezca. Una dependencia pendiente impide iniciar, verificar o completar la tarea. Termina primero el requisito previo.</li>
+<li>Con el cuadro de instrucciones visible, pulsa <strong>Pause / Block</strong>, escribe «Elegir el delimitador del CSV» y envíalo. Encontrarás la tarea en <strong>Decisions</strong>. <strong>Unblock &amp; Ready</strong> elimina el bloqueo y la devuelve a To Do sin iniciarla. Iniciarla directamente puede borrar el bloqueo, así que resuelve antes la decisión. Este control registra la consulta y deja los procesos de terminal en marcha. Si hay una solicitud de God Mode, responde desde el panel de la tarea con <strong>Answer &amp; Send</strong> si la terminal sigue activa o <strong>Answer &amp; Re-queue</strong> si la sesión ha terminado. La cola distingue <strong>Blocked · Decision</strong>, <strong>Needs input · God Mode</strong>, <strong>Blocked · .gate red</strong> y <strong>Paused · Quota</strong>. El contador Decisions incluye todas las tareas bloqueadas, mientras que el de God Mode refleja las solicitudes abiertas.</li>
+<li><strong>Delete task → Confirm delete</strong> elimina la tarea, sus registros de sesión y las copias de los adjuntos. <strong>Keep task</strong> cancela la acción. No se puede borrar una tarea con una sesión en marcha. Los archivos de registro independientes, las exportaciones y los cambios del repositorio pueden permanecer.</li>
+</ul>
+</section>
+<section data-slug="import-and-export"><h2>Importar y exportar</h2>
+<p>Selecciona el proyecto de destino, abre <strong>Workspace → One-Shot Import</strong>, elige el formato, introduce la ruta local y pulsa <strong>Import</strong>. El aviso indica cuántas tareas se han importado y cuántas se han omitido. Puedes usar cualquier nombre de archivo. Usa datos de confianza porque los comandos de verificación pueden ejecutarse en el espacio de trabajo.</p>
+<h3>FEATURES.json</h3>
+<p>Guarda el ejemplo en <code>~/Projects/atlas/FEATURES.json</code> dentro de un proyecto de prácticas con verificación configurada.</p>
+<pre class="json"><code>{
+  &quot;tasks&quot;: [
+    {
+      &quot;id&quot;: &quot;atlas-schema&quot;,
+      &quot;title&quot;: &quot;Define the export columns&quot;,
+      &quot;why&quot;: &quot;Readers need a stable CSV header.&quot;,
+      &quot;detail&quot;: &quot;Document the header and add an empty-result test.&quot;,
+      &quot;priority&quot;: 1,
+      &quot;check&quot;: &quot;sh .gate&quot;
+    },
+    {
+      &quot;id&quot;: &quot;atlas-export&quot;,
+      &quot;title&quot;: &quot;Write the CSV exporter&quot;,
+      &quot;depends_on&quot;: [&quot;atlas-schema&quot;],
+      &quot;blocked_by&quot;: &quot;Confirm the delimiter&quot;,
+      &quot;priority&quot;: 3,
+      &quot;done&quot;: false
+    }
+  ]
+}</code></pre>
+<p>La primera tarea empieza en To Do. La segunda necesita una decisión y que la primera haya terminado. Desbloquearla solo resuelve la decisión.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Campo</th>
+<th>Comportamiento al importar</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tasks</code></td>
+<td>Lista obligatoria dentro de un objeto JSON. También funciona la clave antigua <code>tareas</code>.</td>
+</tr>
+<tr>
+<td><code>id</code>, <code>title</code></td>
+<td>Cadenas obligatorias. Usa códigos y títulos únicos y no vacíos. Kleiber antepone el ID del proyecto al identificador interno y conserva el código original.</td>
+</tr>
+<tr>
+<td><code>why</code>, <code>detail</code></td>
+<td>Textos opcionales que se unen con una línea en blanco para formar la descripción. La clave <code>description</code> por sí sola se ignora.</td>
+</tr>
+<tr>
+<td><code>priority</code></td>
+<td>Entero de 0 a 255. 1–2 equivale a High, 3–4 a Medium y el resto a Low. Si se omite, se usa Medium. La complejidad importada es Standard.</td>
+</tr>
+<tr>
+<td><code>check</code></td>
+<td>Comando de shell opcional que sustituye la detección de la verificación del proyecto. Omítelo para usar la predeterminada.</td>
+</tr>
+<tr>
+<td><code>depends_on</code></td>
+<td>Lista de códigos o ID de tareas previas. Usa tareas del mismo proyecto y evita ciclos, incluido el código de la propia tarea. Elige códigos específicos de cada proyecto para evitar conflictos entre proyectos.</td>
+</tr>
+<tr>
+<td><code>done</code>, <code>blocked_by</code></td>
+<td>El booleano true marca Done. En otro caso, un motivo de bloqueo con contenido marca Awaiting Decision. El resto de tareas pasa a To Do.</td>
+</tr>
+</tbody>
+</table></div>
+<p>También se admiten los nombres antiguos <code>titulo</code>, <code>porque</code>, <code>detalle</code>, <code>prioridad</code>, <code>depende_de</code>, <code>hecha</code> y <code>bloqueada_por</code>. Usa una sola variante por campo.</p>
+<p>Para cargar los <a target="_blank" rel="noopener" href="./review-bugs.json">hallazgos confirmados de la revisión original de la versión 0.1.26</a>, elige <strong>FEATURES.json</strong> en el proyecto Kleiber e introduce la ruta de tu copia, por ejemplo <code>~/Projects/kleiber/docs/review-bugs.json</code>. Se crearán tareas abiertas con <code>sh .gate</code> como comprobación. <strong>Desactiva God Mode o excluye el proyecto antes de importar</strong> si quieres revisar primero la cola. El archivo recoge casos confirmados en el código, reproducciones con datos de prueba y un error del entorno de pruebas de aquella revisión. Comprueba cada incidencia en el comportamiento actual antes de importarla, ya que las correcciones posteriores pueden haberla resuelto. Se excluyen comportamientos nativos sin verificar.</p>
+<h3>Markdown Kanban</h3>
+<p>Guarda este contenido en <code>~/Projects/atlas/board.md</code> y selecciona <strong>Markdown Kanban</strong>.</p>
+<pre class="markdown"><code>## To Do — High
+- [ ] **Check the header**: compare it with the agreed column order
+## Backlog
+- [ ] Consider a second output format
+## Done
+- [x] Collect sample rows</code></pre>
+<p>Usa encabezados de nivel dos o superior y casillas con guion. Un título inicial en negrita separa la descripción. Las casillas marcadas prevalecen sobre la sección. Los encabezados In Progress, Verification, Awaiting Decision, Backlog y Done definen el estado. Backlog asigna prioridad Low, To Do sin calificativos restablece Medium y un encabezado con High asigna High. Los códigos siguen el orden de las casillas (<code>md-1</code>, <code>md-2</code>, …).</p>
+<p>Ambos formatos omiten coincidencias por identificador interno, código externo o título sin distinguir mayúsculas dentro del proyecto, incluidos duplicados del mismo archivo. Volver a importar no actualiza las filas existentes. Reordenar o combinar listas Markdown puede reutilizar códigos. Para añadir tareas de forma periódica, usa identificadores JSON estables. Si la validación falla a mitad del proceso, comprueba qué filas se han guardado antes de reintentar.</p>
+<p><strong>Export kanban.md</strong> escribe en la raíz una instantánea de seis secciones con recuentos, casillas de estado, códigos, bloqueos y nombres de imágenes. SQLite sigue siendo la fuente de datos. Editar el archivo no actualiza las tareas y volver a importarlo no recupera todos los campos.</p>
+</section>
+<section data-slug="memory-and-skills"><h2>Memoria y habilidades</h2>
+<p>Abre <strong>Workspace</strong> desde un proyecto o pulsa <strong>MEMORY.md</strong> en el panel derecho. Edita el Markdown compartido y pulsa <strong>Save MEMORY.md</strong>. El contador avisa al superar las 80 líneas. El contexto incluye el texto incluso si rebasa esa cifra. Pon al principio los datos duraderos, por ejemplo «Las exportaciones usan UTF-8. Ejecutar sh .gate. Las decisiones sobre el esquema están en docs/export.md».</p>
+<p class="notice"><strong>Auto-fill from repo sustituye el contenido de inmediato</strong> con datos del repositorio y las tareas actuales. Guarda antes una copia del texto personalizado. El asistente de alta sí conserva el archivo existente. Si falta, puedes ver una plantilla inicial hasta que la guardes.</p>
+<p><strong>Sync SKILL.md</strong> escribe cuatro guías en <code>.claude/skills/</code> y <code>.agent/skills/</code>, cada una en su carpeta. Revisa antes los cambios locales. Usa <code>kleiber-triage</code> para dividir el trabajo, <code>kleiber-start-task</code> para empezar, <code>kleiber-handoff</code> para resumir el avance y <code>kleiber-verify</code> para comprobar el resultado. Por ejemplo, revisa <code>.agent/skills/kleiber-verify/SKILL.md</code> antes de publicar una versión. <strong>Migrate handoffs</strong> traslada los informes de relevo antiguos al almacenamiento local, como se explica <a href="#resume-and-failover">más adelante</a>.</p>
+</section>
+<section data-slug="providers-and-quotas"><h2>Proveedores y cuotas</h2>
+<p>Abre <strong>Settings → Providers</strong>. Las instalaciones nuevas incluyen perfiles de Claude Code y Antigravity. Pulsa <strong>+ Connect Provider</strong>, elige una plantilla, ponle un nombre reconocible e indica el ejecutable y, si procede, el directorio de configuración. Pulsa <strong>Add Provider → Save Settings</strong>. Vuelve a abrir los ajustes y pulsa <strong>Re-check Status</strong>. <strong>Disconnect</strong> desactiva un perfil, <strong>Connect</strong> lo reactiva y <strong>Remove</strong> lo elimina de la configuración. Conserva al menos un perfil. Guarda los cambios antes de comprobarlos.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Adaptador disponible</th>
+<th>Comprobación e inicio de sesión</th>
+<th>Ejemplo</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Claude Code</td>
+<td>Comprueba <code>claude auth status</code>. <strong>Sign in</strong> ejecuta <code>claude auth login</code>.</td>
+<td>Añade un segundo perfil con su propia carpeta <code>~/.claude-review</code>. El adaptador pasa <code>CLAUDE_CONFIG_DIR</code>.</td>
+</tr>
+<tr>
+<td>Antigravity</td>
+<td>Comprueba <code>agy usage --json</code>. Al iniciar sesión abre <code>agy</code>.</td>
+<td>Indica la ruta del ejecutable si Finder no lo encuentra. El adaptador no usa el campo de directorio de configuración.</td>
+</tr>
+<tr>
+<td>Codex CLI</td>
+<td>Comprueba <code>codex --version</code>. Ready solo confirma que el ejecutable está disponible. <strong>Sign in</strong> ejecuta <code>codex login</code>.</td>
+<td>El inicio de tareas, la definición de su alcance y <strong>Sign in</strong> usan el directorio seleccionado como <code>CODEX_HOME</code>. Por ejemplo, fija el directorio de configuración en <code>~/.codex-review</code>, guarda e inicia sesión en ese perfil. Si lo dejas vacío se usa el valor predeterminado de la CLI.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Sigue las indicaciones oficiales de la CLI en la terminal integrada, abre el enlace de acceso si aparece y pulsa <strong>Done &amp; Re-check</strong>. No escribas credenciales en las tareas. Si falta una CLI, instálala o corrige la ruta. La selección automática, Failover y God Mode omiten proveedores sin adaptador de ejecución. Puedes guardar perfiles de OpenRouter o API compatibles con OpenAI, ACP y Custom CLI, pero esta versión no puede ejecutarlos. Si eliges expresamente un proveedor incompatible, se devuelve un error.</p>
+<h3>Consultar y ajustar la capacidad</h3>
+<p><strong>Live Quotas</strong> muestra los porcentajes restantes en las ventanas de cinco horas y semanal, junto con los tiempos de reinicio disponibles. El botón de sincronización lateral y la consulta al arrancar obtienen el consumo real de los perfiles <strong>agy</strong> habilitados. Los demás adaptadores usan estimaciones locales o ajustes manuales. Si la consulta falla, pueden mantenerse datos antiguos. En <strong>Providers</strong>, introduce los porcentajes restantes y pulsa <strong>Sync Quotas</strong> en el perfil. El botón de reinicio lateral pone ambos valores locales al 100 %. Esto no renueva tu suscripción.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Nivel</th>
+<th>Tarea habitual</th>
+<th>Esfuerzo</th>
+<th>Coste estimado en puntos porcentuales, 5 h / semana</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Light</td>
+<td>Corregir una errata</td>
+<td>Bajo</td>
+<td>3 / 1</td>
+</tr>
+<tr>
+<td>Standard</td>
+<td>Añadir exportación CSV</td>
+<td>Medio</td>
+<td>10 / 3</td>
+</tr>
+<tr>
+<td>Deep</td>
+<td>Rediseñar un modelo de datos</td>
+<td>Alto</td>
+<td>20 / 6</td>
+</tr>
+</tbody>
+</table></div>
+<p>Kleiber toma el menor porcentaje restante y elige el perfil disponible con mayor capacidad. El umbral es la estimación <strong>semanal</strong> del nivel. Por ejemplo, con un 75 % en cinco horas y un 4 % semanal, queda un 4 % efectivo. Basta para Standard, pero no alcanza el 6 % de Deep. Una selección manual ordinaria también necesita cuota suficiente. Al detectar un límite de uso, la cuota local de cinco horas puede bajar a cero. El perfil determina el modelo de cada nivel. Consulta la estructura de <code>providers[].models</code> en <a target="_blank" rel="noopener" href="../config.example.json">config.example.json</a>.</p>
+</section>
+<section data-slug="permissions"><h2>Permisos</h2>
+<p><strong>Settings → General → Default terminal permission mode</strong> afecta a las nuevas terminales de agentes en Conductor, incluidas las que se reanudan. Las terminales ya abiertas, el inicio de sesión, la definición de tareas y las ejecuciones desatendidas conservan su propio comportamiento. Guarda los ajustes antes de empezar.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Modo</th>
+<th>Claude Code y agy</th>
+<th>Codex</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Ask (predeterminado)</td>
+<td>Sin opciones adicionales. Comprueba los valores de cada CLI, especialmente el ajuste Auto de agy.</td>
+<td>Usa la configuración de la CLI.</td>
+</tr>
+<tr>
+<td>Auto</td>
+<td>Solicita el modo automático de la CLI.</td>
+<td>Solicita un entorno aislado con escritura en el espacio de trabajo y aprobación bajo petición.</td>
+</tr>
+<tr>
+<td>Skip</td>
+<td>Omite las solicitudes de permiso.</td>
+<td><strong>Omite las aprobaciones y el aislamiento de la ejecución.</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>Por ejemplo, selecciona Ask antes de revisar un repositorio recién clonado y comprueba los permisos efectivos de la CLI. Skip permite ejecutar comandos y modificar archivos sin confirmación. También se aplica a Codex aunque el texto de ayuda solo mencione los otros dos proveedores.</p>
+</section>
+<section data-slug="launch-and-context"><h2>Inicio y contexto</h2>
+<p>Selecciona una tarea y elige <strong>Conductor</strong> para conversar en directo u <strong>Orchestrator</strong> para una ejecución sin interacción. Cuando hay un plan, el panel derecho muestra el proveedor recomendado, el modelo y una estimación del contexto. Antes del primer inicio, consulta <strong>Command preview</strong>. Si ya hubo un intento, su registro puede ocupar el lugar de la vista previa. La lista de tareas identifica las sesiones registradas de Codex con la etiqueta CODEX. Elige <strong>Auto</strong> o selecciona un proveedor en el cuadro de instrucciones. Revisa el proveedor, las capacidades y el texto sin enviar al cambiar de tarea.</p>
+<ul>
+<li>Pulsa <strong>Start Agent</strong> o <strong>Run Autonomous</strong> según el modo. Para incluir una instrucción concreta, escríbela en <strong>Guide Conductor</strong> y envíala con la flecha o Intro. Por ejemplo, «Conserva la API JSON actual». El trabajo comienza en cuanto lo envías. Durante una sesión interactiva, escribe directamente en la terminal.</li>
+<li>Una sesión nueva recibe la tarea, prioridad, nivel, verificación, indicación de leer <code>AGENTS.md</code> si existe, memoria L0, nombres de MCP seleccionados, rutas de imágenes, último informe de relevo disponible y notas del operador. <strong>0 chat history</strong> indica un inicio sin historial. Resume puede recuperar una conversación de la CLI.</li>
+<li><strong>General → Enable rtk</strong> añade instrucciones para usar la CLI opcional Rust Token Killer con comandos de salida extensa. Instálala por separado. El indicador refleja una preferencia y no mide la compresión ni garantiza que se haya utilizado.</li>
+<li>Una ejecución individual con <strong>Run Autonomous</strong> espera a la CLI y recoge su salida. Claude y agy usan un flujo JSON y Codex ejecuta en modo JSON con escritura limitada al espacio de trabajo. Cuando termine, revisa el resumen y las entradas recientes y ejecuta la verificación. Usa un lote o God Mode para automatizar las comprobaciones. Con God Mode activo, también puede verificarse automáticamente una sesión manual inactiva de Conductor de un proyecto incluido.</li>
+</ul>
+<h3>Seleccionar herramientas MCP</h3>
+<p>Los servidores MCP proporcionan herramientas al agente. Si ninguna entrada del catálogo coincide, Kleiber no selecciona ninguna. Abre <strong>0 MCP</strong> en el cuadro de instrucciones e introduce capacidades separadas por comas, como <code>design, browser</code>. Pasa el puntero sobre el recuento MCP del panel derecho para ver los nombres seleccionados. Borra el campo al terminar. El cuadro muestra las peticiones y el proyecto puede tener selecciones automáticas. La indicación <strong>0 MCP</strong> de la cola puede ser inexacta.</p>
+<p>Con Kleiber cerrado, edita <code>mcpCatalog</code> en <code>~/.kleiber/config.json</code> y vuelve a abrir la aplicación. Por ejemplo, añade esta entrada a la lista después de adaptarla al servidor stdio que tengas instalado.</p>
+<pre class="json"><code>{
+  &quot;name&quot;: &quot;atlas-tracker&quot;,
+  &quot;projects&quot;: [&quot;Atlas&quot;],
+  &quot;command&quot;: &quot;~/.local/bin/tracker-mcp&quot;,
+  &quot;args&quot;: [&quot;--stdio&quot;],
+  &quot;env_file&quot;: &quot;~/.config/atlas/tracker.env&quot;,
+  &quot;estimated_schema_tokens&quot;: 4000
+}</code></pre>
+<p>Una lista de proyectos con contenido selecciona el servidor automáticamente por nombre o ID e ignora mayúsculas y espacios en los extremos. Pedir la capacidad desde otro proyecto no permite activarlo. Para usarlo bajo demanda, omite <code>projects</code> y añade <code>"capabilities": ["tracker"]</code>. Los lotes, God Mode y el relevo manual se inician sin las capacidades pedidas en el cuadro de instrucciones. Se siguen aplicando las coincidencias por proyecto. El ahorro suma el tamaño estimado de los esquemas omitidos.</p>
+<p><strong>Cada CLI aplica la selección de forma distinta.</strong> Claude recibe una configuración estricta vacía si no se selecciona nada, o definiciones estrictas de las entradas ejecutables elegidas. Si la selección solo contiene metadatos sin comandos, no se activa la configuración estricta. Codex pide un mapa vacío si no hay selección. Si la hay, usa su propia configuración. agy no recibe opciones para el catálogo. Comprueba las herramientas reales de la CLI antes de confiar en su aislamiento. Guarda los secretos en un archivo de entorno con permisos restringidos fuera de Git. La <a target="_blank" rel="noopener" href="./mcp-catalog.md">guía del catálogo MCP</a> explica los alias, la validación, la carga del entorno y los comandos de registro.</p>
+</section>
+<section data-slug="terminal"><h2>Terminal</h2>
+<p>Conductor ejecuta una CLI real en una sesión persistente de tmux. Al cambiar de tarea, se desconecta la vista integrada. Vuelve a la tarea para reconectar mientras tmux siga activo, incluso después de reiniciar la aplicación. Las pestañas muestran tarea, proveedor y modelo. <strong>Input</strong> indica que se ha detectado una posible petición de respuesta. Pasa el puntero para ver detalles. <strong>Exited</strong> identifica una sesión finalizada. Las consultas en segundo plano pueden generar notificaciones de escritorio. Comprueba la terminal para saber qué necesita la CLI.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Acción</th>
+<th>Cómo hacerlo</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Escribir varias líneas</td>
+<td>Usa Mayús+Intro para insertar una línea en las CLI compatibles e Intro para enviar. Ctrl+C sigue llegando a la CLI.</td>
+</tr>
+<tr>
+<td>Copiar la salida</td>
+<td>Arrastra para copiar mediante tmux cuando esté disponible. Para una selección nativa, mantén Opción mientras arrastras y pulsa ⌘C. Sin selección, ⌘C deja el proceso en marcha. El envío al portapapeles admite escrituras UTF-8 de tamaño limitado mediante OSC 52.</td>
+</tr>
+<tr>
+<td>Indicar un archivo</td>
+<td>Arrastra uno o varios archivos o imágenes a la terminal. Se pegarán las rutas con caracteres escapados y separadas por espacios en la posición del cursor. Revísalas antes de enviar. Para conservar copias, usa el recuadro de imágenes de New Task. Consulta <a target="_blank" rel="noopener" href="./terminal-file-drop.md">cómo arrastrar archivos</a>.</td>
+</tr>
+<tr>
+<td>Abrir un enlace</td>
+<td>Pulsa una dirección web detectada en la salida de la terminal para abrirla externamente.</td>
+</tr>
+<tr>
+<td>Trabajar fuera de Kleiber</td>
+<td>Pulsa <strong>Open External</strong> o el botón de la terminal elegida en una sesión tmux activa. <strong>General → External Terminal App</strong> admite iTerm2, Ghostty, Warp y Terminal de macOS. Auto los busca en ese orden.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Cuando un agente sale, Kleiber comprueba si la sesión tmux ha desaparecido o su panel ha terminado y puede mostrar la última línea. El fin de la sesión y la finalización de la tarea son estados distintos. El panel derecho carga hasta 100 entradas recientes de la última sesión. Los registros interactivos pueden contener solo eventos de sesión. Cuando hay salida estructurada de Orchestrator, el panel presenta los mensajes del agente y filas de comandos desplegables con los códigos de salida y la salida capturada cuando está disponible. Pulsa <strong>Raw JSON</strong> para ver las entradas originales y <strong>Formatted</strong> para volver. Por ejemplo, despliega un comando de pruebas fallido y lee su salida antes de repetirlo. Guarda las decisiones importantes en la memoria.</p>
+</section>
+<section data-slug="resume-and-failover"><h2>Reanudar y cambiar de proveedor</h2>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Objetivo</th>
+<th>Acción y resultado</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Empezar de cero</td>
+<td>Usa <strong>Start Agent</strong>. El nuevo contexto puede incluir el último informe de relevo guardado.</td>
+</tr>
+<tr>
+<td>Continuar tras salir</td>
+<td>En una tarea abierta con una sesión terminada, elige Conductor. Si quieres, escribe «Continúa con las pruebas» sin enviarlo y pulsa <strong>Resume</strong>. Con Auto se mantiene el proveedor anterior si sigue habilitado, incluso con cuota cero. Claude y agy solicitan continuar y Codex pide la última conversación.</td>
+</tr>
+<tr>
+<td>Cambiar de proveedor tras salir</td>
+<td>Elige otro proveedor habilitado y pulsa <strong>Resume</strong>. El cambio inicia una sesión nueva con las comprobaciones normales de cuota.</td>
+</tr>
+<tr>
+<td>Transferir trabajo en curso</td>
+<td>Pulsa <strong>Failover</strong> durante la sesión. Kleiber busca otro proveedor, guarda un informe de relevo, pone a cero la cuota local de cinco horas del proveedor anterior e inicia una sesión nueva en el mismo modo. El aviso muestra la ruta del archivo.</td>
+</tr>
+</tbody>
+</table></div>
+<p>La continuación depende de la conversación guardada por la CLI en ese directorio. Si Claude no tiene una transcripción guardada, Kleiber registra que empieza de cero. Revisa el contexto si varias tareas usaron la misma carpeta. Si no hay alternativa válida, recupera capacidad o conecta otro proveedor ejecutable. La selección comprueba la cuota y la disponibilidad de un adaptador antes de modificar la sesión anterior, guardar el informe o persistir cambios de cuota. Si el relevo falla al arrancar después de seleccionar un proveedor, revisa el informe y la cuota antes de repetirlo.</p>
+<p>El relevo manual recoge un fragmento acotado de la terminal o del registro, el estado de Git y estadísticas de cambios si existen, y una nota reciente del operador. Aplica filtros para ocultar datos sensibles. Trata el resultado como privado. Los archivos se guardan en <code>~/.kleiber/handoffs/&lt;project-id&gt;/&lt;task-id&gt;-&lt;reason&gt;-&lt;timestamp&gt;.md</code>. Si el informe es largo se incluye la ruta. Los informes antiguos de <code>docs/handoffs/</code> siguen disponibles como alternativa hasta que los traslades con <strong>Workspace → Migrate handoffs</strong>.</p>
+</section>
+<section data-slug="parallel-work"><h2>Trabajo en paralelo</h2>
+<p>Kleiber admite una sesión en ejecución por tarea. Por ejemplo, puedes iniciar una tarea de pruebas mientras otra prepara la documentación. En proyectos Git, Kleiber intenta aislar el trabajo simultáneo en un árbol de trabajo (worktree) en <code>~/.kleiber/worktrees/&lt;project-id&gt;/&lt;task-id&gt;</code>, con la rama <code>kleiber/&lt;task-id&gt;</code>. Resume y Failover intentan volver al mismo árbol. El panel muestra <code>worktree · kleiber/&lt;task-id&gt;</code> cuando la sesión tiene un árbol aislado. Pasa el puntero sobre la etiqueta para ver su ruta. Comprueba el directorio y la rama antes de editar. Los cambios sin confirmar en otro árbol pueden no estar disponibles.</p>
+<p>Sin aislamiento, dos sesiones de Conductor pueden compartir el mismo árbol. Presta atención al aviso y reparte los archivos entre los agentes. Orchestrator necesita acceso exclusivo a un espacio compartido. Si no se puede crear el árbol de trabajo, se aplican las mismas reglas de uso compartido.</p>
+<p>Ejecuta las verificaciones en el árbol de trabajo y haz los commits en su rama según el <a target="_blank" rel="noopener" href="./conventions/KLEIBER.md">flujo del proyecto</a>. Durante la limpieza se conservan los árboles con tareas abiertas o cambios sin confirmar. Los árboles limpios sin commits nuevos pueden eliminarse junto con sus ramas. Si hay commits, Kleiber intenta integrar la rama localmente mediante avance rápido. Si no es posible, conserva la rama para la integración manual. Revisa <code>git worktree list</code> y <code>git branch --list 'kleiber/*'</code> antes de dar por hecho que los cambios llegaron a la copia principal. Una integración local no publica en el remoto.</p>
+<p>Cuando <strong>Mark Done</strong>, <strong>Run .gate</strong> o un lote liberan un árbol de trabajo, un aviso informa del resultado y permanece hasta que lo descartas. Si se conserva el árbol o la rama, el aviso indica ambos para que puedas terminar el relevo a mano. Por ejemplo, confirma o descarta los cambios pendientes en la ruta indicada y después integra <code>kleiber/&lt;task-id&gt;</code>.</p>
+</section>
+<section data-slug="verification"><h2>Verificación</h2>
+<p>Tiene preferencia el comando específico de la tarea. Si falta, Kleiber busca <code>.gate</code> en la raíz y después el archivo antiguo <code>.puerta</code>. Un único comando se ejecuta directamente en el intérprete. Si el archivo empieza por una línea de intérprete o tiene varios comandos, se ejecuta entero con <code>sh</code>. Usa una comprobación sin interacción que falle si falla algún paso esencial. En un proyecto pequeño con scripts de prueba y compilación podrías usar este archivo <code>.gate</code>.</p>
+<pre class="sh"><code>#!/bin/sh
+set -e
+pnpm test
+pnpm run build</code></pre>
+<p><strong>Run .gate</strong> actúa sobre la sesión seleccionada en su espacio o árbol de trabajo. Espera a que el agente termine de editar. Revisa el comando, el resultado y las últimas 15 líneas de salida. Un código de salida cero indica éxito. Si la verificación manual falla, la tarea pasa a Verification y la sesión interactiva activa sigue disponible. Por ejemplo, pide que se corrija la prueba fallida del CSV y repite la verificación. Si se supera, se cierra la terminal activa y normalmente se añade un hito a <code>MEMORY.md</code>. Al verificar en un árbol de trabajo aislado se omite esa anotación automática.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Acción</th>
+<th>Quién verifica</th>
+<th>Si no hay comprobación</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Mark Done</td>
+<td>Aceptas el trabajo directamente sin ejecutar la verificación. También se cierran las sesiones tmux activas de la tarea.</td>
+<td>La tarea se cierra.</td>
+</tr>
+<tr>
+<td>Start Agent o Run Autonomous individual</td>
+<td>Tú pulsas <strong>Run .gate</strong> después del inicio. La salida de la CLI por sí sola no cierra la tarea.</td>
+<td>Al pulsar <strong>Run .gate</strong>, se puede cerrar sin verificar.</td>
+</tr>
+<tr>
+<td>Run Autonomous Batch</td>
+<td>Kleiber verifica únicamente las sesiones completadas.</td>
+<td>La tarea puede cerrarse y aparecer en verde aunque no haya verificación.</td>
+</tr>
+<tr>
+<td>God Mode</td>
+<td>Kleiber verifica automáticamente. El cierre automático requiere una comprobación satisfactoria en un repositorio Git.</td>
+<td>El trabajo pasa a Verification para revisión humana. Los proyectos sin código también requieren revisión tras una comprobación satisfactoria.</td>
+</tr>
+</tbody>
+</table></div>
+<p class="notice"><strong>Comprueba el resultado real y la salida.</strong> Las etiquetas de Done pueden indicar éxito en tareas cerradas manualmente o importadas. Las <a target="_blank" rel="noopener" href="./conventions/KLEIBER.md">convenciones del proyecto</a> piden revisión si no hay verificación. Añade una comprobación útil antes de automatizar y revisa los resultados sin verificar, especialmente tras un fallo del agente o al alcanzar un límite de uso.</p>
+</section>
+<section data-slug="batches"><h2>Ejecución por lotes</h2>
+<p>Elige <strong>Orchestrator &amp; Insights</strong> para una ejecución limitada. Por ejemplo, selecciona Atlas, fija <strong>Max tasks</strong> en <strong>2</strong> y pulsa <strong>Run Autonomous Batch</strong>. Revisa cuántas tareas se han intentado, cerrado o derivado a revisión y consulta el resultado y los intentos de cada una.</p>
+<ul>
+<li>Puedes elegir de 1 a 5 tareas, con 2 como valor inicial. Si quieres limitarte a un proyecto, selecciónalo expresamente. <strong>All focused &amp; eligible workspaces</strong> puede incluir proyectos aparcados. Los proyectos en Focus tienen preferencia y después se ordena por prioridad e ID de tarea.</li>
+<li>Al empezar, el lote selecciona tareas To Do sin bloqueo y con las dependencias completadas dentro de su propio proyecto. Las que queden disponibles después pueden necesitar otro lote. Las tareas se ejecutan en serie con selección automática de proveedor.</li>
+<li>Se permiten <strong>dos intentos en total</strong> por tarea, incluidas las sesiones fallidas o que alcancen el límite de uso. Si se repite el fallo, se registra el motivo y la tarea pasa a <strong>Decisions</strong>. Resuélvelo y usa <strong>Unblock &amp; Ready</strong> para volver a intentarlo. Un error de inicio puede interrumpir el lote. Si un inicio posterior falla, el informe conserva los resultados anteriores y muestra por qué se detuvo.</li>
+<li>Comprueba cada resultado antes de dar por válido el resumen. Las sesiones fallidas o que alcanzan el límite de uso omiten la verificación y no pueden cerrar la tarea en ese intento. El informe muestra el resultado de la comprobación si se ejecutó, o el estado de la sesión cuando no se verificó. Por ejemplo, si el primer proveedor agota su cuota, el siguiente intento puede usar otro perfil disponible. Una sesión completada sin comprobación puede seguir contando como cerrada. Las exclusiones de proyectos y Stop All de God Mode corresponden al programador continuo.</li>
+</ul>
+</section>
+<section data-slug="god-mode"><h2>God Mode</h2>
+<p>Utilízalo para trabajar sin supervisión de forma continua mientras Kleiber está abierto. Al iniciar la aplicación siempre está <strong>desactivado</strong>.</p>
+<ol type="1">
+<li>Abre <strong>God Mode</strong> desde la barra lateral o la paleta. En <strong>Projects</strong>, marca <strong>Exclude from God Mode</strong> para cada espacio que deba seguir siendo manual. Si hay más de cuatro proyectos excluidos, <strong>Show excluded</strong> despliega la lista y <strong>Hide excluded</strong> la contrae. Revisa <strong>Queued</strong>, incluidos los proyectos aparcados, y comprueba la verificación y los permisos de cada proyecto.</li>
+<li>Elige entre 1 y 8 en <strong>Concurrent sessions</strong>. El valor inicial es 2. Las sesiones manuales que están trabajando cuentan para este límite. Las que esperan una respuesta o están inactivas en un prompt reconocido liberan una plaza y conservan la terminal abierta. God Mode ejecuta como máximo una tarea propia por proyecto a la vez. Para probarlo, incluye un solo proyecto de confianza y fija el límite en 1.</li>
+<li>Pulsa <strong>Turn God Mode On</strong>. El programador busca periódicamente tareas To Do desbloqueadas y con las dependencias terminadas dentro de su propio proyecto. Da preferencia a la prioridad más alta, reparte el trabajo entre proyectos y después favorece las tareas más antiguas. El orden manual no influye.</li>
+<li>Observa <strong>Running</strong> y el indicador lateral. Las filas muestran el tiempo transcurrido y la última actividad cuando está disponible. Pulsa <strong>Live log</strong> para consultar las entradas recientes en formato legible, <strong>Refresh</strong> para actualizarlas y <strong>Close</strong> para cerrar el panel. <strong>Open session log</strong> lleva a la tarea. Pasa el puntero sobre el enlace para ver la ruta del registro si está disponible. Los límites de uso pueden provocar un cambio automático de proveedor. Si no queda cuota suficiente, puede pausarse la programación y una tarea interrumpida puede necesitar tu intervención. Revisa la capacidad y la lista de espera. Cuando se recupere la cuota, pulsa <strong>Re-queue all exhausted</strong> para resolver todas las solicitudes abiertas por agotamiento de proveedores y devolver las tareas a la cola.</li>
+<li>En <strong>Needs input</strong>, lee el motivo y la pregunta. Por ejemplo, el agente puede emitir <code>KLEIBER_NEEDS_INPUT: ¿Qué delimitador debo usar?</code>. Escribe «Usa comas. Pon entre comillas los campos que contengan comas» y pulsa <strong>Answer &amp; Re-queue</strong>. El siguiente contexto de God Mode incluirá la respuesta. Si la tarea tiene una terminal de Conductor activa, pulsa <strong>Answer &amp; Send</strong> para enviar la respuesta directamente y devolver la tarea a In Progress. También puedes responder desde el panel de la tarea. Filtra solicitudes con <strong>All</strong>, <strong>Decisions</strong>, <strong>Gate failed</strong> o <strong>Quota</strong>, despliega las preguntas largas con <strong>Expand error</strong> y pulsa el título para abrir la tarea. <strong>Mark Done</strong> acepta el trabajo directamente y resuelve las solicitudes abiertas. Si aparece <code>KLEIBER_NEEDS_CREDENTIAL:</code>, configura la credencial fuera de Kleiber y confirma su disponibilidad sin escribir el valor secreto.</li>
+<li>Tras dos intentos fallidos de inicio o verificación, espera una consulta. Si falta la verificación o se trata de un proyecto sin código, inspecciona el resultado en <strong>Now</strong> dentro de su proyecto y decide si quieres dar la tarea por terminada o continuar.</li>
+</ol>
+<h3>Supervisar sesiones manuales</h3>
+<p>Con God Mode activo, la supervisión también revisa las terminales de Conductor en ejecución de los proyectos incluidos. Reconoce trabajo activo, preguntas y prompts inactivos de Claude, agy y Codex, incluida actividad de comandos en segundo plano. La clasificación se deduce de la salida del panel. Tras al menos 30 segundos desde el inicio de la sesión, un prompt inactivo con salida del agente y sin preguntas pendientes puede activar la verificación. Una comprobación verde en un repositorio Git cierra la tarea y la terminal. Si falla, conserva la terminal y crea una solicitud en <strong>Needs input</strong>. Si falta la comprobación o el proyecto no es de código, requiere revisión humana. Si el agente retoma el trabajo directamente en la terminal, la supervisión resuelve el bloqueo pendiente. Los proyectos excluidos no se supervisan automáticamente.</p>
+<p>En <strong>Manual sessions</strong>, consulta <strong>Working</strong>, <strong>Needs input</strong> e <strong>Idle at prompt</strong>, junto con <strong>uses slot</strong> o <strong>idle · free</strong>. Pulsa la tarea u <strong>Open</strong> para volver a la terminal, <strong>Run .gate</strong> para verificar manualmente o <strong>Mark Done</strong> para aceptar el resultado. <strong>Suspend</strong> cierra esa terminal pero deja la tarea abierta para <strong>Resume</strong>. <strong>Suspend all idle</strong> hace lo mismo con todas las sesiones manuales que aparecen sin ocupar plaza, incluidas las que esperan una respuesta. Por ejemplo, suspende dos sesiones en espera o inactivas después de dejar anotadas tus instrucciones y continúa más tarde con Resume. Una tarea suspendida ya no tiene terminal activa que pueda recibir una respuesta.</p>
+<p><strong>Turn God Mode Off</strong> evita que se inicien tareas nuevas y desactiva la supervisión automática de las manuales y deja terminar las que están en marcha. <strong>Stop All</strong> desactiva la programación y solicita detener las sesiones de God Mode, sin afectar a las manuales. Revisa los archivos modificados y las tareas devueltas a la cola. Ambos controles están en la paleta y en la barra de menús. Al reiniciar la aplicación, las sesiones autónomas interrumpidas se marcan como fallidas y las tareas afectadas pueden volver a To Do. Revisa la cola antes de volver a activar el modo.</p>
+</section>
+<section data-slug="insights-and-alerts"><h2>Métricas y avisos</h2>
+<p><strong>Orchestrator &amp; Insights</strong> muestra las ejecuciones registradas, el porcentaje de éxito al primer intento, el ahorro estimado de tokens MCP y los resultados por proveedor, modelo y nivel con las duraciones medias. Las verificaciones manuales, las de lotes y las de God Mode alimentan la telemetría local. Interpreta con cautela la cifra del primer intento. El cálculo actual incluye resultados sin fallo aunque falte la verificación y los reintentos pueden generar registros separados.</p>
+<p><strong>Analyze Telemetry</strong> busca patrones por proyecto. Dos fallos en Light o Standard pueden motivar una propuesta de subir de nivel. Dos ejecuciones Deep satisfactorias de 120 segundos o menos pueden sugerir un nivel inferior. Un motivo de fallo repetido puede originar una regla de memoria. Lee la justificación y la propuesta antes de elegir <strong>Approve</strong> o <strong>Dismiss</strong>. Aprobar una regla de memoria añade una línea <code>[Rule]</code> a <code>MEMORY.md</code> del proyecto. Aprobar una recomendación de nivel registra la decisión. Aplica tú el nivel sugerido en las tareas futuras. Por ejemplo, elige Standard para documentación rutinaria tras revisar los datos que justifican bajar de nivel.</p>
+<p>Para recibir avisos en el móvil, suscribe tu cliente a un tema del servidor ntfy que elijas. En <strong>Settings → General</strong>, indica la misma URL de servidor y el mismo tema y pulsa <strong>Save Settings</strong>. El servidor predeterminado es <code>https://ntfy.sh</code>. Deja el tema vacío para desactivar los envíos. Un lote con tareas puede enviar un resumen. God Mode puede enviar al escritorio y a ntfy avisos de revisión y consultas con títulos y preguntas. Elige un destino privado adecuado para ese contenido. Comprueba la recepción en el dispositivo. Para los avisos de escritorio, permite las notificaciones de Kleiber en macOS.</p>
+</section>
+<section data-slug="personalization-and-updates"><h2>Personalización y actualizaciones</h2>
+<ul>
+<li><strong>Settings → Appearance</strong> guarda los cambios al instante. Elige System, Light o Dark, un color de acento predefinido o personalizado, una fuente instalada y el tamaño del texto. Ajusta por separado la fuente, el tamaño, el interlineado y los colores de la terminal. Prueba <strong>Show all fonts</strong>, compara <code>0O</code> y <code>1lI</code> en la vista previa y usa <strong>Reset to defaults</strong> para recuperar los ajustes iniciales. Las terminales activas se actualizan en directo.</li>
+<li>Contrae la barra de proyectos o la columna de agentes para dejar una tira de iconos. Pulsa las iniciales para navegar o el botón de expansión para recuperar el panel completo. Arrastra un separador o haz doble clic para restablecerlo. Si tiene el foco, usa las flechas izquierda y derecha para moverlo 16 píxeles, Mayús para pasos de 64 e Inicio o Fin para los extremos. La barra de proyectos mide de 180 a 420 píxeles (248 inicialmente) y la de agentes de 240 a 560 (320 inicialmente). Contraídas miden 56 píxeles. Se conservan el ancho y el estado. Busca <strong>Reset Column Widths</strong> en la paleta para restablecer ambos anchos.</li>
+<li>Kleiber busca actualizaciones al arrancar. Para repetir la consulta, abre <strong>Settings → Updates → Check for Updates</strong>. Si hay una actualización, guarda tu trabajo y termina las sesiones desatendidas antes de pulsar <strong>Download &amp; Restart</strong> o <strong>Update to</strong> en la barra lateral. El actualizador firmado instala la versión y reinicia la aplicación. Sin conexión, comprueba la versión instalada en la barra lateral. El panel Updates puede mostrar un número de versión incorrecto.</li>
+</ul>
+</section>
+<section data-slug="troubleshooting"><h2>Solución de problemas</h2>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Síntoma</th>
+<th>Qué comprobar</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>No aparece la vista previa de inicio</td>
+<td>Revisa el proveedor, el ejecutable, los perfiles activos y la cuota. Quita cualquier selección incompatible. Si el plan falla, puede quedar visible el mensaje de preparación.</td>
+</tr>
+<tr>
+<td>No encuentras una tarea</td>
+<td>Abre el proyecto de destino, expande los espacios aparcados y revisa Now y Done. Comprueba el número de tareas omitidas al importar, los ID y los títulos.</td>
+</tr>
+<tr>
+<td>Una tarea en cola no se inicia</td>
+<td>Revisa las dependencias de su propio proyecto, decisiones pendientes, sesiones activas y disponibilidad de árboles de trabajo. La selección autónoma resuelve los códigos de dependencia y los ID de tareas dentro del propio proyecto.</td>
+</tr>
+<tr>
+<td>Una terminal no reconecta</td>
+<td>Lee el último resumen. Si el panel terminó, elige Resume o Start Agent. Si ves caracteres incorrectos, inicia un panel nuevo para que se aplique el ajuste de UTF-8.</td>
+</tr>
+<tr>
+<td>La verificación se superó pero faltan cambios</td>
+<td>Revisa el comando ejecutado, la rama, el árbol de trabajo y el historial de commits. Antes de repetir, busca ramas conservadas y cambios sin confirmar.</td>
+</tr>
+</tbody>
+</table></div>
+<h3>Dónde se guardan tus datos</h3>
+<p>Por defecto, <code>~/.kleiber/config.json</code> contiene las preferencias y los ajustes de proveedores. Un valor personalizado en <code>dataDir</code> cambia la raíz de datos al arrancar. Haz una copia de seguridad antes de modificarlo. Si la configuración no es válida, se pueden recuperar los valores predeterminados. Trabaja sobre una copia de la <a target="_blank" rel="noopener" href="../config.example.json">configuración de ejemplo</a> e incorpora solo los campos que necesites. Registra los espacios con el asistente.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Ubicación predeterminada</th>
+<th>Contenido</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>~/.kleiber/kleiber.db</code></td>
+<td>Base SQLite con proyectos, tareas, orden, sesiones, cuotas, telemetría, propuestas, exclusiones y consultas</td>
+</tr>
+<tr>
+<td><code>~/.kleiber/logs/</code></td>
+<td>Registros JSONL de sesión a los que se añaden entradas y decisiones del programador en <code>god-mode.jsonl</code></td>
+</tr>
+<tr>
+<td><code>~/.kleiber/attachments/</code>, <code>~/.kleiber/handoffs/</code></td>
+<td>Copias de imágenes de las tareas e informes de relevo en Markdown</td>
+</tr>
+<tr>
+<td><code>~/.kleiber/worktrees/</code>, <code>~/.kleiber/tmp-mcp/</code></td>
+<td>Árboles Git aislados y configuración MCP generada</td>
+</tr>
+<tr>
+<td>Raíz del espacio de trabajo</td>
+<td>Convenciones del proyecto, memoria compartida, tablero exportado opcional y directorios de habilidades sincronizados</td>
+</tr>
+</tbody>
+</table></div>
+<p>Mantén fuera de Git las rutas privadas, los registros de sesión y la configuración local. Antes de compartir una exportación o registro, revisa el texto de las tareas, nombres de archivo, salida de herramientas y notas del operador. Las llamadas a proveedores, clonaciones remotas, consultas de actualizaciones, herramientas configuradas y avisos opcionales de ntfy pueden usar servicios externos.</p>
+<h3>Referencias de implementación</h3>
+<p>Este manual describe los <a target="_blank" rel="noopener" href="../src/presentation/App.tsx">controles de escritorio</a>, las <a target="_blank" rel="noopener" href="../src/domain/conductorStage.ts">vistas de tareas</a>, los <a target="_blank" rel="noopener" href="../src-tauri/src/infrastructure/importers">importadores</a>, los <a target="_blank" rel="noopener" href="../src-tauri/src/infrastructure/agents">adaptadores de CLI</a>, el <a target="_blank" rel="noopener" href="../src-tauri/src/application/sessions.rs">flujo de sesiones</a>, la <a target="_blank" rel="noopener" href="../src-tauri/src/application/verification.rs">verificación</a>, la <a target="_blank" rel="noopener" href="../src-tauri/src/application/orchestrator.rs">ejecución por lotes</a> y <a target="_blank" rel="noopener" href="../src-tauri/src/application/god_mode.rs">God Mode</a>. El <a target="_blank" rel="noopener" href="./review-bugs.json">archivo de incidencias</a> distingue los casos reproducidos con datos de prueba de los confirmados al inspeccionar el código. El portapapeles nativo, el arrastre de archivos, el acceso a terceros, las notificaciones y la instalación firmada dependen de la configuración local. En esta revisión no se probaron en la aplicación empaquetada.</p>
+</section>
+</article>
+<article lang="en" data-source-sha256="8863d769d4dbd59cd05e344724b8df154b84e4d5a12bca424e155afe866daa66">
+<section data-slug="first-task"><h2>First task</h2>
+<div class="intro"><p>For the macOS desktop app in the <strong>0.1.32 source tree</strong>. Kleiber keeps projects, tasks and session records on your Mac. You can organize work without an agent. When you launch one, its CLI can send project content to its provider and change files with the permissions you give it.</p></div>
+<div class="tracker"><strong>Step-by-step guide</strong><span></span><progress max="5" value="0"></progress></div><ol class="steps">
+<li class="step"><label><input type="checkbox" value="0"><span>Install Kleiber</span></label>On Apple Silicon, open the signed <code>Kleiber_*_aarch64.dmg</code> from <a target="_blank" rel="noopener" href="https://github.com/jarcos/kleiber/releases">Releases</a> and drag Kleiber into Applications. For a source build, see the <a target="_blank" rel="noopener" href="../README.md#quick-start">development quick start</a>. Install Git for repository work, your chosen agent CLI for AI work and <code>tmux</code> for interactive sessions.</li>
+<li class="step"><label><input type="checkbox" value="1"><span>Set up your providers</span></label>Open <strong>Settings &amp; Subscriptions</strong> with <strong>⌘,</strong>. In <strong>Providers</strong>, leave only installed, usable providers connected. Save, reopen and check sign-in. Keep <strong>General → Default terminal permission mode</strong> on <strong>Ask</strong> while learning the CLI's own defaults.</li>
+<li class="step"><label><input type="checkbox" value="2"><span>Connect a project</span></label>Click <strong>+</strong> beside <strong>Focus</strong>. Choose <strong>Local Folder</strong>, browse to a trusted practice repository with a working <code>.gate</code>, choose <strong>Prioritized</strong>, review the workflow, connect and select <strong>Open Workspace</strong>. Onboarding can write files, as described below.</li>
+<li class="step"><label><input type="checkbox" value="3"><span>Create a task</span></label>Click the <strong>+</strong> in the middle pane. Choose <strong>Manual</strong>, confirm the destination project, enter “Fix the setup example” and add “Correct the sample command in README.md. Leave code unchanged. Run the existing gate.” Choose <strong>Medium</strong> and <strong>Light</strong>, then <strong>Create task</strong>.</li>
+<li class="step"><label><input type="checkbox" value="4"><span>Run and verify</span></label>Select the task in <strong>Now</strong>. Choose <strong>Conductor</strong>, check the provider and model, then <strong>Start Agent</strong>. Read the terminal and review the diff before closing. When the agent is finished, click <strong>Run .gate</strong>. A pass closes the session and moves the task to <strong>Done</strong>. A failure leaves it open for corrections.</li>
+</ol>
+<p>For a first run without a CLI, create a <strong>New Local → Non-Code Workspace</strong>, add “Proofread course outline” manually and try <strong>Workspace → Export kanban.md</strong>. After checking the outline yourself, use <strong>Mark Done</strong>.</p>
+</section>
+<section data-slug="workspaces"><h2>Workspaces</h2>
+<p>Open <strong>New Project / Workspace</strong> from Focus or <strong>⌘K</strong>. Choose the source before editing the suggested name and local path.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Source</th>
+<th>What to provide</th>
+<th>Example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Clone Git Repo</td>
+<td>A remote URL and a new or empty destination. Git handles authentication.</td>
+<td>Use <code>https://github.com/jarcos/kleiber.git</code> or SSH form <code>git@github.com:jarcos/kleiber.git</code>. Check the inferred name and path.</td>
+</tr>
+<tr>
+<td>Local Folder</td>
+<td>An existing folder. Use <strong>Auto-detect (.git)</strong> or specify Git Repository or Non-Code Workspace.</td>
+<td>Connect <code>~/Projects/atlas</code> without cloning it again.</td>
+</tr>
+<tr>
+<td>New Local</td>
+<td>A new or empty folder. Choose Git Repository to run <code>git init</code>, or Non-Code Workspace for plain files.</td>
+<td>Create <code>~/Projects/field-notes</code> for research.</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>General → Default Workspaces Folder</strong> sets the suggested base for new work. Leave it empty to infer a base from registered projects or fall back to <code>~/Projects</code>. Avoid parent traversal segments in the path. For a nonempty destination choose <strong>Local Folder</strong>.</p>
+<p><strong>Initial Phase</strong> defaults to <strong>Queue</strong>. Only <strong>Prioritized</strong> projects occupy Focus slots. <strong>Active</strong>, <strong>Pilot</strong>, <strong>Clock</strong> and <strong>Queue</strong> remain accessible under <strong>parked workspaces</strong>. Change phase in <strong>Workspace → Focus Phase</strong>. The default cap is three. Settings → General offers one through five. If full, move a focused project to another phase before promoting one. Parking does <strong>not</strong> exclude a project from automation.</p>
+<h3>Workflow and project files</h3>
+<p>For Git, choose <strong>Trunk</strong> for direct work on main or <strong>External</strong> for task branches and pull requests. <strong>Auto</strong> chooses trunk without a remote or when the remote owner matches the local GitHub CLI login. Other remotes, including uncertain ownership, default to external. For a team repository, explicitly choose External if main is protected. These are instructions for agents. Repository permissions still apply.</p>
+<p>Watch setup progress and review the analysis report for the detected stack, manifests, branch, gate and project files. The wizard can bootstrap a missing <code>MEMORY.md</code> and creates a profiled <code>KLEIBER.md</code> if absent. Existing copies are preserved. For external Git projects, Kleiber adds <code>KLEIBER.md</code>, <code>MEMORY.md</code> and <code>.claude/skills/</code> to <code>.git/info/exclude</code>. Review changes before committing, especially other generated files.</p>
+<p>Edit the <strong>Project profile</strong> between its markers in <a target="_blank" rel="noopener" href="./conventions/KLEIBER.md">KLEIBER.md</a> to record deployment, language and files agents should leave alone. To update older conventions, open <strong>Settings → Conventions → Preview refresh</strong>. Inspect each result, then use <strong>Refresh</strong> for one project or <strong>Refresh all</strong> for outdated copies. This writes immediately, rechecking files and preserving profile text. Back up edits outside the markers because the template replaces that text. Missing files, invalid versions and ambiguous markers do not receive a blind replacement. Newer versions stay intact.</p>
+</section>
+<section data-slug="navigation"><h2>Navigation</h2>
+<p>The left sidebar selects a project or a portfolio view. The middle pane lists tasks. The right pane shows the selected task, launch plan, terminal or latest session. The app initially prefers a prioritized project. Each project's count covers open tasks. An amber dot indicates a pending decision, blue indicates running work, green indicates other open work and a muted dot indicates no open work. Decisions take precedence.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>View</th>
+<th>Use it to</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Now</td>
+<td>Review one project's Awaiting Decision, In Progress, Verification, To Do and Backlog groups in that order.</td>
+</tr>
+<tr>
+<td>Done</td>
+<td>Find completed work in the selected project. Six statuses appear as groups and export headings. There is no six-column drag board.</td>
+</tr>
+<tr>
+<td>Decisions</td>
+<td>Find Awaiting Decision tasks across projects. Answer God Mode questions in the God Mode view.</td>
+</tr>
+<tr>
+<td>Ready Queue</td>
+<td>Find To Do and In Progress tasks across projects. Check dependencies before launching. This list also includes tasks that cannot yet run.</td>
+</tr>
+<tr>
+<td>Orchestrator &amp; Insights</td>
+<td>Run a finite batch, review statistics or decide on proposals.</td>
+</tr>
+<tr>
+<td>God Mode</td>
+<td>Manage continuous scheduling, questions and project exclusions. The sidebar status indicator opens this view too.</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>⌘K</strong> searches titles, subtitles and badges. Type part of a path, task title, model or session summary, then click a result. Up to 12 results appear. <strong>Start</strong> results select an open task for inspection. Use the stage to launch. Session results navigate by task and can show its latest attempt even if you selected an older one. Use the corresponding JSONL file for an exact historical record.</p>
+<h3>Keyboard reference</h3>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Keys</th>
+<th>Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>⌘K · ⌘, · ⌘/ or ⌘?</td>
+<td>Toggle the palette, Settings or keyboard reference, respectively.</td>
+</tr>
+<tr>
+<td>⌘1 through ⌘9</td>
+<td>Select a terminal tab by position in the active project.</td>
+</tr>
+<tr>
+<td>⌘⇧[ or ⌘⇧]</td>
+<td>Cycle backward or forward through those tabs, wrapping at the ends.</td>
+</tr>
+<tr>
+<td>⌘T</td>
+<td>Launch the selected idle To Do, Backlog or In Progress task using the current mode. Otherwise open New Task when available. Use <strong>+</strong> to create a task unconditionally.</td>
+</tr>
+<tr>
+<td>⌘W</td>
+<td>Close a dialog or dismiss an exited tab. A running session stays alive.</td>
+</tr>
+<tr>
+<td>⌘B</td>
+<td>Hide or show the whole sidebar for this app session.</td>
+</tr>
+<tr>
+<td>Option+↑ or Option+↓</td>
+<td>Move a focused task within its group.</td>
+</tr>
+<tr>
+<td>Esc</td>
+<td>Dismiss dialogs or cancel a task drag. Save drafts before closing.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Command shortcuts work even with the terminal focused. Control sequences stay available to the CLI. Click the macOS menu bar icon or <strong>Show Kleiber</strong> to focus the window. Its menu also toggles God Mode, stops all God Mode sessions or quits Kleiber. The app menus provide About, edit commands, hiding, window sizing and full screen.</p>
+</section>
+<section data-slug="tasks"><h2>Tasks</h2>
+<h3>Create and refine</h3>
+<p><strong>Manual</strong> saves a To Do task with a required title, optional specification, priority and complexity. Medium and Standard are the defaults. Priority orders autonomous work. Complexity selects a model tier. For a short but urgent copy fix, choose High and Light. For a design review with several constraints, try Standard or Deep. Use JSON import for explicit dependency codes and per-task checks.</p>
+<p><strong>Ask Agent</strong> opens a scoping conversation. Choose the project, leave provider selection on Auto or select an enabled CLI. Auto uses the Light tier and available quota. Each successful scoping or refinement turn records a Light launch. Try “Scope a CSV export with tests for empty results. Ask which separator we support.” Click <strong>Scope with Agent</strong>. A successful turn <strong>already saves</strong> a task. Review its status, provider, summary and follow-up questions. Answer “Use commas and preserve quoted fields” with <strong>Refine Task</strong> to update the same card. <strong>Close Session</strong> leaves it saved. <strong>Start Implementing Now</strong>, when shown, launches it using the current execution settings. Check the stage provider separately from the scoping provider.</p>
+<p>Scoping uses project memory, the current conversation and any existing task being refined. A blocker can produce Awaiting Decision. A response reporting started execution can produce In Progress. If the CLI returns unstructured text, check the fallback task generated from your prompt. Revisit <strong>Now</strong> in the chosen project if a manual save into another workspace leaves the old view selected.</p>
+<h3>Attach images</h3>
+<p>In either creation mode, drop files onto the image box or click <strong>Choose images…</strong>. For a layout task, attach <code>before.png</code> and <code>expected.webp</code> and describe the difference. Review thumbnails and remove mistakes with <strong>×</strong>. Each task accepts up to eight nonempty PNG, JPEG, GIF or WebP files, at most 10 MiB each. Equal sizes and matching filenames ignoring ASCII case count as duplicates.</p>
+<p>Manual creation rolls back a failed copy. Ask Agent checks inputs before scoping, sends paths in the prompt and attaches copies after saving. If that last step fails, the task remains. Correct the files and refine it. Earlier attachments survive refinement. The stage shows stored thumbnails, names and sizes and allows removal. A provider without image access needs a written description.</p>
+<h3>Organize, pause and remove</h3>
+<ul>
+<li>Drag a task to the insertion line, or focus it and use Option+↑/↓. Only tasks in the same project and status move relative to one another. The order persists and affects export. It does not change automated scheduling.</li>
+<li>Use <strong>Show full spec</strong> for long descriptions and check <strong>Depends on</strong> when shown. An unfinished dependency prevents starting, verifying or completing the dependent task. Finish the prerequisite first.</li>
+<li>With the composer visible, select <strong>Pause / Block</strong>, enter “Choose the CSV delimiter” and submit. Find it in <strong>Decisions</strong>. <strong>Unblock &amp; Ready</strong> clears the blocker and returns it to To Do without launching. Starting directly can clear a blocker, so resolve the decision first. This control records a decision request. It does not suspend a terminal process. If there is a God Mode input request, reply from the task stage with <strong>Answer &amp; Send</strong> for a live terminal or <strong>Answer &amp; Re-queue</strong> for an ended session. The queue distinguishes <strong>Blocked · Decision</strong>, <strong>Needs input · God Mode</strong>, <strong>Blocked · .gate red</strong> and <strong>Paused · Quota</strong>. The Decisions count includes all blocked tasks, while the God Mode count is for open input requests.</li>
+<li><strong>Delete task → Confirm delete</strong> removes the task, associated session records and copied attachments. <strong>Keep task</strong> cancels. Deletion is unavailable during a running session. Separately stored logs, exports and repository changes can remain.</li>
+</ul>
+</section>
+<section data-slug="import-and-export"><h2>Import and export</h2>
+<p>Select the destination project, open <strong>Workspace → One-Shot Import</strong>, choose the format, type a local file path and click <strong>Import</strong>. The notice reports imported and skipped counts. File names are flexible. Use trusted inputs because verification commands can run in the workspace.</p>
+<h3>FEATURES.json</h3>
+<p>Save this example as <code>~/Projects/atlas/FEATURES.json</code> in a practice project with a gate.</p>
+<pre class="json"><code>{
+  &quot;tasks&quot;: [
+    {
+      &quot;id&quot;: &quot;atlas-schema&quot;,
+      &quot;title&quot;: &quot;Define the export columns&quot;,
+      &quot;why&quot;: &quot;Readers need a stable CSV header.&quot;,
+      &quot;detail&quot;: &quot;Document the header and add an empty-result test.&quot;,
+      &quot;priority&quot;: 1,
+      &quot;check&quot;: &quot;sh .gate&quot;
+    },
+    {
+      &quot;id&quot;: &quot;atlas-export&quot;,
+      &quot;title&quot;: &quot;Write the CSV exporter&quot;,
+      &quot;depends_on&quot;: [&quot;atlas-schema&quot;],
+      &quot;blocked_by&quot;: &quot;Confirm the delimiter&quot;,
+      &quot;priority&quot;: 3,
+      &quot;done&quot;: false
+    }
+  ]
+}</code></pre>
+<p>The first task starts in To Do. The second needs a decision and the first task's completion. Unblocking clears only the decision.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Import behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tasks</code></td>
+<td>Required array on a JSON object. The legacy key <code>tareas</code> also works.</td>
+</tr>
+<tr>
+<td><code>id</code>, <code>title</code></td>
+<td>Required strings. Use unique, nonempty codes and titles. Kleiber prefixes the internal ID with the project ID and keeps the original code.</td>
+</tr>
+<tr>
+<td><code>why</code>, <code>detail</code></td>
+<td>Optional strings joined with a blank line to form the description. A <code>description</code> key alone is ignored.</td>
+</tr>
+<tr>
+<td><code>priority</code></td>
+<td>Unsigned integer from 0 to 255. 1–2 map to High, 3–4 to Medium, all others to Low. Omission gives Medium. Imported complexity is Standard.</td>
+</tr>
+<tr>
+<td><code>check</code></td>
+<td>Optional shell command overriding project gate detection. Omit it to use the project default.</td>
+</tr>
+<tr>
+<td><code>depends_on</code></td>
+<td>Array of prerequisite codes or task IDs. Keep them within the project and avoid cycles, including a task's own code. Use project-specific codes to avoid portfolio collisions.</td>
+</tr>
+<tr>
+<td><code>done</code>, <code>blocked_by</code></td>
+<td>Boolean true selects Done. Otherwise a nonblank blocker string selects Awaiting Decision. Remaining tasks become To Do.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Legacy field aliases include <code>titulo</code>, <code>porque</code>, <code>detalle</code>, <code>prioridad</code>, <code>depende_de</code>, <code>hecha</code> and <code>bloqueada_por</code>. Use one spelling per field.</p>
+<p>To load the <a target="_blank" rel="noopener" href="./review-bugs.json">confirmed findings from the original 0.1.26 review</a>, choose <strong>FEATURES.json</strong> in the Kleiber project and enter the checkout path, for example <code>~/Projects/kleiber/docs/review-bugs.json</code>. These become open tasks with <code>sh .gate</code> checks. <strong>Turn off God Mode or exclude this project before importing</strong> if you want to review the queue first. The file contains confirmed code paths, fixture reproductions and a test environment error from that review. Check each item against current behavior before importing it, since later fixes can resolve earlier findings. Unverified native behavior is excluded.</p>
+<h3>Markdown Kanban</h3>
+<p>Save this as <code>~/Projects/atlas/board.md</code> and select <strong>Markdown Kanban</strong>.</p>
+<pre class="markdown"><code>## To Do — High
+- [ ] **Check the header**: compare it with the agreed column order
+## Backlog
+- [ ] Consider a second output format
+## Done
+- [x] Collect sample rows</code></pre>
+<p>Use headings of level two or deeper and dash checkboxes. A leading bold title separates the description. Checked boxes win over the section. In Progress, Verification, Awaiting Decision, Backlog and Done headings set status. Backlog sets Low priority. A plain To Do heading resets Medium and a High heading sets High. Codes follow checklist order (<code>md-1</code>, <code>md-2</code>, …).</p>
+<p>Both importers skip matches by internal ID, external code or case-insensitive title within the project, including duplicates in one file. Reimporting does not update existing rows. Reordering or combining Markdown lists can reuse codes. Use stable JSON IDs for ongoing additions. If validation fails partway, check which earlier rows were saved before retrying.</p>
+<p><strong>Export kanban.md</strong> writes a fresh six-section snapshot to the workspace root with counts, status checkboxes, codes, blocker text and image names. SQLite remains authoritative. Edits to the snapshot do not update tasks, and reimporting it cannot restore every field.</p>
+</section>
+<section data-slug="memory-and-skills"><h2>Memory and skills</h2>
+<p>Open <strong>Workspace</strong> from a project or click <strong>MEMORY.md</strong> on the stage. Edit the shared Markdown and click <strong>Save MEMORY.md</strong>. The counter warns beyond 80 lines. The brief includes the text even when over that target. Keep durable facts near the top, for example “Exports use UTF-8. Run sh .gate. Schema decisions live in docs/export.md.”</p>
+<p class="notice"><strong>Auto-fill from repo writes a replacement immediately</strong>, using repository metadata and current tasks. Save a copy of custom text before using it. This differs from the wizard's preserve-existing behavior. A missing file can appear as an initial template until saved.</p>
+<p><strong>Sync SKILL.md</strong> writes four built-in instructions into both <code>.claude/skills/</code> and <code>.agent/skills/</code>, each under its own folder. Review local edits first. Use <code>kleiber-triage</code> to break down work, <code>kleiber-start-task</code> to begin, <code>kleiber-handoff</code> to summarize progress and <code>kleiber-verify</code> to audit completion. For example, inspect <code>.agent/skills/kleiber-verify/SKILL.md</code> before a release. <strong>Migrate handoffs</strong> moves legacy handoff files into local state as described <a href="#resume-and-failover">below</a>.</p>
+</section>
+<section data-slug="providers-and-quotas"><h2>Providers and quotas</h2>
+<p>Go to <strong>Settings → Providers</strong>. New installations default to Claude Code and Antigravity profiles. Use <strong>+ Connect Provider</strong>, select a preset, give it a recognizable name and specify the executable and optional config directory. Click <strong>Add Provider → Save Settings</strong>. Reopen Settings and click <strong>Re-check Status</strong>. <strong>Disconnect</strong> disables a profile, <strong>Connect</strong> re-enables it and <strong>Remove</strong> drops it from the configuration. Keep at least one profile. Save these changes before checking them.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Runnable adapter</th>
+<th>Readiness and sign-in</th>
+<th>Example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Claude Code</td>
+<td>Checks <code>claude auth status</code>. <strong>Sign in</strong> runs <code>claude auth login</code>.</td>
+<td>Add a second profile with its own <code>~/.claude-review</code> directory. The adapter passes <code>CLAUDE_CONFIG_DIR</code>.</td>
+</tr>
+<tr>
+<td>Antigravity</td>
+<td>Checks <code>agy usage --json</code>. Sign-in opens <code>agy</code>.</td>
+<td>Use a custom executable path if Finder cannot locate the binary. The adapter does not apply the config directory field.</td>
+</tr>
+<tr>
+<td>Codex CLI</td>
+<td>Checks <code>codex --version</code>. Ready confirms binary availability only. <strong>Sign in</strong> runs <code>codex login</code>.</td>
+<td>Launch, scoping and <strong>Sign in</strong> use the selected directory as <code>CODEX_HOME</code>. For example, set the config directory to <code>~/.codex-review</code>, save and sign in to that profile. A blank config directory uses the CLI default.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Follow the official CLI prompts in the embedded sign-in terminal, open any login link, then click <strong>Done &amp; Re-check</strong>. Keep credentials out of task descriptions. A missing CLI requires installing it or correcting its binary path. Automatic task routing, Failover and God Mode skip kinds without a runner. OpenRouter / OpenAI-compatible API, ACP and Custom CLI presets can be stored, but this build cannot execute them. Explicitly choosing an unsupported provider returns an error.</p>
+<h3>Read and calibrate capacity</h3>
+<p><strong>Live Quotas</strong> shows remaining five-hour and weekly windows and available reset times. The sidebar sync button and startup probe fetch actual usage for enabled <strong>agy</strong> profiles. Other adapters use local estimates or manual calibration. A failed probe can leave prior readings in place. In <strong>Providers</strong>, enter remaining percentages and click <strong>Sync Quotas</strong> on that profile to apply them. The sidebar reset control sets both local values to 100%. It cannot renew a subscription.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Tier</th>
+<th>Typical task</th>
+<th>Effort</th>
+<th>Estimated five-hour / weekly cost in percentage points</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Light</td>
+<td>Fix a typo</td>
+<td>Low</td>
+<td>3 / 1</td>
+</tr>
+<tr>
+<td>Standard</td>
+<td>Add CSV export</td>
+<td>Medium</td>
+<td>10 / 3</td>
+</tr>
+<tr>
+<td>Deep</td>
+<td>Redesign a data model</td>
+<td>High</td>
+<td>20 / 6</td>
+</tr>
+</tbody>
+</table></div>
+<p>The router uses the lower remaining percentage and chooses the eligible profile with the most capacity. The threshold is the <strong>weekly</strong> estimate for the tier. For example, 75% five-hour and 4% weekly gives 4% effective. That can cover Standard but falls below Deep's 6%. Regular provider overrides also need enough quota. Detected rate limits can zero the local five-hour window. The model comes from the profile's tier mapping. See <a target="_blank" rel="noopener" href="../config.example.json">config.example.json</a> for the <code>providers[].models</code> structure.</p>
+</section>
+<section data-slug="permissions"><h2>Permissions</h2>
+<p><strong>Settings → General → Default terminal permission mode</strong> affects new Conductor agent terminals, including resumed terminals. Existing terminals, sign-in, scoping and unattended commands keep their own behavior. Save Settings before launching.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Mode</th>
+<th>Claude Code and agy</th>
+<th>Codex</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Ask (default)</td>
+<td>No extra flags. Check each CLI's defaults, especially agy's own Auto setting.</td>
+<td>Uses the CLI configuration.</td>
+</tr>
+<tr>
+<td>Auto</td>
+<td>Requests the corresponding CLI auto mode.</td>
+<td>Requests a workspace-write sandbox with on-request approval.</td>
+</tr>
+<tr>
+<td>Skip</td>
+<td>Skips permission prompts.</td>
+<td><strong>Bypasses approvals and the sandbox.</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>For example, choose Ask before reviewing a new clone and inspect the CLI's actual permissions. Skip allows commands and file changes without confirmation. The setting applies to Codex even where the help text names only the other two providers.</p>
+</section>
+<section data-slug="launch-and-context"><h2>Launch and context</h2>
+<p>Select a task and choose <strong>Conductor</strong> for a live conversation or <strong>Orchestrator</strong> for one noninteractive run. The stage shows the recommended provider, model and context estimate when a plan is available. Inspect <strong>Command preview</strong> before the first launch. With an earlier attempt, the previous log can occupy the preview area. The task list identifies recorded Codex sessions with a CODEX badge. Choose <strong>Auto</strong> or override the provider in the composer. Check the selection, capability field and any unsent text again when switching tasks.</p>
+<ul>
+<li>Click <strong>Start Agent</strong> or <strong>Run Autonomous</strong> for the selected mode. To include a particular instruction, type it under <strong>Guide Conductor</strong> and submit with the arrow or Enter instead. For example, “Keep the existing JSON API unchanged.” Submission starts work immediately. During a live interactive run, type directly in its terminal.</li>
+<li>A fresh brief includes the task, priority, tier, verification guidance, an <code>AGENTS.md</code> reading instruction when present, L0 memory, selected MCP names, image paths, the latest available handoff and any operator note. <strong>0 chat history</strong> describes a fresh start. Resume can reuse a CLI conversation.</li>
+<li><strong>General → Enable rtk</strong> adds guidance to use the optional Rust Token Killer CLI for verbose commands. Install it separately. The indicator reflects a preference. It does not measure compression or ensure the agent used it.</li>
+<li>A single <strong>Run Autonomous</strong> waits for the CLI and collects output. Claude and agy use stream JSON, Codex uses JSON execution in a workspace-write sandbox. On return, inspect the summary and recent log entries, then run verification yourself. Use a batch or God Mode for automatic checks. With God Mode enabled, an idle manual Conductor session in an included project can also be verified automatically.</li>
+</ul>
+<h3>Select MCP tools</h3>
+<p>MCP servers supply tools to an agent. When no catalog entry matches, Kleiber selects none. Open <strong>0 MCP</strong> in the composer and enter comma-separated capabilities such as <code>design, browser</code>. Hover over the stage MCP count for selected names. Clear the field when done. The composer reflects requests, while a project may already have automatic selections. A queue label of <strong>0 MCP</strong> can be inaccurate.</p>
+<p>Edit <code>mcpCatalog</code> in <code>~/.kleiber/config.json</code> while Kleiber is closed and restart. For example, merge this entry into the array after substituting your installed stdio server.</p>
+<pre class="json"><code>{
+  &quot;name&quot;: &quot;atlas-tracker&quot;,
+  &quot;projects&quot;: [&quot;Atlas&quot;],
+  &quot;command&quot;: &quot;~/.local/bin/tracker-mcp&quot;,
+  &quot;args&quot;: [&quot;--stdio&quot;],
+  &quot;env_file&quot;: &quot;~/.config/atlas/tracker.env&quot;,
+  &quot;estimated_schema_tokens&quot;: 4000
+}</code></pre>
+<p>A nonempty project list matches a project name or ID automatically, ignoring case and surrounding spaces. A capability request cannot enable it elsewhere. For opt-in use instead, omit <code>projects</code> and supply <code>"capabilities": ["tracker"]</code>. Batch, God Mode and manual Failover start without the composer's capability requests. Project matches still apply. The savings figure sums estimated schema sizes of omitted entries.</p>
+<p><strong>Selection and execution differ by CLI.</strong> Claude receives strict empty configuration for zero selections or strict definitions for selected runnable entries. A selection made entirely of metadata without commands does not activate that strict configuration. Codex requests an empty server map when none are selected. With selections it relies on its own configuration. agy receives no catalog configuration flags. Check the CLI's actual tools before relying on isolation. Keep secrets in a restricted environment file outside Git. See the <a target="_blank" rel="noopener" href="./mcp-catalog.md">MCP catalog guide</a> for aliases, validation, the environment loader and registration commands.</p>
+</section>
+<section data-slug="terminal"><h2>Terminal</h2>
+<p>Conductor runs a real CLI in a persistent tmux session. Switching tasks detaches the embedded view. Return to the task to reconnect while tmux is alive, including after an app restart. Tabs show task, provider and model. <strong>Input</strong> flags an inferred prompt, with details on hover. <strong>Exited</strong> marks an ended session. Background prompts can trigger desktop notifications. Check the terminal itself to see what the CLI needs.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Action</th>
+<th>How</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Enter a multiline request</td>
+<td>Use Shift+Enter for the multiline sequence in compatible CLIs, then Enter to submit. Ctrl+C still goes to the CLI.</td>
+</tr>
+<tr>
+<td>Copy output</td>
+<td>Drag to copy through tmux where supported. For a native selection, Option+drag and press ⌘C. With no selection, ⌘C leaves the process alone. Clipboard forwarding accepts bounded UTF-8 writes through OSC 52.</td>
+</tr>
+<tr>
+<td>Refer to a file</td>
+<td>Drop one or more files or images on the terminal. It pastes escaped, space-separated paths at the cursor. Review before submitting. Use the New Task image box for persistent copies. See <a target="_blank" rel="noopener" href="./terminal-file-drop.md">file drop</a>.</td>
+</tr>
+<tr>
+<td>Open a link</td>
+<td>Click a detected web URL in terminal output to open it externally.</td>
+</tr>
+<tr>
+<td>Work outside Kleiber</td>
+<td>Click <strong>Open External</strong> or the named terminal button on a live tmux session. <strong>General → External Terminal App</strong> supports iTerm2, Ghostty, Warp and macOS Terminal. Auto checks them in that order.</td>
+</tr>
+</tbody>
+</table></div>
+<p>If an agent exits, Kleiber reconciles missing or dead tmux panes and can show the last line. An ended session and a completed task are separate states. The stage loads up to 100 recent log entries for the latest session. Interactive logs can contain only session events. When structured Orchestrator output is available, the stage presents agent messages and expandable command rows with exit codes and captured output when present. Click <strong>Raw JSON</strong> to inspect the original entries, then <strong>Formatted</strong> to return. For example, expand a failed test command and read its output before retrying. Keep important decisions in memory.</p>
+</section>
+<section data-slug="resume-and-failover"><h2>Resume and failover</h2>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Goal</th>
+<th>Action and result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Start clean</td>
+<td>Use <strong>Start Agent</strong>. A new brief can still contain the latest saved handoff.</td>
+</tr>
+<tr>
+<td>Continue after exit</td>
+<td>On an open task with an ended session, select Conductor, optionally type “Continue with the tests” without submitting, then click <strong>Resume</strong>. With Auto, Kleiber pins the previous enabled provider even at zero quota. Claude and agy request continuation, Codex requests the last conversation.</td>
+</tr>
+<tr>
+<td>Change provider after exit</td>
+<td>Choose another enabled provider and click <strong>Resume</strong>. Switching starts fresh and uses normal quota checks.</td>
+</tr>
+<tr>
+<td>Transfer live work</td>
+<td>Click <strong>Failover</strong> while a session is running. Kleiber seeks another provider, saves a handoff, sets the former provider's local five-hour balance to zero and launches a fresh session in the same mode. Review the notice for the file path.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Continuation depends on the CLI's saved workspace conversation. If Claude has no saved transcript, Kleiber logs a fresh-start fallback. Check context carefully when several tasks used the same directory. With no eligible alternative, restore capacity or connect another runnable provider. Selection checks quota and runner support before changing the old session, saving a handoff or persisting quota changes. If a replacement launch fails after selection, check the handoff and quota before retrying.</p>
+<p>Manual Failover captures bounded pane or log output, Git status and diff statistics when available, and a recent operator note. It applies redaction. Treat the result as private. Files live under <code>~/.kleiber/handoffs/&lt;project-id&gt;/&lt;task-id&gt;-&lt;reason&gt;-&lt;timestamp&gt;.md</code>. Long handoffs are referenced by path. Legacy <code>docs/handoffs/</code> entries remain a fallback until moved via <strong>Workspace → Migrate handoffs</strong>.</p>
+</section>
+<section data-slug="parallel-work"><h2>Parallel work</h2>
+<p>Kleiber permits one running session per task. For example, launch a test-writing task while a separate documentation task runs. In Git projects Kleiber tries to isolate concurrent work under <code>~/.kleiber/worktrees/&lt;project-id&gt;/&lt;task-id&gt;</code> on branch <code>kleiber/&lt;task-id&gt;</code>. Resume and Failover try to return to the same worktree. The stage shows <code>worktree · kleiber/&lt;task-id&gt;</code> when a session has an isolated tree. Hover over the badge to see its path. Check the working directory and branch before editing. Uncommitted changes elsewhere may be absent.</p>
+<p>Without isolation, two Conductors can share a working tree. Heed the warning and split file ownership. An Orchestrator needs exclusive access to a shared workspace. If creating a worktree fails, the same shared rules apply.</p>
+<p>Run checks inside the worktree and commit on its branch according to the project's <a target="_blank" rel="noopener" href="./conventions/KLEIBER.md">workflow</a>. On cleanup, open tasks or dirty trees are kept. Clean trees with no new commits can be removed with their branches. For committed work Kleiber tries a local fast-forward. If it cannot fast-forward, the branch remains for human integration. Inspect <code>git worktree list</code> and <code>git branch --list 'kleiber/*'</code> before assuming changes reached the main checkout. A local merge does not publish to a remote.</p>
+<p>When <strong>Mark Done</strong>, <strong>Run .gate</strong> or a batch releases a worktree, a notice reports the result and stays until you dismiss it. If the worktree or branch was kept, the notice names both so you can finish the handoff by hand. For example, commit or discard the leftover changes at the reported path, then merge <code>kleiber/&lt;task-id&gt;</code>.</p>
+</section>
+<section data-slug="verification"><h2>Verification</h2>
+<p>A task's explicit check takes precedence. Otherwise Kleiber looks for <code>.gate</code> at the workspace root, then the legacy <code>.puerta</code>. A single command runs directly through the shell. A shebang or multiple commands cause the file to run in full with <code>sh</code>. Use a noninteractive check that fails when any essential step fails. A small project with existing test and build scripts could use this <code>.gate</code> file.</p>
+<pre class="sh"><code>#!/bin/sh
+set -e
+pnpm test
+pnpm run build</code></pre>
+<p><strong>Run .gate</strong> acts on the selected session in its own workspace or worktree. Wait until the agent has finished editing. Review the command, verdict and last 15 lines of output. Exit code zero passes. A manual failure moves the task to Verification and keeps an active interactive session available. For example, ask the agent to fix a failing CSV test and rerun the gate. Successful closure ends the live terminal and normally appends a milestone to <code>MEMORY.md</code>. Worktree verification skips the automatic memory append.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Action</th>
+<th>Who verifies</th>
+<th>If no check exists</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Mark Done</td>
+<td>You accept the work directly. No gate runs. This also closes the task's live tmux sessions.</td>
+<td>Task closes.</td>
+</tr>
+<tr>
+<td>Start Agent or single Run Autonomous</td>
+<td>You choose <strong>Run .gate</strong> after launch. CLI exit alone does not close the task.</td>
+<td>Clicking <strong>Run .gate</strong> can still close it as unverified.</td>
+</tr>
+<tr>
+<td>Run Autonomous Batch</td>
+<td>Kleiber verifies completed sessions only.</td>
+<td>A missing gate can still close the task and be reported as green.</td>
+</tr>
+<tr>
+<td>God Mode</td>
+<td>Kleiber verifies automatically. Only a passing check in a Git repository permits automatic completion.</td>
+<td>Work goes to Verification for human review. Non-code work also needs review after a pass.</td>
+</tr>
+</tbody>
+</table></div>
+<p class="notice"><strong>Use the actual verdict and output as evidence.</strong> Current Done badges can claim a pass for manually closed or imported tasks. The <a target="_blank" rel="noopener" href="./conventions/KLEIBER.md">project conventions</a> call for review when verification is absent. Add a meaningful check before automation and inspect any unverified result, especially after an agent failure or rate limit.</p>
+</section>
+<section data-slug="batches"><h2>Batches</h2>
+<p>Choose <strong>Orchestrator &amp; Insights</strong> for a finite run. For example, choose Atlas, set <strong>Max tasks</strong> to <strong>2</strong> and click <strong>Run Autonomous Batch</strong>. Check the attempted, closed and escalated totals, then inspect each task's verdict and attempt count.</p>
+<ul>
+<li>The size range is 1–5, default 2. Choose a specific project for a strict boundary. <strong>All focused &amp; eligible workspaces</strong> can include parked projects. Focus gets preference, followed by task priority and task ID.</li>
+<li>The batch takes a snapshot of unblocked To Do tasks with completed dependencies in their own project. Newly eligible follow-ups may need another batch. Tasks run sequentially with automatic routing.</li>
+<li>The implementation allows <strong>two attempts total</strong> per task, including failed or rate-limited sessions. Repeated failure records the reason and sends the task to <strong>Decisions</strong>. Resolve it and use <strong>Unblock &amp; Ready</strong> to try again. A launch error can interrupt the batch. If a later launch cannot start, the report preserves prior outcomes and shows why it stopped.</li>
+<li>Check every outcome before relying on the summary. Failed or rate-limited sessions skip verification and cannot close a task on that attempt. The report shows the gate verdict for verified attempts or the session status when verification did not run. For example, if the first provider runs out of quota, the next attempt can use another eligible profile. A completed session with an absent check can still count as a closure. The God Mode project exclusions and Stop All control belong to the continuous scheduler.</li>
+</ul>
+</section>
+<section data-slug="god-mode"><h2>God Mode</h2>
+<p>Use this for ongoing unattended work while Kleiber runs. It starts <strong>off</strong> on each app launch.</p>
+<ol type="1">
+<li>Open <strong>God Mode</strong> from the sidebar or palette. In <strong>Projects</strong>, select <strong>Exclude from God Mode</strong> for every workspace that must stay manual. If more than four projects are excluded, <strong>Show excluded</strong> expands the list and <strong>Hide excluded</strong> collapses it. Review <strong>Queued</strong>, including parked projects, and check each project's gate and permissions.</li>
+<li>Choose <strong>Concurrent sessions</strong> from 1–8, default 2. Actively working manual sessions count toward this limit. Sessions waiting for input or idle at a recognized prompt free a slot while keeping their terminal open. God Mode dispatches at most one of its own tasks per project. For a first trial, leave only one trusted project included and set the limit to 1.</li>
+<li>Choose <strong>Turn God Mode On</strong>. The scheduler checks periodically for unblocked To Do tasks with finished dependencies in their own project. It favors higher priority, spreads work across projects and then prefers older tasks. Manual drag order does not affect it.</li>
+<li>Watch <strong>Running</strong> and the sidebar indicator. Rows show elapsed time and the latest activity when available. Click <strong>Live log</strong> to inspect recent formatted entries directly, use <strong>Refresh</strong> to fetch more and <strong>Close</strong> to dismiss the panel. <strong>Open session log</strong> jumps to the task. Hover over the link for an available log path. Rate limits can trigger an automatic switch to another provider. When no eligible quota remains, scheduling can pause and an interrupted task can require input. Check capacity and the waiting list. When quota is restored, use <strong>Re-queue all exhausted</strong> to resolve all open provider-exhaustion requests at once and return the tasks to the queue.</li>
+<li>Under <strong>Needs input</strong>, read the reason and question. For example, an agent can emit <code>KLEIBER_NEEDS_INPUT: Which delimiter should I use?</code>. Enter “Use commas. Quote embedded commas.” and click <strong>Answer &amp; Re-queue</strong>. The next God Mode brief includes the answer. If the task has a live Conductor terminal, choose <strong>Answer &amp; Send</strong> to transmit the reply directly and return the task to In Progress. You can also answer from the task stage. Filter input requests using <strong>All</strong>, <strong>Decisions</strong>, <strong>Gate failed</strong> or <strong>Quota</strong>, expand long questions with <strong>Expand error</strong>, and open the task by clicking its title. <strong>Mark Done</strong> accepts the work directly and clears its open requests. For <code>KLEIBER_NEEDS_CREDENTIAL:</code>, configure the credential outside Kleiber and answer with its availability, never its secret value.</li>
+<li>After two failed gate or launch attempts, expect a human question. For a missing gate or non-code review, inspect the task in its project's <strong>Now</strong> view, review the result and decide whether to mark it done or continue.</li>
+</ol>
+<h3>Supervise manual sessions</h3>
+<p>With God Mode enabled, supervision also inspects running Conductor terminals in included projects. It recognizes active work, questions and idle prompts from Claude, agy and Codex, including background shell activity. Classification is inferred from pane output. After at least 30 seconds from session start, an idle prompt with agent output and no pending question can trigger verification. A green gate in a Git repository closes the task and terminal. A failed gate preserves the terminal and creates a request under <strong>Needs input</strong>. Missing gates and non-code work require human review. If the agent resumes working directly in the terminal, supervision clears its pending blocker. Excluded projects are not automatically supervised.</p>
+<p>In <strong>Manual sessions</strong>, inspect <strong>Working</strong>, <strong>Needs input</strong> and <strong>Idle at prompt</strong>, along with <strong>uses slot</strong> or <strong>idle · free</strong>. Click the task or <strong>Open</strong> to return to the terminal, <strong>Run .gate</strong> to verify manually, or <strong>Mark Done</strong> to accept the result. <strong>Suspend</strong> closes that terminal but keeps the task open for <strong>Resume</strong>; <strong>Suspend all idle</strong> does this for every manual session currently marked as not using a slot, including sessions waiting for input. For example, suspend two waiting or idle sessions after recording your instructions, then continue later with Resume. A suspended task has no live terminal to receive a reply.</p>
+<p><strong>Turn God Mode Off</strong> prevents new dispatches and automatic manual supervision and lets existing work finish. <strong>Stop All</strong> disables scheduling and requests termination of God Mode sessions, leaving manual sessions alone. Inspect interrupted files and requeued tasks. Both controls are also available through the palette and menu bar. After an app restart, interrupted autonomous sessions are reconciled as failed and affected in-progress work can return to To Do. Review the queue before enabling again.</p>
+</section>
+<section data-slug="insights-and-alerts"><h2>Insights and alerts</h2>
+<p><strong>Orchestrator &amp; Insights</strong> shows recorded runs, a first-try pass percentage, estimated MCP tokens saved and per-provider, model and tier results with average durations. Manual gate runs, batch checks and God Mode verification feed local telemetry. Treat the first-try figure cautiously. The current calculation counts non-failing verdicts including missing gates, and retries can contribute separate records.</p>
+<p><strong>Analyze Telemetry</strong> looks for project patterns. Two Light or Standard failures can prompt a higher tier. Two successful Deep runs of at most 120 seconds can suggest a lower tier. A repeated failure reason can suggest a memory rule. Read the rationale and proposed change before choosing <strong>Approve</strong> or <strong>Dismiss</strong>. Approval of a memory rule appends a <code>[Rule]</code> line to that project's <code>MEMORY.md</code>. Approval of a routing recommendation records the decision. Apply the suggested tier yourself on future tasks. For example, choose Standard for routine documentation after reviewing the evidence for a downgrade.</p>
+<p>For optional mobile alerts, subscribe your client to a topic on your chosen ntfy server. In <strong>Settings → General</strong>, set the same server URL and topic, then <strong>Save Settings</strong>. The server defaults to <code>https://ntfy.sh</code>. Leave the topic blank to disable sending. A nonempty batch can send a summary. God Mode can send review and input notifications, including titles and questions, to the desktop and ntfy. Use a private destination appropriate for that content. Check delivery on your device. For desktop alerts, allow Kleiber notifications in macOS.</p>
+</section>
+<section data-slug="personalization-and-updates"><h2>Personalization and updates</h2>
+<ul>
+<li><strong>Settings → Appearance</strong> saves immediately. Select System, Light or Dark, pick a preset or custom accent, search installed fonts and adjust UI size. Independently adjust terminal font, size, line height and color preset. Try <strong>Show all fonts</strong> to expand the list, compare <code>0O</code> and <code>1lI</code> in the preview and use <strong>Reset to defaults</strong> to undo customization. Running terminals update live.</li>
+<li>Collapse the projects sidebar or agents column into a rail. Click initials to navigate and use the expand button to restore the full panel. Drag a divider, double-click to reset, or focus it and use Left/Right for 16-pixel steps, Shift for 64, Home for minimum and End for maximum. Projects span 180–420 pixels (default 248), agents 240–560 (default 320). Rails are 56 pixels. Widths and collapse choices persist. Search <strong>Reset Column Widths</strong> in the palette to restore both widths.</li>
+<li>Kleiber checks for updates on startup. Use <strong>Settings → Updates → Check for Updates</strong> to retry. When offered, save work and finish unattended sessions before <strong>Download &amp; Restart</strong> or the sidebar <strong>Update to</strong> action. The signed updater installs and restarts the app. If offline, use the sidebar for the installed version. The Updates panel can show a fallback version.</li>
+</ul>
+</section>
+<section data-slug="troubleshooting"><h2>Troubleshooting</h2>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>What to check</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The launch preview never appears</td>
+<td>Check provider status, installed binary, enabled profiles and quota. Clear an unsupported override. A failed plan can leave the preparation message visible.</td>
+</tr>
+<tr>
+<td>A task is missing</td>
+<td>Select its destination project, expand parked workspaces and check both Now and Done. Look at import skip counts, task IDs and titles.</td>
+</tr>
+<tr>
+<td>A queued task cannot start</td>
+<td>Check dependencies in its own project, human decisions, running sessions and worktree availability. Autonomous eligibility resolves dependency codes and task IDs within the task’s own project.</td>
+</tr>
+<tr>
+<td>A terminal will not reconnect</td>
+<td>Check the latest summary. If the pane exited, choose Resume or Start Agent. For garbled text, start a new pane so the UTF-8 fallback takes effect.</td>
+</tr>
+<tr>
+<td>A check passed but edits are missing</td>
+<td>Inspect the actual command, branch, worktree and commit history. Check for retained branches or uncommitted changes before retrying.</td>
+</tr>
+</tbody>
+</table></div>
+<h3>Where your data lives</h3>
+<p>By default, <code>~/.kleiber/config.json</code> holds local preferences and provider settings. A custom <code>dataDir</code> changes the data root on startup. Back up the current data before changing it. Invalid configuration can fall back to defaults. Edit a backup copy of the <a target="_blank" rel="noopener" href="../config.example.json">example configuration</a> and merge only the fields you need. Register workspaces in the wizard.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Default location</th>
+<th>Contents</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>~/.kleiber/kleiber.db</code></td>
+<td>SQLite projects, tasks, order, session records, quotas, telemetry, proposals, exclusions and input requests</td>
+</tr>
+<tr>
+<td><code>~/.kleiber/logs/</code></td>
+<td>Append-only session JSONL files and <code>god-mode.jsonl</code> scheduling decisions</td>
+</tr>
+<tr>
+<td><code>~/.kleiber/attachments/</code>, <code>~/.kleiber/handoffs/</code></td>
+<td>Task image copies and Markdown transfers</td>
+</tr>
+<tr>
+<td><code>~/.kleiber/worktrees/</code>, <code>~/.kleiber/tmp-mcp/</code></td>
+<td>Isolated Git checkouts and generated MCP configuration</td>
+</tr>
+<tr>
+<td>Workspace root</td>
+<td>Project conventions, shared memory, optional exported board and synced skill directories</td>
+</tr>
+</tbody>
+</table></div>
+<p>Keep private paths, session logs and local configuration out of Git. Before sharing an export or log, inspect task text, filenames, tool output and any operator notes. Provider calls, remote clones, update checks, configured tools and optional ntfy alerts can involve external services.</p>
+<h3>Implementation references</h3>
+<p>This manual describes the <a target="_blank" rel="noopener" href="../src/presentation/App.tsx">desktop controls</a>, <a target="_blank" rel="noopener" href="../src/domain/conductorStage.ts">task views</a>, <a target="_blank" rel="noopener" href="../src-tauri/src/infrastructure/importers">importers</a>, <a target="_blank" rel="noopener" href="../src-tauri/src/infrastructure/agents">CLI adapters</a>, <a target="_blank" rel="noopener" href="../src-tauri/src/application/sessions.rs">session flow</a>, <a target="_blank" rel="noopener" href="../src-tauri/src/application/verification.rs">verification</a>, <a target="_blank" rel="noopener" href="../src-tauri/src/application/orchestrator.rs">batch execution</a> and <a target="_blank" rel="noopener" href="../src-tauri/src/application/god_mode.rs">God Mode</a>. The <a target="_blank" rel="noopener" href="./review-bugs.json">review import</a> identifies findings reproduced with test fixtures and those confirmed by code inspection. Native clipboard, file drop, third-party sign-in, notifications and signed installation depend on the local setup. They were not tested in a packaged app for this review.</p>
+</section>
+</article>
+  <footer></footer>
+</main>
+</div>
+<dialog id="finder">
+  <form method="dialog"><svg><use href="#i-search"/></svg><input id="query" type="search" autocomplete="off"><button type="button" id="close"><svg><use href="#i-close"/></svg></button></form>
+  <div id="count" role="status"></div>
+  <div id="results"></div>
+</dialog>
+<div id="feedback" role="status"></div>
+<script>
+(() => {
+  "use strict";
+  const $ = (selector, root=document) => root.querySelector(selector);
+  const all = (selector, root=document) => Array.from(root.querySelectorAll(selector));
+  const root = document.documentElement;
+  const store = (key, value) => {
+    try {
+      if (value === undefined) return localStorage.getItem('kleiber.manual.'+key);
+      localStorage.setItem('kleiber.manual.'+key, value);
+    } catch { /* Local files may lack persistent storage. */ }
+  };
+  const make = (name, text) => {
+    const node = document.createElement(name);
+    node.textContent = text || '';
+    return node;
+  };
+  const icon = name => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const use = document.createElementNS(svg.namespaceURI, 'use');
+    use.setAttribute('href','#i-'+name);
+    svg.setAttribute('aria-hidden','true');
+    svg.append(use);
+    return svg;
+  };
+  const number = n => String(n).padStart(2,'0');
+  const label = (selector, value) => {
+    $(selector).title = value;
+    $(selector).setAttribute('aria-label',value);
+  };
+  const nav = $('nav'), finder = $('#finder'), query = $('#query'), results = $('#results');
+  let lang = store('language') === 'en' ? 'en' : 'es';
+  const t = (es,en) => lang === 'es' ? es : en;
+  let sections, current, selected, toast, pendingMatch;
+  const title = section => $('h2',section).textContent;
+  const done = new Set((store('steps') || '').split(',').filter(Boolean));
+  const notify = message => {
+    clearTimeout(toast);
+    $('#feedback').textContent = message;
+    toast = setTimeout(()=>$('#feedback').textContent='',2500);
+  };
+  async function copy(value,node) {
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch {
+      const field = make('textarea');
+      field.value = value;
+      field.style.position = 'fixed';
+      field.style.top = '0';
+      document.body.append(field);
+      field.select();
+      let success = false;
+      try { success = document.execCommand('copy'); } catch {}
+      field.remove();
+      if (!success) {
+        if (node) window.getSelection().selectAllChildren(node);
+        else window.prompt(t('Copia este enlace','Copy this link'),value);
+        return notify(t('Copia la selección con ⌘C o Ctrl+C','Copy the selection with ⌘C or Ctrl+C'));
+      }
+    }
+    notify(t('Copiado','Copied'));
+  }
+
+  for (const table of all('table')) {
+    const fields = all('th',table).map(th=>th.textContent);
+    all('tbody tr',table).forEach(row=>all('td',row).forEach((cell,i)=>cell.dataset.label=fields[i]));
+  }
+  for (const pre of all('pre')) {
+    const bar = make('div', pre.className.toUpperCase());
+    const btn = make('button',pre.closest('article').lang==='es'?'Copiar':'Copy');
+    btn.prepend(icon('copy'));
+    const code = $('code',pre);
+    btn.onclick = () => copy(code.textContent,code);
+    bar.className = 'codebar';
+    bar.append(btn);
+    pre.before(bar);
+
+  }
+  function progress() {
+    for (const box of all('.steps input')) box.checked = done.has(box.value);
+    for (const tracker of all('.tracker')) {
+      $('progress',tracker).value = done.size;
+      $('span',tracker).textContent = done.size + (tracker.closest('article').lang==='es'?' de 5':' of 5');
+    }
+  }
+  all('.steps input').forEach(box=>box.onchange=()=>{
+    if (box.checked) done.add(box.value); else done.delete(box.value);
+    store('steps',[...done].join(','));
+    progress();
+  });
+
+  function drawer(open) {
+    $('#index').classList.toggle('open',open);
+    $('#shade').hidden=!open;
+    $('#menu').setAttribute('aria-expanded',String(open));
+    $('main').inert=open;
+    if (open) $('a[aria-current]',nav).focus();
+  }
+  function changeTheme(dark) {
+    root.classList.toggle('dark',dark);
+    $('#theme').replaceChildren(icon(dark?'sun':'moon'));
+    label('#theme',dark?t('Modo claro','Light mode'):t('Modo oscuro','Dark mode'));
+  }
+  function entry(section) {
+    const a=make('a');
+    a.href='#'+section.dataset.slug;
+    return a;
+  }
+  function display(focus=true) {
+    const i=Math.max(0, sections.findIndex(s=>s.dataset.slug===location.hash.slice(1)));
+    current=sections[i];
+    for (const section of sections) section.classList.toggle('current',section===current);
+    all('a',nav).forEach((a,index)=>{
+      if(i===index) a.setAttribute('aria-current','page');
+      else a.removeAttribute('aria-current');
+    });
+    const active=$('a[aria-current]',nav);
+    const group=active.dataset.group;
+    $('#trail span').textContent = group+'   /   '+title(current);
+    $('.eyebrow').textContent=t('Capítulo ','Chapter ')+number(i+1)+' / '+sections.length;
+    $('h1').textContent=title(current);
+    document.title=title(current)+' · Kleiber';
+    const footer=$('footer');
+    footer.replaceChildren();
+    for(const direction of [-1,1]) {
+      const section=sections[i+direction];
+      if (!section) continue;
+      const link=entry(section), span=make('span',title(section));
+      const next=direction===1;
+      span.prepend(make('small',next?t('Siguiente','Next'):t('Anterior','Previous')));
+      link.append(span);
+      if(next){link.className='next'; link.append(icon('right'));}
+      else link.prepend(icon('left'));
+      footer.append(link);
+    }
+    drawer(false);
+    if(focus) $('h1').focus({preventScroll:true});
+    window.scrollTo(0,0);
+    active.scrollIntoView({block:'nearest'});
+    $('.match')?.classList.remove('match');
+    if (pendingMatch && !fold(title(current)).includes(pendingMatch)) {
+      const match = all('p,li,tr,h3,pre code', current).find(node =>
+        fold(node.textContent).replace(/\s+/g,' ').includes(pendingMatch));
+      if (match) {
+        match.classList.add('match');
+        match.scrollIntoView({block:'center', inline:'nearest'});
+      }
+    }
+    pendingMatch = null;
+  }
+  function language(code) {
+    lang=code;
+    root.lang=lang;
+    $('#manual').textContent=t('Manual de usuario','User manual');
+    const searchText=t('Buscar en el manual','Search the manual');
+    $('#search span').textContent=searchText;
+    query.placeholder=searchText;
+    for(const selector of ['#query','#search','#finder']) label(selector,searchText);
+    label('#menu',t('Índice','Contents'));
+    label('#index',t('Capítulos','Chapters'));
+    label('#close',t('Cerrar','Close'));
+    label('#link',t('Copiar enlace al capítulo','Copy chapter link'));
+    label('#print',t('Imprimir manual completo','Print full manual'));
+    changeTheme(root.classList.contains('dark'));
+    for (const article of all('article')) {
+      article.toggleAttribute('data-active',article.lang===lang);
+      $('#'+article.lang).setAttribute('aria-pressed',String(article.lang===lang));
+    }
+    sections=all('article[data-active] section');
+    nav.replaceChildren();
+    const groups={
+      0:t('Primeros pasos','Getting started'),3:t('Organización','Organization'),
+      6:t('Agentes y sesiones','Agents and sessions'),12:t('Automatización','Automation'),
+      16:t('Ajustes y ayuda','Settings and help')
+    };
+    let group;
+    sections.forEach((s,i)=>{
+      if(groups[i]) { group=groups[i]; nav.append(make('h3',group)); }
+      const a=entry(s);
+      a.dataset.group=group;
+      a.append(make('small',number(i+1)),make('span',title(s)));
+      nav.append(a);
+    });
+    display(false);
+  }
+
+  const fold = value => value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+  function choose(i) {
+    const links=all('a',results);
+    if (!links.length) return;
+    selected=(i+links.length)%links.length;
+    links.forEach((a,j)=>a.classList.toggle('chosen',j===selected));
+    links[selected].scrollIntoView({block:'nearest'});
+  }
+  function search() {
+    const phrase=fold(query.value.trim());
+    results.replaceChildren();
+    for (const section of sections) {
+      const text=all('p,li,tr,h3,pre code',section).map(n=>n.textContent).join(' ').replace(/\s+/g,' ');
+      const index=fold(text).indexOf(phrase);
+      if(index<0 && !fold(title(section)).includes(phrase)) continue;
+      const a=entry(section);
+      a.append(make('strong',title(section)));
+      if(phrase && index>=0){
+        const snippet=make('small', (index>45?'…':'')+text.slice(Math.max(0,index-45),index));
+        const end=index+phrase.length;
+        snippet.append(make('mark',text.slice(index,end)),text.slice(end,end+72)+(end+72<text.length?'…':''));
+        a.append(snippet);
+      }
+      if(fold(title(section)).startsWith(phrase) && phrase) results.prepend(a);
+      else results.append(a);
+    }
+    const count=results.childElementCount;
+    $('#count').textContent=count? count+' '+t(count===1?'capítulo':'capítulos',count===1?'chapter':'chapters'):t('Sin resultados. Prueba otra palabra.','No matches. Try another word.');
+    choose(0);
+  }
+  function openSearch() {
+    drawer(false);
+    query.value='';
+    finder.showModal();
+    search();
+    query.focus();
+  }
+  query.oninput=search;
+  query.onkeydown=e=>{
+    if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+      e.preventDefault();
+      choose(selected+(e.key==='ArrowDown'?1:-1));
+    } else if(e.key==='Enter'){
+      e.preventDefault();
+      results.children[selected]?.click();
+    }
+  };
+  document.addEventListener('keydown',e=>{
+    if(e.key==='Escape' && $('#index').classList.contains('open')) {
+      drawer(false);
+      $('#menu').focus();
+    }
+    if(!finder.open && (e.key==='/' || ((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'))){
+      e.preventDefault();
+      openSearch();
+    }
+  });
+  document.addEventListener('click',e=>{
+    const a=e.target.closest('a[href^="#"]');
+    if(!a) return;
+    if(finder.open) {
+      pendingMatch=fold(query.value.trim());
+      finder.close();
+    }
+    if(a.hash===location.hash) display();
+    drawer(false);
+  });
+  $('#search').onclick=openSearch;
+  $('#close').onclick=()=>finder.close();
+  finder.onclick=e=>{if(e.target===finder) finder.close();};
+  $('#print').onclick=()=>{drawer(false);window.print();};
+  $('#link').onclick=()=>copy(location.href.split('#')[0]+'#'+current.dataset.slug);
+  $('#menu').onclick=()=>drawer(!$('#index').classList.contains('open'));
+  $('#shade').onclick=()=>drawer(false);
+  matchMedia('(max-width:850px)').addEventListener('change',()=>drawer(false));
+  $('#theme').onclick=()=>{
+    const dark=!root.classList.contains('dark');
+    changeTheme(dark);
+    store('theme',dark?'dark':'light');
+  };
+  for (const code of ['es','en']) $('#'+code).onclick=()=>{
+    if (lang===code) { drawer(false); return; }
+    const ratio=window.scrollY/Math.max(1,document.documentElement.scrollHeight-innerHeight);
+    store('language',code);
+    language(code);
+    window.scrollTo(0,ratio*Math.max(0,document.documentElement.scrollHeight-innerHeight));
+  };
+  window.addEventListener('hashchange',()=>display());
+  root.classList.add('ready');
+  root.classList.toggle('dark',store('theme')==='dark');
+  progress();
+  language(lang);
+})();
+
+</script>
+</body></html>

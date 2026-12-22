@@ -105,4 +105,50 @@ mod tests {
         assert_eq!(only_queue.len(), 1);
         assert_eq!(only_queue[0].id(), "t1");
     }
+
+    #[test]
+    fn batch_dependencies_are_scoped_to_the_tasks_project() {
+        let projects = vec![
+            mk_project("a", ProjectPhase::Active),
+            mk_project("b", ProjectPhase::Active),
+        ];
+        let setup = |project_id: &str, status| {
+            Task::new(NewTaskInput {
+                id: format!("{project_id}-setup"),
+                project_id: project_id.into(),
+                external_code: Some("setup".into()),
+                title: "Setup".into(),
+                description: String::new(),
+                status,
+                priority: TaskPriority::High,
+                complexity: TaskComplexity::Light,
+                verification_command: None,
+                depends_on: vec![],
+                blocked_by: None,
+            })
+            .unwrap()
+        };
+        let mut tasks = vec![
+            setup("a", KanbanStatus::Backlog),
+            setup("b", KanbanStatus::Done),
+            mk_task("by-code", "a", TaskPriority::High, vec!["setup"]),
+            mk_task("by-local-id", "a", TaskPriority::High, vec!["a-setup"]),
+            mk_task("by-foreign-id", "a", TaskPriority::High, vec!["b-setup"]),
+            mk_task("ready", "a", TaskPriority::Low, vec![]),
+        ];
+
+        for filter in [Some("a"), None] {
+            let batch = BatchPolicy::select_batch_tasks(&projects, &tasks, filter, 1);
+            assert_eq!(batch[0].id(), "ready", "project filter: {filter:?}");
+        }
+
+        tasks[0] = setup("a", KanbanStatus::Done);
+        for filter in [Some("a"), None] {
+            let ids: Vec<_> = BatchPolicy::select_batch_tasks(&projects, &tasks, filter, 5)
+                .into_iter()
+                .map(Task::id)
+                .collect();
+            assert_eq!(ids, vec!["by-code", "by-local-id", "ready"]);
+        }
+    }
 }

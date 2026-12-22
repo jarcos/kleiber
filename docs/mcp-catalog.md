@@ -1,6 +1,6 @@
 # MCP Catalog Schema & Project-Scoped Selection
 
-Kleiber enforces **zero-bloat MCP injection**: sessions start with **0 MCP servers** by default so unused tool schemas never consume context tokens. When a project or task genuinely needs an MCP server, Kleiber selects only the required catalog entries, records them in `sessions.allowed_mcps_json`, and generates an ephemeral strict MCP config (`--strict-mcp-config --mcp-config ~/.kleiber/tmp-mcp/mcp-<session_id>.json`) for Claude Code sessions.
+Kleiber selects **0 catalog entries** by default unless a project matches or a task requests a capability. The selection recorded in `sessions.allowed_mcps_json` describes the launch plan. Actual tool availability depends on the CLI. See the [operator instructions](./user-manual.md#select-mcp-tools).
 
 All user-specific MCP definitions live outside Git in `~/.kleiber/config.json` under the top-level `"mcpCatalog"` key.
 
@@ -33,13 +33,15 @@ Each entry in `"mcpCatalog"` is a JSON object with the following fields:
 
 1. **Project-scoped entries (`projects` is non-empty)**:
    - Automatically selected for every session (Conductor, Orchestrator, God Mode, Failover, Resume) whose project `id` or `name` matches any entry in `projects` (trimmed, case-insensitive).
-   - Never selected for other projects, even if those projects pass matching `required_capabilities`. Other projects pay **0 tokens** for the server.
+   - Never selected for other projects, even if those projects pass matching `required_capabilities`. The savings estimate includes the omitted server.
 2. **Capability-triggered entries (`projects` is empty)**:
    - Selected only when the launch explicitly requests one of the server's `capabilities` (trimmed, case-insensitive).
    - Omitted when `required_capabilities` is empty.
 3. **Strict Claude MCP Config Generation**:
    - When 0 servers are selected, Kleiber writes `{"mcpServers":{}}` and passes `--strict-mcp-config --mcp-config <path>`.
    - When one or more runnable servers (`command` set) are selected, Kleiber writes only those selected server definitions into `"mcpServers"` and passes `--strict-mcp-config --mcp-config <path>`, preventing unrelated global MCP servers from loading.
+   - If only metadata entries without a command are selected, the Claude adapter omits both strict flags. Use runnable definitions when isolation matters.
+4. **Other adapters**. Codex requests `mcp_servers={}` when nothing is selected. With selections it uses its own configuration. The agy adapter supplies no MCP flags. Neither adapter installs selected stdio definitions.
 
 ---
 
@@ -56,7 +58,7 @@ Each entry in `"mcpCatalog"` is a JSON object with the following fields:
 You can manage `mcpCatalog` in two supported ways:
 
 1. **Directly in `~/.kleiber/config.json`** — edit the `"mcpCatalog"` array and restart Kleiber.
-2. **Programmatically via Tauri commands** — `cmd_get_mcp_catalog`, `cmd_register_mcp_server`, `cmd_remove_mcp_server`, and `cmd_save_mcp_catalog` validate entries against domain invariants and persist them atomically to `~/.kleiber/config.json`.
+2. **Programmatically via Tauri commands** — `cmd_get_mcp_catalog`, `cmd_register_mcp_server`, `cmd_remove_mcp_server`, and `cmd_save_mcp_catalog` validate entries against domain invariants and save them to `~/.kleiber/config.json`.
 
 Registered entries survive Kleiber restarts and config rewrites (including Settings, Appearance, Layout, and God Mode limit saves).
 

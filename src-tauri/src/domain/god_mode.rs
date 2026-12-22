@@ -13,7 +13,7 @@ use crate::domain::gate::GateVerdict;
 use crate::domain::project::{Project, ProjectKind};
 use crate::domain::routing::{ModelRecommendation, ProviderProfile, RoutingPolicy, TaskComplexity};
 use crate::domain::session::{detect_waiting_for_input, strip_ansi_and_osc};
-use crate::domain::task::{Task, TaskPriority};
+use crate::domain::task::{EligibleTaskSelector, Task, TaskPriority};
 
 /// Default global limit of simultaneous sessions (manual sessions count toward it).
 pub const DEFAULT_MAX_CONCURRENT_SESSIONS: usize = 2;
@@ -54,24 +54,9 @@ impl GodModeEligibility {
         excluded_project_ids: &HashSet<String>,
     ) -> Vec<GodModeCandidate> {
         let known_projects: HashSet<&str> = projects.iter().map(Project::id).collect();
-        let done_ids: HashSet<String> = tasks
-            .iter()
-            .filter(|t| t.is_done())
-            .flat_map(|t| {
-                let mut keys = vec![t.id().to_string()];
-                if let Some(code) = t.external_code() {
-                    keys.push(code.to_string());
-                }
-                keys
-            })
-            .collect();
-
-        tasks
-            .iter()
-            .enumerate()
+        EligibleTaskSelector::eligible_with_indices(tasks)
             .filter(|(_, t)| known_projects.contains(t.project_id()))
             .filter(|(_, t)| !excluded_project_ids.contains(t.project_id()))
-            .filter(|(_, t)| t.is_eligible(&done_ids))
             .map(|(age_rank, t)| GodModeCandidate {
                 task_id: t.id().to_string(),
                 project_id: t.project_id().to_string(),
@@ -1291,6 +1276,56 @@ mod tests {
         assert_eq!(
             ids,
             vec![("ready".to_string(), 0), ("child".to_string(), 5)]
+        );
+    }
+
+    #[test]
+    fn eligibility_resolves_dependencies_only_within_the_same_project() {
+        let projects = vec![
+            project("a", ProjectKind::GitRepository),
+            project("b", ProjectKind::GitRepository),
+        ];
+        let mut setup_a = task("a-setup", "a", TaskPriority::High);
+        setup_a.external_code = Some("setup".into());
+        setup_a.status = KanbanStatus::Backlog;
+        let mut setup_b = task("b-setup", "b", TaskPriority::High);
+        setup_b.external_code = Some("setup".into());
+        setup_b.status = KanbanStatus::Done;
+        let mut by_code = task("by-code", "a", TaskPriority::High);
+        by_code.depends_on = vec!["setup".into()];
+        let mut by_local_id = task("by-local-id", "a", TaskPriority::High);
+        by_local_id.depends_on = vec!["a-setup".into()];
+        let mut by_foreign_id = task("by-foreign-id", "a", TaskPriority::High);
+        by_foreign_id.depends_on = vec!["b-setup".into()];
+        let mut tasks: Vec<_> = vec![
+            setup_a.clone(),
+            setup_b,
+            by_code,
+            by_local_id,
+            by_foreign_id,
+            task("ready", "a", TaskPriority::Low),
+        ]
+        .into_iter()
+        .map(|input| Task::new(input).unwrap())
+        .collect();
+
+        let candidates = |tasks: &[Task]| {
+            GodModeEligibility::candidates(&projects, tasks, &HashSet::new())
+                .into_iter()
+                .map(|c| (c.task_id, c.age_rank))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(candidates(&tasks), vec![("ready".into(), 5)]);
+
+        setup_a.status = KanbanStatus::Done;
+        tasks[0] = Task::new(setup_a).unwrap();
+        assert_eq!(
+            candidates(&tasks),
+            vec![
+                ("by-code".into(), 2),
+                ("by-local-id".into(), 3),
+                ("ready".into(), 5)
+            ]
         );
     }
 

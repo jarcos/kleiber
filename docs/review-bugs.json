@@ -1,0 +1,148 @@
+{
+  "tasks": [
+    {
+      "id": "review-batch-rate-limit",
+      "title": "Keep rate-limited batch tasks open when no verification ran",
+      "priority": 1,
+      "why": "A provider can return without doing the work and the batch still reports success.",
+      "detail": "Reproduce in the Rust batch fixture in src-tauri/src/application/orchestrator.rs. Have the runner return RateLimited with exit code 1, use a Todo task without a check and return None from gate detection. Run one batch.\nActual result in the fixture was one attempt, one closure, zero escalations and a NotConfigured verdict. The persisted task was Done. The loop calls verify_and_complete_session even after RateLimited.\nExpected behavior is to handle the unsuccessful session before verification, preserve the rate-limit outcome and keep the task open for retry or a decision. Cover failed sessions as well.",
+      "check": "sh .gate"
+    },
+    {
+      "id": "review-dependency-scope",
+      "title": "Resolve imported dependency codes within their own project in autonomous queues",
+      "priority": 2,
+      "why": "Unrelated work in a second project can make a blocked task appear eligible and consume a batch slot.",
+      "detail": "Reproduce with a Todo task in project A depending on external code setup. Leave setup unfinished there and import a Done task with code setup into project B. Compare a batch restricted to A with the all-project selector and the God Mode queue.\nActual result in Rust selector tests was exclusion for A alone and inclusion in both portfolio selections. EligibleTaskSelector and GodModeEligibility pool completed codes globally. Launch checks the project again and can reject the selection.\nExpected behavior is to wait for setup in A in all three views. Test both external codes and full task IDs.",
+      "check": "sh .gate"
+    },
+    {
+      "id": "review-failover-adapter",
+      "title": "Skip unsupported providers before changing quota during Failover",
+      "priority": 2,
+      "why": "An enabled configuration-only preset can prevent a valid backup from taking over.",
+      "detail": "Reproduce with an active agy session, an enabled Claude backup at 40% and an enabled ACP profile at 100%. Call failover_session using the reference runner registry.\nActual result in the Rust fixture was a handoff for the unsupported profile, a no-launch-adapter error and a 0% source five-hour window. The previous session record was restored. application/quota.rs ranks all alternatives before checking runner support.\nExpected behavior is to select Claude. With no supported alternative, leave the original quota, session and handoff store unchanged.",
+      "check": "sh .gate"
+    },
+    {
+      "id": "review-codex-signin",
+      "title": "Use the configured Codex profile for interactive sign-in",
+      "priority": 2,
+      "why": "The sign-in command can target a different account directory from task execution.",
+      "detail": "Reproduce by passing a Codex profile and a distinct expanded config directory to build_signin_spec in src-tauri/src/application/readiness.rs. Compare the returned environment with CodexCliAdapter::build_command for the same profile.\nActual result in a Rust probe was an empty environment override list for codex login. Task execution sets CODEX_HOME to the selected directory.\nExpected behavior is for login to use that same CODEX_HOME, while a profile with no directory keeps its default. Verify with command specs without using real credentials.",
+      "check": "sh .gate"
+    },
+    {
+      "id": "review-verification-labels",
+      "title": "Distinguish manual or imported completion from a passing gate",
+      "priority": 2,
+      "why": "A green label can be mistaken for evidence that verification succeeded.",
+      "detail": "Reproduce by importing a task with done set to true and no session, then select it under Done. Also try Mark Done on an idle task.\nActual result for the sessionless Done task in the rendered App test was Verified · .gate in the list and .gate · passed on the stage. src/domain/conductorStage.ts and src/presentation/ConductorStage.tsx infer a pass from task status.\nExpected behavior is to display completion separately and claim a pass only when supported by a recorded verification result.",
+      "check": "sh .gate"
+    },
+    {
+      "id": "review-permission-copy",
+      "title": "Disclose the Codex sandbox bypass in terminal permission settings",
+      "priority": 2,
+      "why": "Users configuring Skip can miss that it affects Codex and removes its sandbox.",
+      "detail": "Reproduce by reading the scope text under Settings → General → Default terminal permission mode and comparing it with the Codex interactive command built for Skip. No live launch is needed.\nActual behavior confirmed in src/presentation/SettingsModal.tsx and src-tauri/src/infrastructure/agents/codex_cli.rs is that the help names Claude Code and agy while the Codex adapter adds --dangerously-bypass-approvals-and-sandbox.\nExpected behavior is to name all affected adapters and explain both approval and sandbox effects before saving.",
+      "check": "sh .gate"
+    },
+    {
+      "id": "review-god-mode-adapter",
+      "title": "Filter unsupported providers before God Mode dispatch",
+      "priority": 2,
+      "why": "A configuration-only profile can exhaust the attempt budget while a working CLI is available.",
+      "detail": "Reproduce in the God Mode fixture with an eligible Standard task, Claude at 40% and enabled ACP at 100%, using the reference registry. Inspect the decision before executing any CLI.\nActual behavior confirmed by tracing application/god_mode.rs and domain/god_mode.rs is that the engine ranks every configured profile, chooses ACP and passes its ID as an explicit launch override. application/sessions.rs rejects the unsupported override. A launch retry keeps that ID.\nExpected behavior is to select a supported provider for dispatch and rate-limit rerouting, or explain that none is available.",
+      "check": "sh .gate"
+    },
+    {
+      "id": "review-telemetry-verdict",
+      "title": "Exclude missing gates and retries from first-try successes",
+      "priority": 3,
+      "why": "The Insights pass rate and tier recommendations can reward unverified work.",
+      "detail": "Reproduce by recording a NotConfigured verdict through record_session_telemetry and inspecting the saved record. Also record a failed gate then a pass for the same task on a second attempt.\nActual result in a batch fixture was gate_passed_first_try equal to true for NotConfigured. In src-tauri/src/application/improvement.rs every non-failed verdict counts as a first-try pass with no check for previous attempts.\nExpected behavior is to count only actual first-attempt passes, report unverified outcomes separately and test the aggregate and proposals.",
+      "check": "sh .gate"
+    },
+    {
+      "id": "review-external-self-dependency",
+      "title": "Reject FEATURES.json tasks that depend on their own external code",
+      "priority": 3,
+      "why": "A malformed import can leave a card unable to start or finish.",
+      "detail": "Reproduce by importing {\"tasks\":[{\"id\":\"loop\",\"title\":\"Test\",\"depends_on\":[\"loop\"]}]} into project demo. Try to complete the task.\nActual result in the importer and Task::new probe was acceptance followed by a failed Done transition. The internal ID is demo-loop, so the self-dependency guard misses loop.\nExpected behavior is to reject the task with a clear self-dependency error for either identifier before saving it.",
+      "check": "sh .gate"
+    },
+    {
+      "id": "review-palette-session",
+      "title": "Show the specific historical session selected in the Command Palette",
+      "priority": 3,
+      "why": "Investigating an earlier attempt can show the output of a different run.",
+      "detail": "Reproduce with two ended sessions for one open task. Give them different timestamps and summaries, then search for the older summary with Command-K and click it.\nActual result in the React App test was the newer summary. In src/presentation/App.tsx inspect_session stores the task ID only, and the log reader always follows latestSessionId.\nExpected behavior is to select the matching Now or Done tab and display the chosen session's summary and logs. Verify that returning to the live task still works.",
+      "check": "sh .gate"
+    },
+    {
+      "id": "review-codex-badge",
+      "title": "Show Codex on tasks whose latest session used Codex",
+      "priority": 3,
+      "why": "Operators checking which provider ran a task see a conflicting account label.",
+      "detail": "Reproduce by rendering a Deep task with a latest session whose provider_kind is codex_cli. Inspect the task list and decision card.\nActual result in the React App test was ANTIGRAVITY / DEEP. buildTaskRowPresentation in src/domain/conductorStage.ts treats every non-Claude session as Antigravity.\nExpected behavior is to show the actual provider and tier, with a neutral fallback for unknown kinds.",
+      "check": "sh .gate"
+    },
+    {
+      "id": "review-mcp-count",
+      "title": "Avoid reporting zero MCP servers for a nonempty launch selection",
+      "priority": 3,
+      "why": "The queue can contradict the stage about which tools a task will receive.",
+      "detail": "Reproduce with one runnable project-scoped server in mcpCatalog. Select a Todo task in that project with Claude enabled and inspect the planned MCP count and the queue row.\nActual behavior confirmed in src/domain/conductorStage.ts is a fixed Ready · 0 MCP label independent of the selection. src/presentation/ConductorStage.tsx also substitutes a fixed 38k token saving when there is no plan.\nExpected behavior is to use the computed selection when available and show a neutral or unavailable state when unknown.",
+      "check": "sh .gate"
+    },
+    {
+      "id": "review-command-preview",
+      "title": "Make Command preview work after a previous session exits",
+      "priority": 3,
+      "why": "Operators cannot inspect the next command before restarting a task.",
+      "detail": "Reproduce with an open task, an ended session and a valid launch plan. Click Command preview.\nActual behavior reproduced in a React App test and confirmed in src/presentation/ConductorStage.tsx is that the button changes to Hide command while the command text is rendered only in the branch without a latest session.\nExpected behavior is to display the planned command alongside the previous summary or suppress the control when unavailable.",
+      "check": "sh .gate"
+    },
+    {
+      "id": "review-manual-destination",
+      "title": "Select the destination workspace after creating a manual task",
+      "priority": 3,
+      "why": "A successful save can leave the operator looking at an unrelated task.",
+      "detail": "Reproduce with projects A and B. Open A, choose New Task → Manual, select B in Task project and save a unique title.\nActual behavior reproduced in a React App test and confirmed in src/presentation/App.tsx is that createTask updates the active ID and Now tab but leaves the scope on A. The new row is filtered out and activeRow falls back to another row or an empty view.\nExpected behavior is to select B and the new task, as the scoping flow already does.",
+      "check": "sh .gate"
+    },
+    {
+      "id": "review-plan-error",
+      "title": "Show launch preparation errors instead of leaving the stage loading",
+      "priority": 3,
+      "why": "A task with no eligible provider looks like it is still preparing.",
+      "detail": "Reproduce with a new task and a rejected prepareTaskLaunch request, for example when all available profiles are out of quota.\nActual result in a React App test was the persistent Preparing Fresh Context Pack message and no quota error. App.tsx discards the rejection and ConductorStage.tsx renders the pending state for a null plan.\nExpected behavior is to show a useful error after rejection and allow retry after correcting provider settings.",
+      "check": "sh .gate"
+    },
+    {
+      "id": "review-canvas-test",
+      "title": "Remove the jsdom canvas error from App test startup",
+      "priority": 5,
+      "why": "A repeated environment error on stderr obscures real terminal test failures. This is a test harness issue.",
+      "detail": "Reproduce by running pnpm exec vitest run src/presentation/App.test.tsx with the repository's jsdom setup and no native canvas module.\nActual result during review was a Not implemented error for HTMLCanvasElement.prototype.getContext from xterm color initialization even though the rendered App test passed.\nExpected behavior is for the suite to initialize without this diagnostic while retaining terminal behavior coverage. Check src/test/setup.ts and the timing of the xterm import.",
+      "check": "sh .gate"
+    },
+    {
+      "id": "review-update-version",
+      "title": "Avoid showing a hard-coded app version when the update check fails",
+      "priority": 5,
+      "why": "An offline user can report the wrong installed version.",
+      "detail": "Reproduce by making the startup checkUpdate request reject in an App test and opening Settings → Updates.\nActual behavior reproduced in a React App test and confirmed in App.tsx and SettingsModal.tsx is that null updateInfo renders Running Kleiber v0.1.1 even for the 0.1.26 source version.\nExpected behavior is to use the installed version from local health data or indicate that the version is unavailable.",
+      "check": "sh .gate"
+    },
+    {
+      "id": "review-batch-retries",
+      "title": "Describe the batch limit as two attempts including the initial run",
+      "priority": 5,
+      "why": "The stated retry count leads operators to expect an extra attempt.",
+      "detail": "Reproduce by comparing the 2-retry cap text in OrchestratorView.tsx with a batch whose gate always fails.\nActual behavior covered by the bounded batch test in src-tauri/src/application/orchestrator.rs is one initial run and one retry followed by escalation.\nExpected behavior is for the interface to describe two total attempts, consistent with the implemented cap and the result report.",
+      "check": "sh .gate"
+    }
+  ]
+}

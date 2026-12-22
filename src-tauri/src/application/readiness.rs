@@ -46,7 +46,10 @@ pub fn build_signin_spec(
     let runtime = runtime_settings
         .iter()
         .find(|r| r.provider_id == provider_id);
-    let binary_override = runtime.and_then(|r| r.binary.as_deref());
+    let binary_override = runtime
+        .and_then(|r| r.binary.as_deref())
+        .filter(|s| !s.trim().is_empty());
+    let expanded_config_dir = expanded_config_dir.filter(|s| !s.trim().is_empty());
 
     match profile.kind {
         ProviderKind::ClaudeCli => {
@@ -65,11 +68,17 @@ pub fn build_signin_spec(
             args: vec![],
             env: vec![],
         }),
-        ProviderKind::CodexCli => Ok(SignInLaunchSpec {
-            program: binary_override.unwrap_or("codex").to_string(),
-            args: vec!["login".to_string()],
-            env: vec![],
-        }),
+        ProviderKind::CodexCli => {
+            let mut env = Vec::new();
+            if let Some(dir) = expanded_config_dir {
+                env.push(("CODEX_HOME".to_string(), dir));
+            }
+            Ok(SignInLaunchSpec {
+                program: binary_override.unwrap_or("codex").to_string(),
+                args: vec!["login".to_string()],
+                env,
+            })
+        }
         _ => Err(format!(
             "interactive CLI sign-in is not supported for '{}'",
             profile.display_name
@@ -158,8 +167,51 @@ mod tests {
         let codex = build_signin_spec(&profiles, &runtimes, "codex", None).unwrap();
         assert_eq!(codex.program, "codex");
         assert_eq!(codex.args, vec!["login"]);
+        assert!(codex.env.is_empty());
 
         assert!(build_signin_spec(&profiles, &runtimes, "openrouter", None).is_err());
         assert!(build_signin_spec(&profiles, &runtimes, "missing", None).is_err());
+    }
+
+    #[test]
+    fn codex_signin_uses_expanded_config_dir_as_codex_home_when_configured() {
+        let profiles = vec![ProviderProfile {
+            id: "codex-work".into(),
+            display_name: "Codex Work".into(),
+            kind: ProviderKind::CodexCli,
+            enabled: true,
+            available_quota_pct: 100,
+            models: ModelTiers {
+                light: "mini".into(),
+                standard: "std".into(),
+                deep: "pro".into(),
+            },
+        }];
+        let runtimes = vec![ProviderRuntimeSettings {
+            provider_id: "codex-work".into(),
+            binary: Some("/opt/bin/codex".into()),
+            config_dir: Some("~/.codex-work".into()),
+        }];
+
+        let with_dir = build_signin_spec(
+            &profiles,
+            &runtimes,
+            "codex-work",
+            Some("/tmp/codex-work".into()),
+        )
+        .unwrap();
+        assert_eq!(with_dir.program, "/opt/bin/codex");
+        assert_eq!(with_dir.args, vec!["login"]);
+        assert_eq!(
+            with_dir.env,
+            vec![("CODEX_HOME".into(), "/tmp/codex-work".into())]
+        );
+
+        let without_dir = build_signin_spec(&profiles, &runtimes, "codex-work", None).unwrap();
+        assert!(without_dir.env.is_empty());
+
+        let blank_dir =
+            build_signin_spec(&profiles, &runtimes, "codex-work", Some("   ".into())).unwrap();
+        assert!(blank_dir.env.is_empty());
     }
 }

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -271,21 +271,29 @@ pub struct EligibleTaskSelector;
 
 impl EligibleTaskSelector {
     pub fn select(tasks: &[Task]) -> Vec<&Task> {
-        let done_ids: HashSet<String> = tasks
-            .iter()
-            .filter(|t| t.is_done())
-            .flat_map(|t| {
-                let mut keys = vec![t.id().to_string()];
-                if let Some(code) = t.external_code() {
-                    keys.push(code.to_string());
-                }
-                keys
-            })
+        let mut eligible: Vec<&Task> = Self::eligible_with_indices(tasks)
+            .map(|(_, task)| task)
             .collect();
-
-        let mut eligible: Vec<&Task> = tasks.iter().filter(|t| t.is_eligible(&done_ids)).collect();
         eligible.sort_by_key(|t| t.priority());
         eligible
+    }
+
+    /// Preserves the original task indices for callers that rank by age.
+    pub(crate) fn eligible_with_indices(tasks: &[Task]) -> impl Iterator<Item = (usize, &Task)> {
+        let mut done_by_project: HashMap<&str, HashSet<String>> = HashMap::new();
+        for task in tasks.iter().filter(|t| t.is_done()) {
+            let done_ids = done_by_project.entry(task.project_id()).or_default();
+            done_ids.insert(task.id().to_string());
+            if let Some(code) = task.external_code() {
+                done_ids.insert(code.to_string());
+            }
+        }
+
+        let empty = HashSet::new();
+        tasks.iter().enumerate().filter(move |(_, task)| {
+            let done_ids = done_by_project.get(task.project_id()).unwrap_or(&empty);
+            task.is_eligible(done_ids)
+        })
     }
 }
 

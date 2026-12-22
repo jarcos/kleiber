@@ -3,7 +3,7 @@
   <h1>Kleiber</h1>
   <p>
     <strong>Local-first, provider-agnostic multi-agent project manager &amp; orchestrator built with Tauri v2.</strong><br />
-    Conduct <strong>any AI coding agent or subscription</strong> — Claude Code, Antigravity, Codex / ChatGPT, OpenRouter, OpenCode, ACP, or local models — across all your projects from one Kanban, with fresh-context Markdown memory, smart model routing, and zero-bloat MCP injection.
+    Manage Git and non-code projects, run Claude Code, Antigravity or Codex, and review results from one desktop workspace.
   </p>
 
   <p>
@@ -23,6 +23,12 @@
 
 Named in honor of conductor **[Carlos Kleiber](https://en.wikipedia.org/wiki/Carlos_Kleiber)** — because orchestrating AI coding agents is about precision, timing, and knowing *which* instrument should play *when*, not throwing every model at maximum volume on every task.
 
+**[Interactive user manual in Spanish and English](./docs/user-manual.html)** · [English Markdown edition](./docs/user-manual.md) · [Spanish Markdown edition](./docs/user-manual.es.md)
+
+Open `docs/user-manual.html` locally in a browser to search all chapters, switch languages, track setup steps or print the manual. The reader works offline. Keep the checkout alongside it for links to project files. Use the [FEATURES.json importer](./docs/user-manual.md#import-and-export) to load the [review findings](./docs/review-bugs.json).
+
+Every user-facing change updates both Markdown editions. Regenerate the reader with `python3 scripts/build-manual.py` (Python 3 and Pandoc) and run `sh .gate` to check synchronization. See [AGENTS.md](./AGENTS.md#user-manual-maintenance).
+
 ## Why Kleiber?
 
 Power users running AI coding agents across multiple projects quickly hit five walls:
@@ -33,22 +39,20 @@ Power users running AI coding agents across multiple projects quickly hit five w
 4. **MCP context bloat** — connecting 4–5 global MCP servers can inject **30k–70k tokens** of tool schemas *before your first prompt*.
 5. **Subscription & tool silos** — progress made in one coding agent or subscription (Claude, Antigravity, Codex/ChatGPT, OpenRouter, etc.) is invisible to the others, and hitting a rate limit forces manual switching.
 
-**Kleiber** solves all five locally on your machine — no cloud backend, no telemetry, no lock-in.
+Kleiber stores portfolio data and execution metrics locally. Agent CLIs, remote Git operations, optional alerts and update checks can contact external services.
 
 ---
 
 ## Core Capabilities
 
-| Pillar | How Kleiber Handles It |
+| Feature | What you can do |
 |---|---|
-| **Unified Kanban + Focus Policy** | Single local SQLite source of truth (`~/.kleiber/kleiber.db`) for both **Git repositories** and **non-code workspaces**, enforcing a configurable focus cap (2–3 prioritized projects) while keeping the full portfolio indexed. |
-| **Fresh-Context Markdown Memory** | Every task starts from **0 conversation history**, fed by a deterministic Context Pack assembled from Git-auditable Markdown (`AGENTS.md`, L0 `MEMORY.md` ≤ 80 lines, decisions, and task spec) shared equally by every connected agent. |
-| **Provider-Agnostic Smart Router** | Plug in **any subscription, CLI, API, or ACP agent** (Claude Code, Antigravity `agy`, Codex / ChatGPT, OpenRouter, OpenCode, or local models). Kleiber maps task complexity (`Light` / `Standard` / `Deep`) to each provider's model tiers and balances quotas with automatic failover. *Reference adapters shipping first: Claude Code &amp; Antigravity.* |
-| **Zero-Bloat MCP & CLI Compression** | Starts coding tasks with **0 MCP servers by default**, injecting only project-scoped or task-required servers from `~/.kleiber/config.json` ([MCP Catalog Schema](./docs/mcp-catalog.md)) via `--strict-mcp-config` (with path-only `env_file` loading), and integrates optionally with [`rtk`](https://github.com/rtk-ai/rtk) (*Rust Token Killer*) to cut noisy shell output by 60–90%. |
-| **Conductor & Orchestrator Modes** | **Conductor mode**: persistent real `tmux` sessions inspectable and controllable directly inside Kleiber (survives app restarts). **Orchestrator mode**: bounded autonomous execution over `stream-json` with deterministic `.gate` verification, retry caps, and explicit human-decision blockers (`Awaiting Decision`). |
-| **Live Quotas & Failover Handoff** | Tracks remaining quota percentages, launches, and rate-limit hits in SQLite across all connected providers; on rate limit, writes a Markdown handoff under `~/.kleiber/handoffs/<project-id>/` (local state, never in the repository) that the next session for the task receives in its brief, and resumes cleanly on the highest-quota alternate provider. |
-| **Telemetry, Self-Improvement & `ntfy`** | Aggregates first-try `.gate` pass rates and MCP token savings per provider/model/tier, proposes auditable routing or `MEMORY.md` rules approved in 1 click, and sends optional mobile alerts via `ntfy`. |
-| **Importers, Export & `SKILL.md` Sync** | Migrate existing `FEATURES.json` or Markdown Kanban boards idempotently with zero duplicates, edit L0 `MEMORY.md`, export `kanban.md`, and sync Kleiber's 4 canonical portable `SKILL.md` files into `.claude/skills/` and `.agent/skills/` in 1 click. |
+| [Workspaces](./docs/user-manual.md#workspaces) | Clone, connect or create projects, set focus limits and maintain project conventions. |
+| [Tasks](./docs/user-manual.md#tasks) | Scope work with an agent or create it manually, attach images, order tasks, resolve decisions and import or export boards. |
+| [Shared context](./docs/user-manual.md#launch-and-context) | Share Markdown memory, sync portable skills, select [MCP tools](./docs/mcp-catalog.md) and request optional `rtk` compression. |
+| [Smart routing](./docs/user-manual.md#providers-and-quotas) | Choose a model by complexity and remaining capacity, override the provider, resume a CLI conversation or request a handoff. |
+| [Execution and verification](./docs/user-manual.md#verification) | Work interactively in tmux, run a single autonomous task or a bounded batch, or schedule portfolio work with God Mode. Verification rules vary by mode. |
+| [Insights and alerts](./docs/user-manual.md#insights-and-alerts) | Review local per-model metrics, approve memory rules and receive optional ntfy notifications. |
 
 ---
 
@@ -59,7 +63,7 @@ Kleiber is built strictly with **Domain-Driven Design (DDD)**, **Hexagonal Archi
 ```mermaid
 flowchart TB
     subgraph Interface["Interface / Presentation"]
-        UI["Tauri Webview (React 19 + TS + Tailwind)<br/>Cockpit · Kanban · Sessions · Orchestrator &amp; Insights · Portfolio · ⌘K"]
+        UI["Tauri Webview (React 19 + TS + Tailwind)<br/>Task Queue · Conductor · Orchestrator &amp; Insights · God Mode · ⌘K"]
         Tray["macOS Menu Bar Tray<br/>Show / Focus / Quit"]
     end
 
@@ -73,7 +77,7 @@ flowchart TB
 
     subgraph Infrastructure["Infrastructure (Adapters / Anti-Corruption Layer)"]
         SQLite["SQLite (~/.kleiber/kleiber.db) + Append-Only .jsonl Logs"]
-        Agents["Provider Registry &amp; Adapters<br/>Claude CLI · Antigravity (agy) · Codex/ChatGPT · OpenRouter · ACP · tmux + rtk"]
+        Agents["Provider Registry &amp; Adapters<br/>Claude CLI · Antigravity (agy) · Codex CLI · tmux"]
         Ops["ShellGateRunner (.gate) · One-Shot Importers · MEMORY.md &amp; SKILL.md Sync · NtfyNotifier"]
     end
 
@@ -86,20 +90,13 @@ flowchart TB
 
 ## Inside the App
 
-Kleiber uses a calm, keyboard-first **3-pane macOS Conductor layout** (zero form clutter, progressive disclosure):
+Use the **projects sidebar** for Focus, parked workspaces, Decisions, Ready Queue, Live Quotas and Settings. The middle pane groups tasks under **Now** and **Done**. The **stage** shows context, live terminal tabs or recent session output. **Orchestrator & Insights** and **God Mode** each open a dedicated view.
 
-- **Left Sidebar (`Focus`, `Attention`, `Live Quotas`)** — Pins your 2–3 prioritized projects with live status dots & open task counters, collapses parked workspaces underneath, surfaces cross-project **Decisions**, **Ready Queue**, and **Orchestrator & Insights**, and shows live subscription quota bars with 1-click reset.
-- **Middle Pane (`Task Queue`)** — Switches cleanly between **`Now`** and **`Done`** tasks (hiding completed noise by default), toggles **`Conductor | Orchestrator`** execution rhythm, and provides progressive-disclosure **`+`** (New Task) and **`Workspace`** (`MEMORY.md` L0 editor, phase switcher, `Sync SKILL.md`, `Export kanban.md`, one-shot importers) drawers.
-- **Right Pane (`Conductor Stage`)** — Displays the selected task's **Fresh Context Pack** strip (`0 chat history`, `AGENTS.md`, `MEMORY.md`, `0 MCP` savings, `rtk`), an inline **Decision Required** card (`Unblock & Ready`), live `tmux` / `.jsonl` / `.gate` terminal output, 1-click **`Run .gate`** & **`Failover`**, and a bottom **Conductor Composer** (`Guide Conductor`) with provider & MCP override controls.
-- **Orchestrator & Insights** — Full-stage view for running bounded autonomous batches (1–5 eligible tasks, retry cap, human escalation, `ntfy`), per-model telemetry, and a 1-click **Self-Improvement Proposals** inbox.
-- **`⌘K` Command Palette & macOS Menu Bar Tray** — Press `⌘K` / `Ctrl+K` anywhere to jump across workspaces, tasks, or sessions; toggle Kleiber directly from the macOS menu bar.
-- **Appearance (Settings)** — Pick any installed font, size, theme mode, and accent for the interface, plus an independent font, size, line height, and color preset for the terminal. Changes apply live to running sessions and persist in `~/.kleiber/config.json`.
-- **Collapsible, resizable layout** — Collapse the projects sidebar and the agents column into compact rails (project initials, agent avatars with status dots), drag the dividers to resize within limits (double-click restores the default; arrow keys work when focused), or use the `⌘K` palette. Collapsed state and widths persist under `layout` in `~/.kleiber/config.json`.
-- **Terminal permission mode (Settings → General)** — Choose what every new Claude Code and `agy` terminal starts with: **Ask** (default, no extra flags), **Auto** (`claude --permission-mode auto`, `agy --mode auto`), or **Skip** (`--dangerously-skip-permissions`: agents run commands and change files without confirmation). Sign-in terminals and autonomous runs are unaffected.
+Press **⌘K** to navigate, **⌘,** for settings or **⌘/** for [shortcuts](./docs/user-manual.md#keyboard-reference). Customize [appearance and layout](./docs/user-manual.md#personalization-and-updates) and review [terminal permissions](./docs/user-manual.md#permissions) before launching.
 
 ### Privacy & Open-Source Hygiene by Design
 
-- **Zero personal data in Git**: All user paths, exclusions, CLI profiles, SQLite databases, and session logs live outside the repository in `~/.kleiber/`.
+- **Zero personal data in Git**: Kleiber keeps local configuration, SQLite data and logs under `~/.kleiber/` by default. Review generated workspace files before committing.
 - **Automated Anti-Leak Guard**: `scripts/check-leaks.sh` runs on every local gate and CI build to block accidental absolute home paths or API keys/tokens.
 - **Automated DDD Purity Check**: `scripts/check-purity.sh` enforces zero framework, persistence, async runtime, or I/O imports inside `domain` layers.
 
@@ -121,7 +118,7 @@ Maintainers: see [Releasing Kleiber](./docs/releasing.md) for the required GitHu
 - **Rust** stable toolchain (`rustup`, `cargo`, `clippy`, `rustfmt`, `llvm-tools-preview`)
 - **macOS** with Xcode Command Line Tools (`xcode-select --install`)
 - **tmux** (for persistent interactive sessions)
-- At least one agent CLI or provider configured (`claude`, `agy`, `codex`, OpenRouter, ACP-compatible agent, etc.)
+- An installed and authenticated `claude`, `agy` or `codex` CLI for agent tasks
 
 ### Run Locally
 
@@ -135,7 +132,7 @@ pnpm install
 
 # 3. (Optional) Create your local configuration outside Git
 mkdir -p ~/.kleiber
-cp config.example.json ~/.kleiber/config.json
+cp -n config.example.json ~/.kleiber/config.json
 
 # 4. Run the full quality gate (DDD purity, anti-leak guard, Rust & TS tests + coverage, build)
 sh .gate
@@ -162,12 +159,12 @@ Nothing ships on red. Running `sh .gate` executes the entire verification pipeli
 ## Roadmap
 
 - [x] **Phase 0 — Foundations & Open-Source Gate**: Tauri v2 + Rust + React 19 + Tailwind CSS scaffold, Hexagonal/DDD structure, CI on macOS & Linux, DDD purity check, anti-leak guard, and coverage ratchets.
-- [x] **Phase 1 — Portfolio, Unified Kanban & Shared Markdown Memory**: SQLite persistence (`~/.kleiber/kleiber.db`), Git + non-code project tracking, focus-cap policy, 6-column filterable Kanban with dependency & human-blocker invariants, idempotent one-shot importers (`FEATURES.json` & Markdown), L0 `MEMORY.md` editor, and `kanban.md` exporter.
-- [x] **Phase 2 — Provider-Agnostic Session Engine & Smart Launcher**: Extensible provider registry &amp; ACP-ready `AgentRunner` port (shipping **Claude Code** + **Antigravity `agy`** as reference adapters, ready for **Codex/ChatGPT**, **OpenRouter**, **OpenCode**, and custom ACP/local adapters), Conductor mode (`tmux`), Orchestrator mode (`stream-json` + append-only `.jsonl` logs), deterministic Context Pack builder, Zero-Bloat MCP selector, and optional `rtk` integration.
-- [x] **Phase 3 — Multi-Subscription Quota Balancing, Failover & macOS Tray**: Configurable quota/budget tracking across any connected providers, automatic rate-limit detection with Markdown handoff failover (`~/.kleiber/handoffs/`), post-session `.gate` verification + automatic `MEMORY.md` updates, macOS Menu Bar tray, and `⌘K` command palette.
-- [x] **Phase 4 — Background Orchestrator & Self-Improvement Loop**: Bounded autonomous queue (retry caps + human escalation), execution telemetry per provider/model/tier, human-approved self-improvement proposals (with 1-click `MEMORY.md` guardrail apply), `ntfy` mobile notifications, and portable `SKILL.md` sync (`.claude/skills/` &amp; `.agent/skills/`).
+- [x] **Phase 1 — Portfolio and shared memory**. SQLite task tracking, focus policy, six task statuses, one-shot importers, Markdown memory and board export.
+- [x] **Phase 2 — Session engine**. Agent adapters, smart routing, context packs, MCP selection, embedded xterm.js terminals and autonomous execution.
+- [x] **Phase 3 — Quotas and verification**. Local estimates, live agy usage, manual failover with Markdown handoff, gate verification, menu bar and command palette.
+- [x] **Phase 4 — Automation and improvement**. Bounded batches, telemetry, proposals, notifications and portable skills. God Mode adds continuous scheduling and automatic provider switching on rate limits.
 - [x] **Distribution** — Signed and notarized Apple Silicon `.dmg` published to GitHub Releases from version tags.
-- [ ] **Next (Community & Extensions)** — Additional provider adapters (`CodexCliAdapter`, `OpenRouterAdapter`, `AcpAgentAdapter`), and embedded `xterm.js` PTY terminal widget.
+- [ ] **Next (Community & Extensions)** — Additional provider adapters for OpenRouter and ACP.
 
 ---
 
