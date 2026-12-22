@@ -441,7 +441,7 @@ function createInMemorySystem(
     moveTask: vi.fn().mockImplementation(async (id, status) => {
       const t = tasks.find((item) => item.id === id)!;
       t.status = status;
-      return { ...t };
+      return { ...t, worktree_releases: [] };
     }),
     blockTask: vi.fn().mockImplementation(async (id, reason) => {
       const t = tasks.find((item) => item.id === id)!;
@@ -719,6 +719,7 @@ function createInMemorySystem(
       },
       task_closed: true,
       memory_updated: true,
+      worktree_releases: [],
     }),
     runAutonomousBatch: vi.fn().mockResolvedValue({
       attempted: 1,
@@ -735,6 +736,7 @@ function createInMemorySystem(
           task_closed: true,
           attempts: 1,
           blocked_reason: null,
+          worktree_release: null,
         },
         {
           task_id: "t-limited",
@@ -868,6 +870,45 @@ describe("Kleiber 3-Pane Conductor App", () => {
     expect(
       await screen.findByText(/Failover from Claude Code/),
     ).toBeInTheDocument();
+  });
+
+  it("shows release feedback when closing a worktree task from either action", async () => {
+    const system = createInMemorySystem();
+    const user = userEvent.setup();
+    const path = "~/.kleiber/worktrees/p1/t1";
+    const handoff = {
+      worktree_path: path,
+      branch: "kleiber/t1",
+      action: { action: "fast_forward_then_remove" as const },
+      merged: false,
+      removed: true,
+      branch_kept: true,
+      summary: "Fast-forward impossible; branch kleiber/t1 kept for a human merge.",
+    };
+    vi.mocked(system.verifySessionGate).mockResolvedValue({
+      ...(await system.verifySessionGate("sess-1")),
+      memory_updated: false,
+      worktree_releases: [handoff],
+    });
+    const moved = await system.moveTask("t1", "todo");
+    vi.mocked(system.moveTask).mockResolvedValue({
+      ...moved,
+      worktree_releases: [{
+        ...handoff,
+        action: { action: "keep", reason: "Worktree has uncommitted changes." },
+        removed: false,
+        summary: "Worktree has uncommitted changes; kept so no work is lost.",
+      }],
+    });
+    render(<App system={system} />);
+    await screen.findByRole("button", { name: /Fix audio session memory leak/ });
+    await user.click(screen.getByRole("button", { name: "Start Agent" }));
+    await user.click(await screen.findByRole("button", { name: "Run .gate" }));
+    expect(await screen.findByText(/kleiber\/t1 kept for a human merge/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Mark Done" }));
+    expect(await screen.findByText(/uncommitted changes.*~\/\.kleiber\/worktrees\/p1\/t1/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Dismiss worktree notice" }));
+    expect(screen.queryByText(/kept for a human merge/)).not.toBeInTheDocument();
   });
 
   it("manages workspaces, MEMORY.md, SKILL.md sync, kanban export, imports, new tasks, and parked list", async () => {
@@ -1454,6 +1495,7 @@ describe("Kleiber 3-Pane Conductor App", () => {
       };
       task_closed: boolean;
       memory_updated: boolean;
+      worktree_releases: [];
     }) => void;
     system.verifySessionGate = vi.fn().mockImplementation(
       () =>
@@ -1499,6 +1541,7 @@ describe("Kleiber 3-Pane Conductor App", () => {
       },
       task_closed: true,
       memory_updated: true,
+      worktree_releases: [],
     });
 
     await waitFor(() => {
@@ -1618,6 +1661,7 @@ describe("Kleiber 3-Pane Conductor App", () => {
         },
         task_closed: true,
         memory_updated: true,
+        worktree_releases: [],
       };
     });
 

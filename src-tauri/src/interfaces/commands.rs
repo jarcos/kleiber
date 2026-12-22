@@ -143,6 +143,14 @@ impl GitHostIdentity for NoGitHostIdentity {
     }
 }
 
+/// A moved task and any isolated worktree releases triggered by closing it.
+#[derive(Debug, Serialize)]
+pub struct MoveTaskOutcome {
+    #[serde(flatten)]
+    pub task: Task,
+    pub worktree_releases: Vec<WorktreeRelease>,
+}
+
 /// Shared application state wired at Tauri's composition root.
 pub struct AppState {
     pub sqlite: Arc<SqliteRepository>,
@@ -575,7 +583,7 @@ impl AppState {
         )
     }
 
-    pub fn close_task_live_sessions(&self, task_id: &str) {
+    pub fn close_task_live_sessions(&self, task_id: &str) -> Vec<WorktreeRelease> {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
@@ -594,7 +602,7 @@ impl AppState {
                 }
             }
         }
-        self.release_task_worktrees(task_id);
+        self.release_task_worktrees(task_id)
     }
 
     /// Best-effort release of every isolated worktree a closed task used (fast-forward or
@@ -626,10 +634,10 @@ impl AppState {
         &self,
         task_id: &str,
         next_status: KanbanStatus,
-    ) -> Result<Task, String> {
+    ) -> Result<MoveTaskOutcome, String> {
         let task = move_task(self.sqlite.as_ref(), task_id, next_status)?;
-        if next_status == KanbanStatus::Done {
-            self.close_task_live_sessions(task_id);
+        let worktree_releases = if next_status == KanbanStatus::Done {
+            let released = self.close_task_live_sessions(task_id);
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map(|d| d.as_secs())
@@ -640,12 +648,18 @@ impl AppState {
                 "Task marked Done.",
                 now,
             );
-        }
-        Ok(task)
+            released
+        } else {
+            vec![]
+        };
+        Ok(MoveTaskOutcome {
+            task,
+            worktree_releases,
+        })
     }
 
     pub fn verify_gate(&self, session_id: &str) -> Result<VerificationOutcome, String> {
-        let outcome = verify_and_complete_session(
+        let mut outcome = verify_and_complete_session(
             self.sqlite.as_ref(),
             self.sqlite.as_ref(),
             self.sqlite.as_ref(),
@@ -659,7 +673,7 @@ impl AppState {
                     self.pty.detach(tmux);
                     let _ = kill_tmux_session(&SystemProcessExecutor, tmux);
                 }
-                self.release_task_worktrees(&session.task_id);
+                outcome.worktree_releases = self.release_task_worktrees(&session.task_id);
                 let now = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .map(|d| d.as_secs())
@@ -1051,7 +1065,7 @@ pub fn cmd_move_task(
     state: State<'_, AppState>,
     task_id: String,
     next_status: KanbanStatus,
-) -> Result<Task, String> {
+) -> Result<MoveTaskOutcome, String> {
     state.move_task_with_cleanup(&task_id, next_status)
 }
 
@@ -1847,6 +1861,39 @@ mod tests {
         }
     }
 
+    struct StubCleanupWorktrees(bool);
+
+    impl WorktreeManager for StubCleanupWorktrees {
+        fn ensure_worktree(
+            &self,
+            _: &str,
+            _: &crate::domain::worktree::WorktreePlan,
+        ) -> Result<String, String> {
+            unreachable!()
+        }
+
+        fn status(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+        ) -> Result<crate::domain::worktree::WorktreeStatus, String> {
+            Ok(crate::domain::worktree::WorktreeStatus {
+                has_uncommitted_changes: self.0,
+                commits_ahead: 1,
+            })
+        }
+
+        fn fast_forward(&self, _: &str, _: &str) -> Result<bool, String> {
+            Ok(false)
+        }
+
+        fn remove(&self, _: &str, _: &str, branch: Option<&str>) -> Result<(), String> {
+            assert!(branch.is_none());
+            Ok(())
+        }
+    }
+
     #[test]
     fn app_state_orchestrates_launches_gates_batches_and_dead_tmux_guards() {
         let dir =
@@ -1912,7 +1959,7 @@ mod tests {
             .unwrap();
         assert_eq!(plan.recommendation.provider_id, "claude-personal");
 
-        let launched = state
+        let mut launched = state
             .launch_session(&LaunchTaskInput {
                 task_id: "t-orch-1".into(),
                 mode: ExecutionMode::Orchestrator,
@@ -1924,8 +1971,17 @@ mod tests {
             .unwrap();
         assert_eq!(launched.status, SessionStatus::Completed);
 
+        launched.worktree_path = Some("/wt/p-orch/t-orch-1".into());
+        SessionRepository::save(state.sqlite.as_ref(), &launched).unwrap();
+        state.worktrees = Arc::new(StubCleanupWorktrees(false));
         let verified = state.verify_gate(&launched.id).unwrap();
         assert!(verified.task_closed);
+        assert_eq!(verified.worktree_releases.len(), 1);
+        let release = &verified.worktree_releases[0];
+        assert_eq!(release.branch, "kleiber/t-orch-1");
+        assert!(release.branch_kept && release.removed && !release.merged);
+        assert!(!verified.memory_updated);
+
         assert_eq!(
             get_telemetry_overview(state.sqlite.as_ref())
                 .unwrap()
@@ -1947,10 +2003,26 @@ mod tests {
         live_sess.status = SessionStatus::Running;
         live_sess.tmux_session = Some("kleiber-nonexistent-cleanup-test".into());
         SessionRepository::save(state.sqlite.as_ref(), &live_sess).unwrap();
+        state.worktrees = Arc::new(StubCleanupWorktrees(true));
         let moved = state
             .move_task_with_cleanup("t-orch-1", KanbanStatus::Done)
             .unwrap();
-        assert_eq!(moved.status(), KanbanStatus::Done);
+        assert_eq!(moved.task.status(), KanbanStatus::Done);
+        assert_eq!(
+            moved.worktree_releases.len(),
+            1,
+            "deduplicates worktree paths"
+        );
+        let kept = &moved.worktree_releases[0];
+        assert!(kept.branch_kept && !kept.removed);
+        assert_eq!(kept.worktree_path, "/wt/p-orch/t-orch-1");
+        let payload = serde_json::to_value(&moved).unwrap();
+        assert_eq!(payload["status"], "done");
+        assert_eq!(
+            payload["worktree_releases"][0]["branch"],
+            "kleiber/t-orch-1"
+        );
+
         assert_eq!(
             SessionRepository::find_by_id(state.sqlite.as_ref(), "sess-live-close")
                 .unwrap()
@@ -2723,7 +2795,7 @@ mod tests {
         let done = state
             .move_task_with_cleanup("t-sup", KanbanStatus::Done)
             .unwrap();
-        assert_eq!(done.status(), KanbanStatus::Done);
+        assert_eq!(done.task.status(), KanbanStatus::Done);
         let open = crate::application::ports::InputRequestRepository::list_input_requests(
             state.sqlite.as_ref(),
         )

@@ -7,6 +7,7 @@ use crate::application::kanban::{read_project_memory, save_project_memory};
 use crate::application::ports::{
     GateRunner, MemoryStore, ProjectRepository, SessionRepository, TaskRepository,
 };
+use crate::application::worktrees::WorktreeRelease;
 use crate::domain::gate::{CompletionRule, CompletionVerdict, GateEvaluation, GateVerdict};
 use crate::domain::handoff::append_milestone_to_memory;
 use crate::domain::project::ProjectKind;
@@ -24,6 +25,8 @@ pub struct VerificationOutcome {
     /// True when the task was handed to a human because no usable verification exists.
     #[serde(default)]
     pub needs_human_review: bool,
+    #[serde(default)]
+    pub worktree_releases: Vec<WorktreeRelease>,
 }
 
 fn now_unix() -> u64 {
@@ -155,6 +158,7 @@ pub fn verify_session(
                 task_closed: true,
                 memory_updated: !in_worktree,
                 needs_human_review: false,
+                worktree_releases: vec![],
             })
         }
         CompletionVerdict::HumanReview => {
@@ -181,6 +185,7 @@ pub fn verify_session(
                 task_closed: false,
                 memory_updated: false,
                 needs_human_review: true,
+                worktree_releases: vec![],
             })
         }
         CompletionVerdict::KeepOpen => {
@@ -205,6 +210,7 @@ pub fn verify_session(
                 task_closed: false,
                 memory_updated: false,
                 needs_human_review: false,
+                worktree_releases: vec![],
             })
         }
     }

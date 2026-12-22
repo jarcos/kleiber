@@ -100,6 +100,25 @@ export interface GateEvaluation {
   tail_output: string;
 }
 
+export interface WorktreeRelease {
+  worktree_path: string;
+  branch: string;
+  action:
+    | { action: "keep"; reason: string }
+    | { action: "remove_worktree_and_branch" }
+    | { action: "fast_forward_then_remove" };
+  merged: boolean;
+  removed: boolean;
+  branch_kept: boolean;
+  summary: string;
+}
+
+export function worktreeReleaseNotice(release: WorktreeRelease): string {
+  return release.removed
+    ? release.summary
+    : `${release.summary} Branch ${release.branch} at ${release.worktree_path}.`;
+}
+
 export interface VerificationOutcome {
   session_id: string;
   task_id: string;
@@ -108,6 +127,7 @@ export interface VerificationOutcome {
   memory_updated: boolean;
   /** True when the task was handed to a human because no usable verification exists. */
   needs_human_review?: boolean;
+  worktree_releases: WorktreeRelease[];
 }
 
 export interface FailoverResult {

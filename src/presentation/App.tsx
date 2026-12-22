@@ -45,6 +45,8 @@ import type {
 import {
   extractErrorMessage,
   resumeNotice,
+  worktreeReleaseNotice,
+  type WorktreeRelease,
   type ExecutionMode,
   type LaunchPlan,
   type QuotaState,
@@ -132,6 +134,7 @@ export function App({ system }: AppProps) {
   const [memory, setMemory] = useState<MemoryDocument | null>(null);
 
   const [notice, setNotice] = useState<string | null>(null);
+  const [worktreeNotice, setWorktreeNotice] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busyState, setBusyState] = useState<{
     key: BusyActionKey;
@@ -648,9 +651,18 @@ export function App({ system }: AppProps) {
     });
   }
 
+  function showWorktreeReleases(releases: WorktreeRelease[]) {
+    if (releases.length > 0) {
+      setWorktreeNotice((current) => [
+        ...new Set([...current, ...releases.map(worktreeReleaseNotice)]),
+      ]);
+    }
+  }
+
   async function markDone(taskId: string) {
     await runBusyAction("done", "Closing task and session...", async () => {
-      await system.moveTask(taskId, "done");
+      const outcome = await system.moveTask(taskId, "done");
+      showWorktreeReleases(outcome.worktree_releases);
       for (const s of sessions) {
         if (s.task_id === taskId) {
           clearSessionIndicators(s.tmux_session);
@@ -714,13 +726,14 @@ export function App({ system }: AppProps) {
     await runBusyAction("gate", "Running .gate verification...", async () => {
       const target = sessions.find((s) => s.id === sessionId);
       const outcome = await system.verifySessionGate(sessionId);
+      showWorktreeReleases(outcome.worktree_releases);
       setLastVerification(outcome);
       if (outcome.task_closed) {
         clearSessionIndicators(target?.tmux_session);
       }
       setNotice(
         outcome.task_closed
-          ? "Gate passed: task closed and MEMORY.md updated."
+          ? `Gate passed: task closed${outcome.memory_updated ? " and MEMORY.md updated" : ""}.`
           : "Gate failed: task stays open in Verification.",
       );
       await reloadAll();
@@ -945,6 +958,11 @@ export function App({ system }: AppProps) {
       try {
         const report = await system.runAutonomousBatch(request);
         setLastBatch(report);
+        showWorktreeReleases(
+          report.outcomes.flatMap((outcome) =>
+            outcome.worktree_release ? [outcome.worktree_release] : [],
+          ),
+        );
         setNotice(
           `Autonomous batch complete: ${report.closed}/${report.attempted} closed green, ${report.blocked} escalated.`,
         );
@@ -1047,6 +1065,7 @@ export function App({ system }: AppProps) {
   async function verifyManualSessionFromGodMode(sessionId: string) {
     await runGodModeAction(async () => {
       const outcome = await system.verifySessionGate(sessionId);
+      showWorktreeReleases(outcome.worktree_releases);
       return outcome.task_closed
         ? `Gate passed: ${outcome.task_id} marked Done and session closed.`
         : `Gate verdict (${outcome.evaluation.verdict}): ${outcome.task_id} remains open.`;
@@ -1055,7 +1074,8 @@ export function App({ system }: AppProps) {
 
   async function markTaskDoneFromGodMode(taskId: string) {
     await runGodModeAction(async () => {
-      await system.moveTask(taskId, "done");
+      const outcome = await system.moveTask(taskId, "done");
+      showWorktreeReleases(outcome.worktree_releases);
       return `Task ${taskId} marked Done and live session closed.`;
     });
   }
@@ -1503,7 +1523,7 @@ export function App({ system }: AppProps) {
           </>
         )}
 
-        {(error || notice) && (
+        {(error || notice || worktreeNotice.length > 0) && (
           <div className="pointer-events-none fixed bottom-4 right-5 z-40 flex max-w-md flex-col gap-2">
             {error && (
               <div
@@ -1516,6 +1536,26 @@ export function App({ system }: AppProps) {
                   aria-label="Dismiss error"
                   onClick={() => setError(null)}
                   className="shrink-0 rounded px-1 text-ui-13 leading-none text-[var(--amber)]/75 transition hover:bg-[var(--bg-hover)] hover:text-[var(--amber)]"
+                >
+                  ×
+                </button>
+              </div>
+            )}
+            {worktreeNotice.length > 0 && (
+              <div
+                role="status"
+                className="pointer-events-auto flex items-start justify-between gap-3 rounded-[8px] border border-[var(--amber)]/40 bg-[var(--bg-emblem)] px-3.5 py-2.5 text-ui-12 text-[var(--amber)] shadow-xl"
+              >
+                <div className="min-w-0 break-words leading-snug">
+                  {worktreeNotice.map((message) => (
+                    <p key={message}>{message}</p>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  aria-label="Dismiss worktree notice"
+                  onClick={() => setWorktreeNotice([])}
+                  className="shrink-0 rounded px-1 text-ui-13 leading-none text-[var(--amber)] transition hover:bg-[var(--bg-hover)]"
                 >
                   ×
                 </button>

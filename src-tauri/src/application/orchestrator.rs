@@ -6,6 +6,7 @@ use crate::application::ports::{GateRunner, Notifier, QuotaRepository, Telemetry
 use crate::application::quota::{profiles_with_live_quotas, record_launch_quota};
 use crate::application::sessions::{launch_task_session, LaunchTaskInput, SessionUseCaseContext};
 use crate::application::verification::verify_and_complete_session;
+use crate::application::worktrees::{release_session_worktree, WorktreeRelease};
 use crate::domain::gate::GateVerdict;
 use crate::domain::orchestrator::BatchPolicy;
 use crate::domain::session::{ExecutionMode, SessionStatus};
@@ -30,6 +31,7 @@ pub struct BatchTaskOutcome {
     pub task_closed: bool,
     pub attempts: u8,
     pub blocked_reason: Option<String>,
+    pub worktree_release: Option<WorktreeRelease>,
 }
 
 /// Aggregated report returned after a bounded autonomous orchestrator batch finishes.
@@ -82,6 +84,7 @@ pub fn run_autonomous_batch(
         let mut final_verdict = None;
         let mut task_closed = false;
         let mut last_failure: Option<String> = None;
+        let mut worktree_release = None;
 
         while attempts < BatchPolicy::MAX_RETRIES_PER_TASK {
             let live_profiles = profiles_with_live_quotas(quota_repo, ctx.providers)?;
@@ -173,6 +176,10 @@ pub fn run_autonomous_batch(
             )?;
 
             if task_closed {
+                if let Some(worktrees) = ctx.worktrees {
+                    worktree_release =
+                        release_session_worktree(ctx.projects, worktrees, &session, true)?;
+                }
                 closed += 1;
                 break;
             }
@@ -202,6 +209,7 @@ pub fn run_autonomous_batch(
             task_closed,
             attempts,
             blocked_reason,
+            worktree_release,
         });
     }
 
@@ -446,6 +454,42 @@ mod tests {
         }
     }
 
+    #[derive(Default)]
+    struct FakeWorktrees(Mutex<Vec<String>>);
+
+    impl crate::application::ports::WorktreeManager for FakeWorktrees {
+        fn ensure_worktree(
+            &self,
+            _: &str,
+            plan: &crate::domain::worktree::WorktreePlan,
+        ) -> Result<String, String> {
+            Ok(format!("/wt/{}", plan.relative_dir))
+        }
+        fn status(
+            &self,
+            _: &str,
+            path: &str,
+            _: &str,
+        ) -> Result<crate::domain::worktree::WorktreeStatus, String> {
+            self.0.lock().unwrap().push(format!("status {path}"));
+            Ok(crate::domain::worktree::WorktreeStatus {
+                has_uncommitted_changes: false,
+                commits_ahead: 1,
+            })
+        }
+        fn fast_forward(&self, _: &str, branch: &str) -> Result<bool, String> {
+            self.0.lock().unwrap().push(format!("merge {branch}"));
+            Ok(true)
+        }
+        fn remove(&self, _: &str, path: &str, branch: Option<&str>) -> Result<(), String> {
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("remove {path} {}", branch.unwrap()));
+            Ok(())
+        }
+    }
+
     #[test]
     fn runs_bounded_batch_closing_green_tasks_and_escalating_red_tasks_to_human() {
         let project = Project::new(
@@ -625,6 +669,35 @@ mod tests {
         )
         .unwrap_err();
         assert!(busy_err.contains("Orchestrator"));
+
+        // A concurrent Git session can run in isolation; a closed task releases that worktree.
+        let worktrees = FakeWorktrees::default();
+        let isolated = SessionUseCaseContext {
+            worktrees: Some(&worktrees),
+            ..ctx_busy
+        };
+        let report = run_autonomous_batch(
+            &isolated,
+            &quota,
+            &FakeGate(GateVerdict::Passed),
+            &telemetry,
+            &notifier,
+            &BatchRunRequest {
+                project_id: Some("p1".into()),
+                max_tasks: 1,
+            },
+        )
+        .unwrap();
+        assert_eq!(report.closed, 1);
+        assert!(report.outcomes[0].worktree_release.as_ref().unwrap().merged);
+        assert_eq!(
+            *worktrees.0.lock().unwrap(),
+            vec![
+                "status /wt/p1/t-todo",
+                "merge kleiber/t-todo",
+                "remove /wt/p1/t-todo kleiber/t-todo",
+            ]
+        );
     }
 
     /// Replays the listed session statuses, repeating the last one.

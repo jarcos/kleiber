@@ -37,6 +37,7 @@ import type {
   KanbanFilter,
   KanbanStatus,
   MemoryDocument,
+  MoveTaskOutcome,
   NewTaskInput,
   Project,
   ProjectPhase,
@@ -217,8 +218,8 @@ export class TauriSystemAdapter implements SystemPort {
     });
   }
 
-  moveTask(taskId: string, nextStatus: KanbanStatus): Promise<Task> {
-    return this.call<Task>("cmd_move_task", { taskId, nextStatus });
+  moveTask(taskId: string, nextStatus: KanbanStatus): Promise<MoveTaskOutcome> {
+    return this.call<MoveTaskOutcome>("cmd_move_task", { taskId, nextStatus });
   }
 
   blockTask(taskId: string, reason: string): Promise<Task> {

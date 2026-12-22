@@ -1,3 +1,4 @@
+import type { WorktreeRelease } from "./session";
 import type { TaskAttachment } from "./attachments";
 import type { TaskComplexity } from "./health";
 
@@ -50,6 +51,10 @@ export interface Task {
   blocked_by: string | null;
   /** Images kept for the task; the backend always sends it. */
   attachments?: TaskAttachment[];
+}
+
+export interface MoveTaskOutcome extends Task {
+  worktree_releases: WorktreeRelease[];
 }
 
 export interface NewTaskInput {

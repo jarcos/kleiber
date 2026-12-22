@@ -28,6 +28,7 @@ import type {
   KanbanFilter,
   KanbanStatus,
   MemoryDocument,
+  MoveTaskOutcome,
   NewTaskInput,
   Project,
   ProjectPhase,
@@ -93,7 +94,7 @@ export interface SystemPort {
   triageTaskTurn(
     request: TriageSessionRequest,
   ): Promise<TriageSessionResponse>;
-  moveTask(taskId: string, nextStatus: KanbanStatus): Promise<Task>;
+  moveTask(taskId: string, nextStatus: KanbanStatus): Promise<MoveTaskOutcome>;
   blockTask(taskId: string, reason: string): Promise<Task>;
   unblockTask(taskId: string): Promise<Task>;
   importTasks(

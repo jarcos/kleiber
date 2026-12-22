@@ -1,5 +1,6 @@
 #!/bin/sh
-# Commit + push to main ONLY if the verification gate is green and the index is clean.
+# Commit on main or an isolated Kleiber branch only after the verification gate passes.
+# Push main; isolated branches are handed back to Kleiber locally.
 # Usage: sh scripts/commit-green.sh "commit message" [file...]
 set -e
 
@@ -29,10 +30,10 @@ echo "$(git config --get user.name) <$(git config --get user.email)>"
 
 echo "-- 1/6 · Branch ----------------------------------------"
 branch=$(git symbolic-ref --short HEAD 2>/dev/null || git rev-parse --abbrev-ref HEAD)
-if [ "$branch" != "main" ]; then
-  abort "you are on '$branch'; this repo commits directly to main."
-fi
-echo "main, ok"
+case "$branch" in
+  main|kleiber/?*) echo "$branch, ok" ;;
+  *) abort "you are on '$branch'; expected main or an isolated kleiber/* branch." ;;
+esac
 
 echo "-- 2/6 · Pending changes -------------------------------"
 if [ -z "$(git status --porcelain)" ]; then
@@ -78,13 +79,17 @@ GATE_CMD=$(sed -n '1p' .gate)
 if [ -z "$GATE_CMD" ]; then
   abort ".gate is empty."
 fi
-if ! sh -c "$GATE_CMD"; then
+if ! sh .gate; then
   abort "gate is red; never commit on red."
 fi
 
-echo "-- 6/6 · Commit and push -------------------------------"
+echo "-- 6/6 · Commit ----------------------------------------"
 git commit -q -m "$message"
 echo "commit: $(git log --oneline -1)"
+if [ "$branch" != "main" ]; then
+  echo "Committed locally on $branch for Kleiber to release."
+  exit 0
+fi
 if git push -u origin main; then
   echo "pushed to origin/main"
 else

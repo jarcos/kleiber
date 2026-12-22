@@ -1,5 +1,5 @@
 import type { TaskComplexity } from "./health";
-import type { GateVerdict, SessionStatus } from "./session";
+import type { GateVerdict, SessionStatus, WorktreeRelease } from "./session";
 
 export interface BatchRunRequest {
   project_id: string | null;
@@ -16,6 +16,7 @@ export interface BatchTaskOutcome {
   task_closed: boolean;
   attempts: number;
   blocked_reason: string | null;
+  worktree_release: WorktreeRelease | null;
 }
 
 export interface BatchRunReport {
