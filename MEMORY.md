@@ -46,3 +46,7 @@
 - MCP catalog schema: [`docs/mcp-catalog.md`](./docs/mcp-catalog.md)
 - Sample local config: [`config.example.json`](./config.example.json)
 - Verification gate: [`.gate`](./.gate) and [`scripts/gate.sh`](./scripts/gate.sh)
+
+## Recent Milestones
+
+- [`review-failover-adapter`] **Keep failover selection free of quota writes** — reference registry regression tests cover Claude at 40% versus unsupported ACP at 100%; unavailable backups preserve stored quotas, sessions and handoffs, including expired windows.

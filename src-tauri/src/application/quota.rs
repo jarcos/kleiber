@@ -43,13 +43,21 @@ pub fn list_provider_quotas(
     repo: &dyn QuotaRepository,
     profiles: &[ProviderProfile],
 ) -> Result<Vec<QuotaState>, String> {
+    provider_quotas(repo, profiles, true)
+}
+
+fn provider_quotas(
+    repo: &dyn QuotaRepository,
+    profiles: &[ProviderProfile],
+    persist_resets: bool,
+) -> Result<Vec<QuotaState>, String> {
     let saved = repo.list()?;
     let now = now_unix();
     let mut result = Vec::with_capacity(profiles.len());
     for profile in profiles {
         if let Some(found) = saved.iter().find(|q| q.provider_id == profile.id) {
             let refreshed = QuotaBalancer::refresh_windows(found, now);
-            if &refreshed != found {
+            if persist_resets && &refreshed != found {
                 repo.save(&refreshed)?;
             }
             result.push(refreshed);
@@ -198,7 +206,7 @@ fn no_alternative_message(quotas: &[QuotaState], now: u64) -> String {
     format!("Failover is not possible: no other provider has quota left. {reset}")
 }
 
-/// Fails a session over to the other provider with the most remaining quota:
+/// Fails a session over to the supported alternative with the most remaining quota:
 /// 1. Picks the alternative first, so nothing changes when there is none.
 /// 2. Writes a Markdown handoff with the session's real context under `~/.kleiber/handoffs/`, outside the project tree.
 /// 3. Marks the replaced provider's quota to 0% and launches a fresh session that receives it.
@@ -223,7 +231,8 @@ pub fn failover_session(
         .find_by_id(&old_session.task_id)?
         .ok_or_else(|| format!("task '{}' does not exist", old_session.task_id))?;
 
-    let quotas = list_provider_quotas(quota_repo, ctx.providers)?;
+    // Evaluate live quota without persisting window resets until a replacement is launched.
+    let quotas = provider_quotas(quota_repo, ctx.providers, false)?;
     let live_profiles = QuotaBalancer::apply_to_profiles(ctx.providers, &quotas);
     let others: Vec<ProviderProfile> = live_profiles
         .iter()

@@ -1,7 +1,7 @@
 //! Resume and failover behaviour across providers, exercised through fake ports.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use crate::application::ports::*;
 use crate::application::quota::{failover_session, set_provider_quota, HandoffSources};
@@ -14,6 +14,8 @@ use crate::domain::routing::{ModelEffort, ProviderKind, ProviderProfile, TaskCom
 use crate::domain::session::{ExecutionMode, SessionLogEntry, SessionRecord, SessionStatus};
 use crate::domain::task::{KanbanStatus, NewTaskInput, Task, TaskPriority};
 use crate::domain::worktree::{WorktreePlan, WorktreeStatus};
+use crate::infrastructure::agents::executor::{ProcessExecutor, ProcessOutput};
+use crate::infrastructure::agents::registry::AgentRunnerRegistry;
 
 const PREVIOUS: &str = "antigravity";
 const BACKUP: &str = "claude-personal";
@@ -254,6 +256,15 @@ fn world(session: SessionRecord) -> World {
 fn with_context<T>(world: &World, run: impl FnOnce(&SessionUseCaseContext<'_>) -> T) -> T {
     let providers = ProviderProfile::default_reference_profiles();
     let live = crate::application::quota::profiles_with_live_quotas(world, &providers).unwrap();
+    with_provider_context(world, &live, world, run)
+}
+
+fn with_provider_context<T>(
+    world: &World,
+    providers: &[ProviderProfile],
+    runners: &dyn RunnerResolver,
+    run: impl FnOnce(&SessionUseCaseContext<'_>) -> T,
+) -> T {
     let catalog = ZeroBloatMcpSelector::default_catalog();
     run(&SessionUseCaseContext {
         projects: world,
@@ -261,8 +272,8 @@ fn with_context<T>(world: &World, run: impl FnOnce(&SessionUseCaseContext<'_>) -
         memory: world,
         sessions: world,
         logs: world,
-        runners: world,
-        providers: &live,
+        runners,
+        providers,
         runtime_settings: &[],
         mcp_catalog: &catalog,
         rtk_enabled: true,
@@ -270,6 +281,108 @@ fn with_context<T>(world: &World, run: impl FnOnce(&SessionUseCaseContext<'_>) -
         attachments: None,
         permission_mode: TerminalPermissionMode::Skip,
     })
+}
+
+fn reference_failover_with_acp(
+    world: &World,
+) -> Result<crate::application::quota::FailoverResult, String> {
+    struct SuccessfulExecutor;
+    impl ProcessExecutor for SuccessfulExecutor {
+        fn execute(&self, _: &AgentCommandSpec) -> Result<ProcessOutput, String> {
+            Ok(ProcessOutput {
+                exit_code: 0,
+                stdout: String::new(),
+                stderr: String::new(),
+            })
+        }
+    }
+
+    let mut profiles = ProviderProfile::default_reference_profiles();
+    profiles.push(ProviderProfile {
+        id: "acp".into(),
+        display_name: "ACP".into(),
+        kind: ProviderKind::Acp,
+        ..profiles[1].clone()
+    });
+    let registry = AgentRunnerRegistry::with_executor(
+        std::env::temp_dir().join("kleiber-failover-acp-test"),
+        Arc::new(SuccessfulExecutor),
+    );
+    let sources = HandoffSources {
+        liveness: world,
+        repository: world,
+    };
+    with_provider_context(world, &profiles, &registry, |ctx| {
+        failover_session(ctx, world, &sources, "s-old")
+    })
+}
+
+#[test]
+fn failover_prefers_launchable_claude_at_40_percent_over_acp_at_100_percent() {
+    let world = world(previous_session());
+    let profiles = ProviderProfile::default_reference_profiles();
+    set_provider_quota(&world, &profiles, PREVIOUS, 55, Some(80)).unwrap();
+    set_provider_quota(&world, &profiles, BACKUP, 40, Some(80)).unwrap();
+
+    let result = reference_failover_with_acp(&world).unwrap();
+
+    assert_eq!(result.new_session.provider_id, BACKUP);
+    assert_eq!(result.new_session.status, SessionStatus::Running);
+    assert_eq!(world.handoffs.lock().unwrap().len(), 1);
+    assert!(world.handoffs.lock().unwrap()[0].contains("Claude Code"));
+    let source_quota = world.find_by_provider(PREVIOUS).unwrap().unwrap();
+    assert_eq!(source_quota.window_5h_pct, 0);
+    assert_eq!(source_quota.weekly_pct, 80);
+    assert_eq!(
+        SessionRepository::find_by_id(&world, "s-old")
+            .unwrap()
+            .unwrap()
+            .status,
+        SessionStatus::RateLimited
+    );
+}
+
+#[test]
+fn failover_with_only_unsupported_backup_preserves_all_stored_state() {
+    let profiles = ProviderProfile::default_reference_profiles();
+    for expired in [false, true] {
+        let world = world(previous_session());
+        let mut source = set_provider_quota(&world, &profiles, PREVIOUS, 55, Some(80)).unwrap();
+        if expired {
+            source.window_5h_reset_unix = 1;
+            QuotaRepository::save(&world, &source).unwrap();
+        }
+        exhaust(&world, BACKUP);
+        let quotas_before = world.quotas.lock().unwrap().clone();
+
+        let error = reference_failover_with_acp(&world).unwrap_err();
+
+        assert!(
+            error.contains("no other provider has quota left"),
+            "{error}"
+        );
+        assert_eq!(*world.quotas.lock().unwrap(), quotas_before);
+        assert_eq!(*world.sessions.lock().unwrap(), [previous_session()]);
+        assert!(world.handoffs.lock().unwrap().is_empty());
+        assert!(world.logs.lock().unwrap().is_empty());
+        assert_eq!(world.tasks.lock().unwrap()[0].status(), KanbanStatus::Todo);
+    }
+}
+
+#[test]
+fn failover_can_use_a_supported_backup_whose_quota_window_has_reset() {
+    let world = world(previous_session());
+    let profiles = ProviderProfile::default_reference_profiles();
+    let mut backup = set_provider_quota(&world, &profiles, BACKUP, 0, Some(40)).unwrap();
+    backup.window_5h_reset_unix = 1;
+    QuotaRepository::save(&world, &backup).unwrap();
+
+    let result = reference_failover_with_acp(&world).unwrap();
+
+    assert_eq!(result.new_session.provider_id, BACKUP);
+    let backup = world.find_by_provider(BACKUP).unwrap().unwrap();
+    assert_eq!(backup.window_5h_pct, 90);
+    assert_eq!(backup.weekly_pct, 37);
 }
 
 fn exhaust(world: &World, provider: &str) {
