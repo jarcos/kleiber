@@ -278,7 +278,10 @@ export function Sidebar({
                 <span className="h-[7px] w-[7px] rounded-full bg-[var(--amber)]" />
                 Decisions
               </span>
-              <span className="kleiber-mono text-ui-10h text-[var(--amber)]">
+              <span
+                title="All blocked tasks across projects (manual and God Mode)"
+                className="kleiber-mono text-ui-10h text-[var(--amber)]"
+              >
                 {decisionCount}
               </span>
             </button>
@@ -333,7 +336,7 @@ export function Sidebar({
                 God Mode
               </span>
               <span
-                title="Tasks waiting for your input"
+                title="Open God Mode input requests waiting for your answer"
                 className="kleiber-mono text-ui-10h text-[var(--amber)]"
               >
                 {godModeWaitingCount}

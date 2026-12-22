@@ -3,11 +3,15 @@ import {
   buildGodModeIndicator,
   buildGodModeSlotSummary,
   describeIdleReason,
+  filterInputRequests,
+  formatElapsed,
+  formatWaitingQuestion,
   manualActivityLabel,
   needsInputLabel,
   partitionProjectsForGodMode,
   type GodModeOverview,
   type GodModeSnapshot,
+  type InputRequest,
 } from "./godMode";
 import type { Project } from "./portfolio";
 
@@ -126,5 +130,51 @@ describe("God Mode presentation rules", () => {
       ["a", false, true],
       ["b", true, false],
     ]);
+  });
+
+  it("filters input requests, formats elapsed runtimes, and collapses ANSI errors", () => {
+    const req = (id: string, kind: InputRequest["kind"]): InputRequest => ({
+      id,
+      task_id: id,
+      project_id: "p1",
+      kind,
+      reason: "r",
+      question: "q",
+      answer: null,
+      created_at_unix: 1,
+      answered_at_unix: null,
+    });
+    const list = [
+      req("d1", "decision_required"),
+      req("c1", "credential_required"),
+      req("g1", "retry_cap_reached"),
+      req("q1", "providers_exhausted"),
+    ];
+    expect(filterInputRequests(list, "all")).toHaveLength(4);
+    expect(filterInputRequests(list, "decision").map((r) => r.id)).toEqual([
+      "d1",
+      "c1",
+    ]);
+    expect(filterInputRequests(list, "gate").map((r) => r.id)).toEqual(["g1"]);
+    expect(filterInputRequests(list, "quota").map((r) => r.id)).toEqual(["q1"]);
+
+    expect(formatElapsed(100, 145)).toBe("45s");
+    expect(formatElapsed(100, 352)).toBe("4m 12s");
+    expect(formatElapsed(100, 4_000)).toBe("1h 05m");
+
+    const short = formatWaitingQuestion("\x1b[31mShort error\x1b[0m");
+    expect(short).toEqual({
+      preview: "Short error",
+      full: "Short error",
+      truncated: false,
+    });
+
+    const long = formatWaitingQuestion(
+      "\x1b[41mLine 1\x1b[0m\nLine 2\nLine 3\nLine 4\nLine 5",
+    );
+    expect(long.truncated).toBe(true);
+    expect(long.full).not.toContain("\x1b[");
+    expect(long.preview).toContain("Line 3");
+    expect(long.preview).not.toContain("Line 4");
   });
 });

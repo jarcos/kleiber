@@ -1,3 +1,4 @@
+import type { InputRequest } from "./godMode";
 import type { TaskComplexity } from "./health";
 import type { Project, Task } from "./portfolio";
 import type { SessionRecord } from "./session";
@@ -16,7 +17,63 @@ export function isWideScope(scope: SidebarScope): boolean {
 
 export type TaskListTab = "now" | "done";
 
-export type TaskVisualTone = "blocked" | "running" | "verified" | "ready";
+export type TaskVisualTone =
+  | "blocked"
+  | "error"
+  | "quota"
+  | "running"
+  | "verified"
+  | "ready";
+
+export type BlockerCategory = "decision" | "gate_failed" | "quota" | "manual";
+
+export interface WorktreeSummary {
+  branch: string;
+  path: string;
+}
+
+/** Extracts the isolated worktree branch name from a session record, when present. */
+export function describeSessionWorktree(
+  session: SessionRecord | null,
+): WorktreeSummary | null {
+  const path = session?.worktree_path?.trim();
+  if (!path) return null;
+  const segments = path.replace(/\\/g, "/").split("/").filter(Boolean);
+  const leaf = segments[segments.length - 1] ?? path;
+  return { branch: `kleiber/${leaf}`, path };
+}
+
+/** Distinguishes manual decisions, God Mode questions, gate failures, and quota pauses. */
+export function classifyTaskBlocker(
+  task: Task,
+  openInputRequests: InputRequest[] = [],
+): BlockerCategory | null {
+  if (task.status !== "awaiting_decision") return null;
+  const open = openInputRequests.find(
+    (r) => r.task_id === task.id && r.answer === null,
+  );
+  if (open) {
+    if (open.kind === "retry_cap_reached") return "gate_failed";
+    if (open.kind === "providers_exhausted") return "quota";
+    return "decision";
+  }
+  const text = (task.blocked_by ?? "").toLowerCase();
+  if (
+    text.includes("verification gate failed") ||
+    text.includes("retry cap reached") ||
+    text.includes(".gate failed")
+  ) {
+    return "gate_failed";
+  }
+  if (
+    text.includes("providers exhausted") ||
+    text.includes("out of quota") ||
+    text.includes("rate limit")
+  ) {
+    return "quota";
+  }
+  return "manual";
+}
 
 export interface ProjectListMetrics {
   project: Project;
@@ -163,6 +220,7 @@ export function buildTaskRowPresentation(
   task: Task,
   projects: Project[],
   sessions: SessionRecord[],
+  openInputRequests: InputRequest[] = [],
 ): TaskRowPresentation {
   const projectName =
     projects.find((p) => p.id === task.project_id)?.name ?? task.project_id;
@@ -174,8 +232,20 @@ export function buildTaskRowPresentation(
   let tone: TaskVisualTone = "ready";
   let statusLabel = "Ready · 0 MCP";
   if (task.status === "awaiting_decision") {
-    tone = "blocked";
-    statusLabel = "Blocked · Decision";
+    const category = classifyTaskBlocker(task, openInputRequests);
+    if (category === "gate_failed") {
+      tone = "error";
+      statusLabel = "Blocked · .gate red";
+    } else if (category === "quota") {
+      tone = "quota";
+      statusLabel = "Paused · Quota";
+    } else if (category === "decision") {
+      tone = "blocked";
+      statusLabel = "Needs input · God Mode";
+    } else {
+      tone = "blocked";
+      statusLabel = "Blocked · Decision";
+    }
   } else if (task.status === "in_progress" || latestSession?.status === "running") {
     tone = "running";
     statusLabel = latestSession?.tmux_session
@@ -195,7 +265,9 @@ export function buildTaskRowPresentation(
   const providerTag = latestSession
     ? latestSession.provider_kind === "claude_cli"
       ? "CLAUDE-CODE"
-      : "ANTIGRAVITY"
+      : latestSession.provider_kind === "codex_cli"
+        ? "CODEX"
+        : "ANTIGRAVITY"
     : task.complexity === "deep"
       ? "CLAUDE-CODE"
       : "ANTIGRAVITY";

@@ -11,6 +11,8 @@ interface AgentsRailProps {
 
 const TONE_DOT: Record<TaskRowPresentation["tone"], string> = {
   blocked: "bg-[var(--amber)]",
+  error: "bg-[var(--red)]",
+  quota: "bg-[var(--ink-muted)]",
   running: "bg-[var(--blue)]",
   verified: "bg-[var(--green)]",
   ready: "bg-[var(--ink-ghost)]",

@@ -1,4 +1,5 @@
 import type { Project, TaskPriority } from "./portfolio";
+import { stripAnsi } from "./sessionLogs";
 
 export type GodModeStatus = "off" | "running" | "paused_for_quota";
 
@@ -77,6 +78,7 @@ export interface ManualSessionRow {
 export interface GodModeRunningRow {
   task: InFlightTask;
   log_path: string | null;
+  last_activity?: string | null;
 }
 
 export interface GodModeOverview {
@@ -141,6 +143,59 @@ export function buildGodModeSlotSummary(
   const active = overview?.manual_active_count ?? 0;
   if (active <= 0) return null;
   return `${active} active manual session${active === 1 ? "" : "s"} currently count${active === 1 ? "s" : ""} toward the concurrency limit.`;
+}
+
+export type NeedsInputFilter = "all" | "decision" | "gate" | "quota";
+
+/** Filters open God Mode input requests by category for fast triage. */
+export function filterInputRequests(
+  requests: InputRequest[],
+  filter: NeedsInputFilter,
+): InputRequest[] {
+  switch (filter) {
+    case "all":
+      return requests;
+    case "decision":
+      return requests.filter(
+        (r) =>
+          r.kind === "decision_required" || r.kind === "credential_required",
+      );
+    case "gate":
+      return requests.filter((r) => r.kind === "retry_cap_reached");
+    case "quota":
+      return requests.filter((r) => r.kind === "providers_exhausted");
+  }
+}
+
+/** Formats elapsed runtime for a running God Mode task (`42s`, `4m 12s`, `1h 05m`). */
+export function formatElapsed(startedAtUnix: number, nowUnix: number): string {
+  const secs = Math.max(0, Math.floor(nowUnix - startedAtUnix));
+  if (secs < 60) return `${secs}s`;
+  const mins = Math.floor(secs / 60);
+  if (mins < 60) {
+    const rem = secs % 60;
+    return `${mins}m ${String(rem).padStart(2, "0")}s`;
+  }
+  const hours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return `${hours}h ${String(remMins).padStart(2, "0")}m`;
+}
+
+/** Strips ANSI escapes from a waiting question/error and produces a collapsible 3-line preview. */
+export function formatWaitingQuestion(raw: string): {
+  preview: string;
+  full: string;
+  truncated: boolean;
+} {
+  const full = stripAnsi(raw).trim();
+  const lines = full.split("\n");
+  if (lines.length <= 3 && full.length <= 240) {
+    return { preview: full, full, truncated: false };
+  }
+  const head = lines.slice(0, 3).join("\n");
+  const preview =
+    head.length > 240 ? `${head.slice(0, 239).trimEnd()}…` : `${head}…`;
+  return { preview, full, truncated: true };
 }
 
 /** Header and tray summary of the scheduler. */

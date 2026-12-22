@@ -36,6 +36,8 @@ interface TaskListPaneProps {
 
 const TONE_DOT: Record<TaskRowPresentation["tone"], string> = {
   blocked: "bg-[var(--amber)]",
+  error: "bg-[var(--red)]",
+  quota: "bg-[var(--ink-muted)]",
   running: "bg-[var(--blue)]",
   verified: "bg-[var(--green)]",
   ready: "bg-[var(--ink-ghost)]",
@@ -43,6 +45,8 @@ const TONE_DOT: Record<TaskRowPresentation["tone"], string> = {
 
 const TONE_TEXT: Record<TaskRowPresentation["tone"], string> = {
   blocked: "text-[var(--amber)]",
+  error: "text-[var(--red)]",
+  quota: "text-[var(--ink-muted)]",
   running: "text-[var(--blue)]",
   verified: "text-[var(--green)]",
   ready: "text-[var(--ink-muted)]",

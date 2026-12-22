@@ -86,11 +86,13 @@ pub struct StopAllReport {
     pub terminated_sessions: Vec<String>,
 }
 
-/// A God Mode task currently running, with a link to its session log.
+/// A God Mode task currently running, with a link to its session log and latest activity line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GodModeRunningRow {
     pub task: InFlightTask,
     pub log_path: Option<String>,
+    #[serde(default)]
+    pub last_activity: Option<String>,
 }
 
 /// Read model behind the God Mode view, header indicator and tray.
@@ -1209,6 +1211,87 @@ pub fn set_project_god_mode_excluded(
     ctx.settings.excluded_project_ids()
 }
 
+fn truncate_activity(text: &str, max_chars: usize) -> String {
+    let compact: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out = String::new();
+    for (i, ch) in compact.chars().enumerate() {
+        if i >= max_chars {
+            out.push('…');
+            break;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn summarize_log_message(stream: &str, raw: &str) -> Option<String> {
+    let (clean, _) = strip_ansi_and_osc(raw);
+    let trimmed = clean.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if stream == "agent" && trimmed.starts_with('{') {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
+            let kind = val.get("type").and_then(|v| v.as_str()).unwrap_or("");
+            if kind == "item.completed" {
+                if let Some(item) = val.get("item") {
+                    let item_type = item.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                    if let Some(text) = item
+                        .get("text")
+                        .and_then(|v| v.as_str())
+                        .filter(|_| matches!(item_type, "agent_message" | "message"))
+                    {
+                        return Some(truncate_activity(text, 120));
+                    }
+                    if matches!(item_type, "command_execution" | "tool_call") {
+                        if let Some(cmd) = item
+                            .get("command")
+                            .or_else(|| item.get("tool"))
+                            .and_then(|v| v.as_str())
+                        {
+                            return Some(truncate_activity(&format!("Ran {cmd}"), 120));
+                        }
+                    }
+                }
+                return None;
+            }
+            if kind == "assistant" {
+                if let Some(blocks) = val
+                    .get("message")
+                    .and_then(|m| m.get("content"))
+                    .and_then(|c| c.as_array())
+                {
+                    for block in blocks.iter().rev() {
+                        if let Some(text) = block.get("text").and_then(|v| v.as_str()) {
+                            return Some(truncate_activity(text, 120));
+                        }
+                        if let Some(name) = block.get("name").and_then(|v| v.as_str()) {
+                            return Some(truncate_activity(&format!("Tool {name}"), 120));
+                        }
+                    }
+                }
+                return None;
+            }
+            if kind == "result" {
+                return val
+                    .get("result")
+                    .and_then(|v| v.as_str())
+                    .map(|s| truncate_activity(s, 120));
+            }
+            return None;
+        }
+    }
+    Some(truncate_activity(trimmed, 120))
+}
+
+fn latest_session_activity(logs: &dyn SessionLogStore, session_id: &str) -> Option<String> {
+    let entries = logs.read_recent(session_id, 25).ok()?;
+    entries
+        .iter()
+        .rev()
+        .find_map(|entry| summarize_log_message(&entry.stream, &entry.message))
+}
+
 /// Builds the God Mode view: running (with log links), manual sessions, queued and waiting tasks.
 pub fn god_mode_overview(
     ctx: &GodModeContext<'_>,
@@ -1277,6 +1360,10 @@ pub fn god_mode_overview(
                 .session_id
                 .as_deref()
                 .map(|id| ctx.session.logs.log_path_for(id)),
+            last_activity: task
+                .session_id
+                .as_deref()
+                .and_then(|id| latest_session_activity(ctx.session.logs, id)),
             task: task.clone(),
         })
         .collect();
@@ -2668,5 +2755,64 @@ mod tests {
             .unwrap()
             .iter()
             .all(|r| !r.is_open()));
+    }
+
+    #[test]
+    fn running_overview_extracts_clean_last_activity_from_structured_and_plain_logs() {
+        let world = World::new(
+            vec![new_task("a1", "pa", TaskPriority::High)],
+            vec![completed(&["ok"])],
+            FakeGate::scripted(vec![Some(GateVerdict::Passed)]),
+        );
+        let ctx = world.ctx();
+        let state = enabled_state();
+        let launches = plan_god_mode_tick(&ctx, &state).unwrap();
+        assert_eq!(launches.len(), 1);
+        state.lock().unwrap().attach_session("a1", "sess-live-1");
+
+        world
+            .logs
+            .append(
+                "sess-live-1",
+                &SessionLogEntry {
+                    timestamp_unix: 1,
+                    stream: "agent".into(),
+                    message: r#"{"type":"item.completed","item":{"type":"command_execution","command":"cargo test"}}"#.into(),
+                },
+            )
+            .unwrap();
+        world
+            .logs
+            .append(
+                "sess-live-1",
+                &SessionLogEntry {
+                    timestamp_unix: 2,
+                    stream: "agent".into(),
+                    message: r#"{"type":"thread.started"}"#.into(),
+                },
+            )
+            .unwrap();
+        let overview = god_mode_overview(&ctx, &state).unwrap();
+        assert_eq!(
+            overview.running[0].last_activity.as_deref(),
+            Some("Ran cargo test")
+        );
+
+        world
+            .logs
+            .append(
+                "sess-live-1",
+                &SessionLogEntry {
+                    timestamp_unix: 3,
+                    stream: "agent".into(),
+                    message: r#"{"type":"assistant","message":{"content":[{"type":"text","text":"All checks are green."}]}}"#.into(),
+                },
+            )
+            .unwrap();
+        let overview = god_mode_overview(&ctx, &state).unwrap();
+        assert_eq!(
+            overview.running[0].last_activity.as_deref(),
+            Some("All checks are green.")
+        );
     }
 }

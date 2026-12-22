@@ -1949,6 +1949,256 @@ describe("Kleiber 3-Pane Conductor App", () => {
       await screen.findByText(/Session suspended for t1/),
     ).toBeInTheDocument();
   });
+
+  it("supports inline blocker replies, worktree badges, and formatted Orchestrator logs in ConductorStage", async () => {
+    const godMode = createGodModeFake({
+      waiting: [
+        {
+          id: "input-t1-inline",
+          task_id: "t1",
+          project_id: "p1",
+          kind: "decision_required",
+          reason: "Agent asked for approval.",
+          question: "\x1b[33mAuthorize the local commit?\x1b[0m",
+          answer: null,
+          created_at_unix: 10,
+          answered_at_unix: null,
+        },
+      ],
+    });
+    const system = createInMemorySystem(godMode);
+    system.listSessions = vi.fn().mockResolvedValue([
+      {
+        id: "sess-orch-1",
+        project_id: "p1",
+        task_id: "t1",
+        provider_id: "codex-cli",
+        provider_name: "Codex CLI",
+        provider_kind: "codex_cli",
+        model: "gpt-6.2-sol",
+        effort: "medium",
+        mode: "orchestrator",
+        status: "completed",
+        allowed_mcps: [],
+        estimated_mcp_tokens_saved: 50000,
+        rtk_enabled: false,
+        log_path: "~/.kleiber/logs/sess-orch-1.jsonl",
+        tmux_session: null,
+        command_preview: "codex exec",
+        started_at_unix: 100,
+        finished_at_unix: 120,
+        exit_code: 0,
+        output_summary: "Finished turn",
+        worktree_path: "/tmp/worktrees/p1/t1-fix",
+      },
+    ]);
+    system.readSessionLogs = vi.fn().mockResolvedValue([
+      {
+        timestamp_unix: 101,
+        stream: "agent",
+        message: JSON.stringify({
+          type: "item.completed",
+          item: {
+            type: "command_execution",
+            command: "sh .gate",
+            aggregated_output: "=== GATE GREEN ===",
+            exit_code: 0,
+          },
+        }),
+      },
+      {
+        timestamp_unix: 102,
+        stream: "agent",
+        message: JSON.stringify({
+          type: "item.completed",
+          item: {
+            type: "agent_message",
+            text: "All fixes are staged on the isolated branch.",
+          },
+        }),
+      },
+      {
+        timestamp_unix: 103,
+        stream: "agent",
+        message: JSON.stringify({
+          type: "turn.completed",
+          usage: {
+            input_tokens: 100_000,
+            cached_input_tokens: 90_000,
+            output_tokens: 2_000,
+          },
+        }),
+      },
+    ]);
+
+    const user = userEvent.setup();
+    render(<App system={system} />);
+
+    // Worktree badge and formatted Orchestrator log + token usage pill appear on t1.
+    expect(await screen.findByTestId("worktree-badge")).toHaveTextContent(
+      "worktree · kleiber/t1-fix",
+    );
+    expect(
+      await screen.findByText("All fixes are staged on the isolated branch."),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/100k in · 90% cached · 2k out/)).toBeInTheDocument();
+    expect(screen.getByText(/Ran sh \.gate/)).toBeInTheDocument();
+
+    // Toggle to Raw JSON and back to Formatted.
+    await user.click(screen.getByRole("button", { name: "Raw JSON" }));
+    expect(
+      screen.getAllByText(/"item.completed"/).length,
+    ).toBeGreaterThanOrEqual(2);
+    await user.click(screen.getByRole("button", { name: "Formatted" }));
+
+    // Reply directly inside the ConductorStage blocker banner.
+    await user.type(
+      screen.getByRole("textbox", { name: "Reply to blocker" }),
+      "Go ahead and commit",
+    );
+    await user.click(screen.getByRole("button", { name: "Answer & Re-queue" }));
+    expect(system.answerInputRequest).toHaveBeenCalledWith(
+      "input-t1-inline",
+      "Go ahead and commit",
+    );
+  });
+
+  it("triages God Mode with live log drawer, waiting filters, collapsible errors, and bulk actions", async () => {
+    const godMode = createGodModeFake({
+      snapshot: {
+        status: "running",
+        enabled: true,
+        max_concurrent: 4,
+        in_flight: [
+          {
+            task_id: "t2",
+            project_id: "p1",
+            task_title: "Sync workouts",
+            provider_id: "claude-personal",
+            provider_name: "Claude Code",
+            model: "sonnet",
+            started_at_unix: Math.floor(Date.now() / 1000) - 95,
+            session_id: "sess-run-2",
+            cancelled: false,
+          },
+        ],
+        idle_reason: null,
+      },
+      running: [
+        {
+          task: {
+            task_id: "t2",
+            project_id: "p1",
+            task_title: "Sync workouts",
+            provider_id: "claude-personal",
+            provider_name: "Claude Code",
+            model: "sonnet",
+            started_at_unix: Math.floor(Date.now() / 1000) - 95,
+            session_id: "sess-run-2",
+            cancelled: false,
+          },
+          log_path: "~/.kleiber/logs/sess-run-2.jsonl",
+          last_activity: "Ran cargo test",
+        },
+      ],
+      manual_sessions: [
+        {
+          session_id: "sess-idle-1",
+          task_id: "t1",
+          task_title: "Fix audio session memory leak",
+          project_id: "p1",
+          provider_name: "Claude Code",
+          model: "sonnet",
+          tmux_session: "kleiber-t1",
+          activity: "idle_at_prompt",
+          occupies_slot: false,
+          summary: "Done.",
+          started_at_unix: 100,
+        },
+      ],
+      waiting: [
+        {
+          id: "input-gate-1",
+          task_id: "t1",
+          project_id: "p1",
+          kind: "retry_cap_reached",
+          reason: "Gate failed",
+          question: "\x1b[41mLine 1\x1b[0m\nLine 2\nLine 3\nLine 4\nLine 5",
+          answer: null,
+          created_at_unix: 1,
+          answered_at_unix: null,
+        },
+        {
+          id: "input-quota-1",
+          task_id: "t2",
+          project_id: "p1",
+          kind: "providers_exhausted",
+          reason: "Out of quota",
+          question: "Re-queue when quota returns",
+          answer: null,
+          created_at_unix: 2,
+          answered_at_unix: null,
+        },
+      ],
+    });
+    const system = createInMemorySystem(godMode);
+    system.readSessionLogs = vi.fn().mockResolvedValue([
+      {
+        timestamp_unix: 10,
+        stream: "agent",
+        message: JSON.stringify({
+          type: "item.completed",
+          item: { type: "agent_message", text: "Checking build logs..." },
+        }),
+      },
+    ]);
+
+    const user = userEvent.setup();
+    render(<App system={system} />);
+
+    await user.click(await screen.findByTestId("god-mode-indicator"));
+    const runningSection = await screen.findByRole("region", {
+      name: "Running God Mode tasks",
+    });
+    expect(runningSection).toHaveTextContent("Ran cargo test");
+
+    // Open inline live log drawer and refresh it.
+    await user.click(within(runningSection).getByRole("button", { name: "Live log" }));
+    const drawer = await screen.findByRole("region", { name: "Live session log" });
+    expect(drawer).toHaveTextContent("Checking build logs...");
+    await user.click(within(drawer).getByRole("button", { name: "Refresh" }));
+    await user.click(within(drawer).getByRole("button", { name: "Close" }));
+
+    // Waiting section shows real task title, collapsible ANSI-free error, filters, and bulk requeue.
+    const waitingSection = screen.getByRole("region", {
+      name: "Tasks waiting for input",
+    });
+    expect(waitingSection).toHaveTextContent("Fix audio session memory leak");
+    expect(waitingSection).not.toHaveTextContent("Line 5");
+    await user.click(within(waitingSection).getByRole("button", { name: "Expand error" }));
+    expect(waitingSection).toHaveTextContent("Line 5");
+    await user.click(within(waitingSection).getByRole("button", { name: "Show less" }));
+
+    await user.click(within(waitingSection).getByRole("button", { name: "Quota" }));
+    expect(waitingSection).not.toHaveTextContent("Line 1");
+    expect(waitingSection).toHaveTextContent("Re-queue when quota returns");
+
+    await user.click(
+      within(waitingSection).getByRole("button", {
+        name: "Re-queue all exhausted (1)",
+      }),
+    );
+    expect(system.answerInputRequest).toHaveBeenCalledWith(
+      "input-quota-1",
+      "Quota restored; re-queued for God Mode.",
+    );
+
+    // Bulk suspend all idle manual sessions.
+    await user.click(
+      screen.getByRole("button", { name: "Suspend all idle (1)" }),
+    );
+    expect(system.suspendGodModeSession).toHaveBeenCalledWith("sess-idle-1");
+  });
 });
 
 describe("Global keyboard shortcuts", () => {

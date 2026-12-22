@@ -3,6 +3,8 @@ import {
   buildProjectLiveSessionTabs,
   buildSharedWorkspaceNotice,
   buildTaskRowPresentation,
+  classifyTaskBlocker,
+  describeSessionWorktree,
   filterTasksForScope,
   isWideScope,
   partitionProjects,
@@ -337,5 +339,59 @@ describe("conductorStage pure domain helpers", () => {
     ]);
     expect(orchNotice!.hasOrchestratorRunning).toBe(true);
     expect(orchNotice!.message).toContain("Orchestrator");
+  });
+
+  it("classifies blocker tones and extracts isolated worktree summaries", () => {
+    expect(describeSessionWorktree(null)).toBeNull();
+    expect(describeSessionWorktree(sessions[0]!)).toBeNull();
+    expect(
+      describeSessionWorktree({
+        ...sessions[0]!,
+        worktree_path: "/tmp/worktrees/kleiber/kleiber-audit-2",
+      }),
+    ).toEqual({
+      branch: "kleiber/kleiber-audit-2",
+      path: "/tmp/worktrees/kleiber/kleiber-audit-2",
+    });
+
+    const gateTask: Task = {
+      ...tasks[0]!,
+      id: "tg",
+      blocked_by: "Verification gate failed: tests red",
+    };
+    const gateRow = buildTaskRowPresentation(gateTask, projects, sessions);
+    expect(gateRow.tone).toBe("error");
+    expect(gateRow.statusLabel).toBe("Blocked · .gate red");
+
+    const quotaTask: Task = {
+      ...tasks[0]!,
+      id: "tq",
+      blocked_by: "All providers exhausted (out of quota)",
+    };
+    const quotaRow = buildTaskRowPresentation(quotaTask, projects, sessions);
+    expect(quotaRow.tone).toBe("quota");
+    expect(quotaRow.statusLabel).toBe("Paused · Quota");
+
+    const godDecisionRow = buildTaskRowPresentation(tasks[0]!, projects, sessions, [
+      {
+        id: "in-1",
+        task_id: "t1",
+        project_id: "kona",
+        kind: "decision_required",
+        reason: "r",
+        question: "Which DB?",
+        answer: null,
+        created_at_unix: 1,
+        answered_at_unix: null,
+      },
+    ]);
+    expect(godDecisionRow.tone).toBe("blocked");
+    expect(godDecisionRow.statusLabel).toBe("Needs input · God Mode");
+    expect(classifyTaskBlocker(tasks[1]!)).toBeNull();
+
+    const codexRow = buildTaskRowPresentation(tasks[1]!, projects, [
+      { ...sessions[0]!, provider_kind: "codex_cli" },
+    ]);
+    expect(codexRow.modelTag).toBe("CODEX / STD");
   });
 });

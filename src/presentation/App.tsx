@@ -380,15 +380,23 @@ export function App({ system }: AppProps) {
     () => splitNowAndDone(scopedTasks),
     [scopedTasks],
   );
+  const openInputRequests = useMemo(
+    () => godMode?.waiting ?? [],
+    [godMode?.waiting],
+  );
   const nowRows = useMemo(
     () =>
-      nowTasks.map((t) => buildTaskRowPresentation(t, projects, sessions)),
-    [nowTasks, projects, sessions],
+      nowTasks.map((t) =>
+        buildTaskRowPresentation(t, projects, sessions, openInputRequests),
+      ),
+    [nowTasks, projects, sessions, openInputRequests],
   );
   const doneRows = useMemo(
     () =>
-      doneTasks.map((t) => buildTaskRowPresentation(t, projects, sessions)),
-    [doneTasks, projects, sessions],
+      doneTasks.map((t) =>
+        buildTaskRowPresentation(t, projects, sessions, openInputRequests),
+      ),
+    [doneTasks, projects, sessions, openInputRequests],
   );
 
   const visibleRows = listTab === "now" ? nowRows : doneRows;
@@ -1059,6 +1067,33 @@ export function App({ system }: AppProps) {
     });
   }
 
+  async function suspendAllIdleManualSessions() {
+    await runGodModeAction(async () => {
+      const idle = (godMode?.manual_sessions ?? []).filter(
+        (m) => !m.occupies_slot,
+      );
+      for (const session of idle) {
+        await system.suspendGodModeSession(session.session_id);
+      }
+      return `Suspended ${idle.length} idle manual session(s); click Resume anytime to continue.`;
+    });
+  }
+
+  async function requeueExhaustedGodModeInputs() {
+    await runGodModeAction(async () => {
+      const exhausted = (godMode?.waiting ?? []).filter(
+        (r) => r.kind === "providers_exhausted",
+      );
+      for (const req of exhausted) {
+        await system.answerInputRequest(
+          req.id,
+          "Quota restored; re-queued for God Mode.",
+        );
+      }
+      return `Re-queued ${exhausted.length} quota-paused task(s).`;
+    });
+  }
+
   async function toggleProjectGodModeExcluded(
     projectId: string,
     excluded: boolean,
@@ -1348,6 +1383,7 @@ export function App({ system }: AppProps) {
           <GodModeView
             overview={godMode}
             projects={projects}
+            tasks={tasks}
             onToggle={toggleGodMode}
             onStopAll={stopAllGodMode}
             onChangeLimit={changeGodModeLimit}
@@ -1356,6 +1392,11 @@ export function App({ system }: AppProps) {
             onVerifyManualSession={verifyManualSessionFromGodMode}
             onMarkTaskDone={markTaskDoneFromGodMode}
             onSuspendManualSession={suspendManualSessionFromGodMode}
+            onSuspendAllIdle={suspendAllIdleManualSessions}
+            onRequeueExhausted={requeueExhaustedGodModeInputs}
+            onReadSessionLogs={(sessionId) =>
+              system.readSessionLogs(sessionId, 120)
+            }
             onOpenTask={(projectId, taskId) => {
               setScope({ kind: "project", projectId });
               setListTab("now");
@@ -1422,6 +1463,14 @@ export function App({ system }: AppProps) {
                   : null
               }
               lastVerification={lastVerification}
+              openInputRequest={
+                activeRow
+                  ? (openInputRequests.find(
+                      (r) => r.task_id === activeRow.task.id,
+                    ) ?? null)
+                  : null
+              }
+              onAnswerInputRequest={answerGodModeInput}
               onSelectLiveTab={selectLiveTab}
               onChangeProviderOverride={setProviderOverride}
               onChangeCapabilities={setCapabilitiesText}

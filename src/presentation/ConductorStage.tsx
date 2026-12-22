@@ -1,10 +1,12 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { FileDropEvent } from "../domain/terminalDrop";
-import type {
-  LiveSessionTab,
-  SharedWorkspaceNotice,
-  TaskRowPresentation,
+import {
+  describeSessionWorktree,
+  type LiveSessionTab,
+  type SharedWorkspaceNotice,
+  type TaskRowPresentation,
 } from "../domain/conductorStage";
+import type { InputRequest } from "../domain/godMode";
 import type { ProviderProfile } from "../domain/health";
 import {
   canResumeSession,
@@ -14,6 +16,11 @@ import {
   type SessionLogEntry,
   type VerificationOutcome,
 } from "../domain/session";
+import {
+  formatTokenUsage,
+  parseSessionLogEntries,
+  stripAnsi,
+} from "../domain/sessionLogs";
 import type { PreferredTerminal } from "../domain/settings";
 import { EmbeddedTerminal } from "./EmbeddedTerminal";
 import { Spinner, type BusyActionKey } from "./Spinner";
@@ -44,6 +51,8 @@ interface ConductorStageProps {
   sharedWorkspaceNotice: SharedWorkspaceNotice | null;
   waitingForInputReason: string | null;
   lastVerification: VerificationOutcome | null;
+  openInputRequest?: InputRequest | null;
+  onAnswerInputRequest?: (requestId: string, answer: string) => Promise<void>;
   onSelectLiveTab: (tab: LiveSessionTab) => void;
   onChangeProviderOverride: (providerId: string) => void;
   onChangeCapabilities: (text: string) => void;
@@ -104,6 +113,8 @@ export function ConductorStage({
   sharedWorkspaceNotice,
   waitingForInputReason,
   lastVerification,
+  openInputRequest,
+  onAnswerInputRequest,
   onSelectLiveTab,
   onChangeProviderOverride,
   onChangeCapabilities,
@@ -135,6 +146,8 @@ export function ConductorStage({
   const [specExpanded, setSpecExpanded] = useState(false);
   const [showCommandPreview, setShowCommandPreview] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [showRawLogs, setShowRawLogs] = useState(false);
+  const [blockerReply, setBlockerReply] = useState("");
 
   const currentTaskId = row?.task.id ?? null;
   useEffect(() => {
@@ -142,7 +155,18 @@ export function ConductorStage({
     setShowCommandPreview(false);
     setPauseMode(false);
     setConfirmingDelete(false);
+    setShowRawLogs(false);
+    setBlockerReply("");
   }, [currentTaskId]);
+
+  const parsedLogs = useMemo(
+    () => parseSessionLogEntries(sessionLogs),
+    [sessionLogs],
+  );
+  const usagePill = useMemo(
+    () => formatTokenUsage(parsedLogs.usage),
+    [parsedLogs.usage],
+  );
 
   if (!row) {
     return (
@@ -187,7 +211,17 @@ export function ConductorStage({
     hasRunningSession && latestSession?.tmux_session,
   );
   const canResume = canResumeSession(latestSession, task.status, rhythm);
+  const worktreeSummary = describeSessionWorktree(latestSession);
   const isBusy = launching || busyKey !== null;
+
+  async function handleBlockerReplySubmit(event: FormEvent) {
+    event.preventDefault();
+    if (isBusy || !openInputRequest || !onAnswerInputRequest) return;
+    const answer = blockerReply.trim();
+    if (!answer) return;
+    await onAnswerInputRequest(openInputRequest.id, answer);
+    setBlockerReply("");
+  }
 
   async function handleComposerSubmit(event: FormEvent) {
     event.preventDefault();
@@ -292,8 +326,12 @@ export function ConductorStage({
                     setComposerText("");
                     void onResumeSession(note);
                   }}
-                  title="Continue the previous conversation with the agent CLI (--continue)"
-                  className="inline-flex h-[30px] items-center gap-1.5 rounded-[5px] border border-[var(--blue)]/50 bg-[var(--bg-hover)] px-3 text-ui-12 font-medium text-[var(--blue)] transition hover:border-[var(--blue)] disabled:cursor-not-allowed disabled:opacity-50"
+                  title={
+                    worktreeSummary
+                      ? `Continue the previous CLI conversation inside isolated worktree ${worktreeSummary.branch}`
+                      : "Continue the previous conversation with the agent CLI (--continue)"
+                  }
+                  className="inline-flex h-[30px] items-center gap-1.5 rounded-[5px] bg-[var(--btn-primary-bg)] px-3.5 text-ui-12 font-medium text-[var(--btn-primary-ink)] transition hover:bg-[var(--btn-primary-hover)] disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {busyKey === "resume" && <Spinner />}
                   {busyKey === "resume" ? "Resuming..." : "Resume"}
@@ -303,7 +341,16 @@ export function ConductorStage({
                 type="button"
                 disabled={isBusy || task.status === "done"}
                 onClick={() => void onLaunchSession()}
-                className="inline-flex h-[30px] items-center gap-1.5 rounded-[5px] bg-[var(--btn-primary-bg)] px-3.5 text-ui-12 font-medium text-[var(--btn-primary-ink)] transition hover:bg-[var(--btn-primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+                title={
+                  canResume
+                    ? "Start a brand-new 0-history session instead of resuming"
+                    : undefined
+                }
+                className={
+                  canResume
+                    ? "inline-flex h-[30px] items-center gap-1.5 rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-ui-12 font-medium text-[var(--ink-primary)] transition hover:border-[var(--border-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+                    : "inline-flex h-[30px] items-center gap-1.5 rounded-[5px] bg-[var(--btn-primary-bg)] px-3.5 text-ui-12 font-medium text-[var(--btn-primary-ink)] transition hover:bg-[var(--btn-primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+                }
               >
                 {(launching || busyKey === "launch") && <Spinner />}
                 {launching || busyKey === "launch"
@@ -350,6 +397,15 @@ export function ConductorStage({
           <span className="kleiber-mono inline-flex items-center rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1 text-ui-11 text-[var(--ink-body)]">
             {launchPlan?.rtk_enabled ? "rtk on" : "rtk off"}
           </span>
+          {worktreeSummary && (
+            <span
+              data-testid="worktree-badge"
+              title={`Isolated git worktree at ${worktreeSummary.path}. Click Resume to continue inside this branch.`}
+              className="kleiber-mono inline-flex items-center rounded-[5px] border border-[var(--blue)]/40 bg-[var(--bg-window)] px-2.5 py-1 text-ui-11 text-[var(--blue)]"
+            >
+              worktree · {worktreeSummary.branch}
+            </span>
+          )}
         </div>
 
         {task.status === "awaiting_decision" && (
@@ -362,15 +418,48 @@ export function ConductorStage({
                 {row.modelTag}
               </span>
             </div>
-            <p className="text-ui-12h leading-[1.45] text-[var(--ink-primary)]">
-              {task.blocked_by ?? "Human decision required before resuming."}
+            <p className="whitespace-pre-wrap text-ui-12h leading-[1.45] text-[var(--ink-primary)]">
+              {stripAnsi(
+                openInputRequest?.question ??
+                  task.blocked_by ??
+                  "Human decision required before resuming.",
+              )}
             </p>
+            {openInputRequest && onAnswerInputRequest && (
+              <form
+                onSubmit={handleBlockerReplySubmit}
+                className="flex items-center gap-2"
+              >
+                <input
+                  aria-label="Reply to blocker"
+                  value={blockerReply}
+                  onChange={(e) => setBlockerReply(e.target.value)}
+                  placeholder={
+                    hasInteractivePty
+                      ? "Reply directly to the live terminal"
+                      : "Your answer; re-queues the task with it"
+                  }
+                  className="min-w-0 flex-1 rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1.5 text-ui-12 text-[var(--ink-primary)]"
+                />
+                <button
+                  type="submit"
+                  disabled={isBusy || !blockerReply.trim()}
+                  className="inline-flex h-[28px] shrink-0 items-center rounded-[5px] bg-[var(--btn-primary-bg)] px-3 text-ui-12 font-medium text-[var(--btn-primary-ink)] transition hover:bg-[var(--btn-primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {hasInteractivePty ? "Answer & Send" : "Answer & Re-queue"}
+                </button>
+              </form>
+            )}
             <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
                 disabled={isBusy}
                 onClick={() => onUnblockTask(task.id)}
-                className="inline-flex h-[28px] items-center gap-1.5 rounded-[5px] bg-[var(--btn-primary-bg)] px-3 text-ui-12 font-medium text-[var(--btn-primary-ink)] transition hover:bg-[var(--btn-primary-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+                className={
+                  openInputRequest && onAnswerInputRequest
+                    ? "inline-flex h-[28px] items-center gap-1.5 rounded-[5px] border border-[var(--border)] bg-[var(--bg-hover)] px-3 text-ui-12 font-medium text-[var(--ink-primary)] transition hover:border-[var(--border-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+                    : "inline-flex h-[28px] items-center gap-1.5 rounded-[5px] bg-[var(--btn-primary-bg)] px-3 text-ui-12 font-medium text-[var(--btn-primary-ink)] transition hover:bg-[var(--btn-primary-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+                }
               >
                 {busyKey === "unblock" && <Spinner />}
                 Unblock &amp; Ready
@@ -553,6 +642,20 @@ export function ConductorStage({
                   Input needed · {waitingForInputReason}
                 </span>
               )}
+              {!hasInteractivePty && usagePill && (
+                <span className="kleiber-mono rounded-[4px] border border-[var(--border)] bg-[var(--bg-window)] px-2 py-0.5 text-ui-10 text-[var(--ink-muted)]">
+                  {usagePill}
+                </span>
+              )}
+              {!hasInteractivePty && parsedLogs.hasStructuredEvents && (
+                <button
+                  type="button"
+                  onClick={() => setShowRawLogs((v) => !v)}
+                  className="kleiber-mono rounded-[4px] border border-[var(--border)] bg-[var(--bg-btn)] px-2 py-0.5 text-ui-10 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                >
+                  {showRawLogs ? "Formatted" : "Raw JSON"}
+                </button>
+              )}
               {!hasInteractivePty && launchPlan && (
                 <button
                   type="button"
@@ -613,43 +716,87 @@ export function ConductorStage({
               onSubscribeFileDrop={onSubscribeFileDrop}
             />
           ) : (
-            <div className="kleiber-mono flex-1 min-h-0 overflow-y-auto px-4 py-3.5 text-ui-11h leading-[1.65] text-[var(--ink-body)] whitespace-pre-wrap">
+            <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3.5 text-ui-11h leading-[1.65] text-[var(--ink-body)]">
               {latestSession ? (
                 <>
-                  <div className="text-[var(--blue)]">
+                  <div className="kleiber-mono mb-2 text-[var(--blue)]">
                     [{latestSession.provider_name}]{" "}
-                    {latestSession.output_summary}
+                    {stripAnsi(latestSession.output_summary)}
                   </div>
-                  {sessionLogs.map((entry, idx) => (
-                    <div key={`${entry.timestamp_unix}-${idx}`}>
-                      <span className="text-[var(--amber)]">
-                        [{entry.stream}]
-                      </span>{" "}
-                      {entry.message}
+                  {worktreeSummary && canResume && (
+                    <div className="mb-3 rounded-[6px] border border-[var(--blue)]/30 bg-[var(--bg-sidebar)] px-3 py-2 text-ui-11h text-[var(--ink-secondary)]">
+                      Changes from this session live in isolated worktree{" "}
+                      <code className="kleiber-mono text-[var(--blue)]">
+                        {worktreeSummary.branch}
+                      </code>
+                      . Click <strong>Resume</strong> above to continue there,
+                      or <strong>Start Agent</strong> for a fresh session.
                     </div>
-                  ))}
-                  {canResume && (
-                    <div className="mt-4 flex flex-wrap items-center gap-2.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg-sidebar)] px-3.5 py-2.5 font-sans">
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => {
-                          const note = composerText.trim() || undefined;
-                          setComposerText("");
-                          void onResumeSession(note);
-                        }}
-                        className="inline-flex h-[28px] items-center gap-1.5 rounded-[5px] bg-[var(--btn-primary-bg)] px-3 text-ui-12 font-medium text-[var(--btn-primary-ink)] transition hover:bg-[var(--btn-primary-hover)] disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        {busyKey === "resume" && <Spinner />}
-                        {busyKey === "resume"
-                          ? "Resuming..."
-                          : `Resume ${latestSession.provider_name.split(" (")[0]} session`}
-                      </button>
-                      <span className="text-ui-11h text-[var(--ink-muted)]">
-                        Continues the previous CLI conversation (
-                        <code className="kleiber-mono">--continue</code>) or use{" "}
-                        <strong>Start Agent</strong> for a fresh 0-history session.
-                      </span>
+                  )}
+                  {parsedLogs.hasStructuredEvents && !showRawLogs ? (
+                    <div className="space-y-2.5">
+                      {parsedLogs.items.map((item, idx) => {
+                        if (item.kind === "message") {
+                          return (
+                            <div
+                              key={`msg-${item.timestamp}-${idx}`}
+                              className="whitespace-pre-wrap rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3 py-2 text-ui-12 leading-relaxed text-[var(--ink-primary)]"
+                            >
+                              {item.text}
+                            </div>
+                          );
+                        }
+                        if (item.kind === "command") {
+                          return (
+                            <details
+                              key={`cmd-${item.timestamp}-${idx}`}
+                              className="kleiber-mono rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] px-3 py-1.5 text-ui-11"
+                            >
+                              <summary className="cursor-pointer select-none text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]">
+                                Ran {item.label}
+                                {item.exitCode !== null && (
+                                  <span
+                                    className={
+                                      item.exitCode === 0
+                                        ? " ml-2 text-[var(--green)]"
+                                        : " ml-2 text-[var(--amber)]"
+                                    }
+                                  >
+                                    · exit {item.exitCode}
+                                  </span>
+                                )}
+                              </summary>
+                              {item.output && (
+                                <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap border-t border-[var(--border-subtle)] pt-1.5 text-ui-10h text-[var(--ink-muted)]">
+                                  {item.output}
+                                </pre>
+                              )}
+                            </details>
+                          );
+                        }
+                        return (
+                          <div
+                            key={`sys-${item.timestamp}-${idx}`}
+                            className="kleiber-mono whitespace-pre-wrap text-ui-11 text-[var(--ink-muted)]"
+                          >
+                            <span className="text-[var(--amber)]">
+                              [{item.stream}]
+                            </span>{" "}
+                            {item.text}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="kleiber-mono whitespace-pre-wrap">
+                      {sessionLogs.map((entry, idx) => (
+                        <div key={`${entry.timestamp_unix}-${idx}`}>
+                          <span className="text-[var(--amber)]">
+                            [{entry.stream}]
+                          </span>{" "}
+                          {stripAnsi(entry.message)}
+                        </div>
+                      ))}
                     </div>
                   )}
                 </>
