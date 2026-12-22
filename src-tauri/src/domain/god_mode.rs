@@ -732,6 +732,13 @@ fn is_chrome_or_footer_line(line: &str) -> bool {
         "bypass permissions",
         "accept edits on",
         "plan mode on",
+        "auto mode on",
+        "update installed",
+        "/restart to apply",
+        "/clear to start fresh",
+        "uncached ·",
+        "shell still running",
+        "shells still running",
         "esc close ·",
         "c copy path",
         "claude code v",
@@ -748,7 +755,7 @@ fn is_chrome_or_footer_line(line: &str) -> bool {
     if line.starts_with("auto · ") || line.starts_with("GPT-") || line.starts_with("gpt-") {
         return true;
     }
-    if line.starts_with('✻') && lower.contains(" for ") {
+    if (line.starts_with('✻') || line.starts_with('*')) && lower.contains(" for ") {
         return true;
     }
     false
@@ -763,6 +770,28 @@ fn is_prompt_line(line: &str) -> bool {
         || line.starts_with("› ")
 }
 
+fn has_background_shell_indicator(lower: &str) -> bool {
+    if lower.contains("shell still running")
+        || lower.contains("shells still running")
+        || lower.contains("background task")
+        || lower.contains("running in background")
+    {
+        return true;
+    }
+    let tokens: Vec<&str> = lower.split_whitespace().collect();
+    for i in 0..tokens.len().saturating_sub(2) {
+        if tokens[i] == "·"
+            && !tokens[i + 1].is_empty()
+            && tokens[i + 1].chars().all(|c| c.is_ascii_digit())
+            && matches!(tokens[i + 2], "shell" | "shells")
+            && tokens.get(i + 3).copied() != Some("command")
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn is_active_working_line(line: &str) -> bool {
     let lower = line.to_lowercase();
     if lower.contains("esc to interrupt")
@@ -773,6 +802,7 @@ fn is_active_working_line(line: &str) -> bool {
         || lower.contains("generating…")
         || lower.contains("compacting…")
         || lower.contains("streaming…")
+        || has_background_shell_indicator(&lower)
     {
         return true;
     }
@@ -1793,6 +1823,47 @@ GPT-5 · ~/project";
         let assessed = classify_manual_pane(welcome_only);
         assert_eq!(assessed.activity, ManualSessionActivity::IdleAtPrompt);
         assert!(!assessed.has_agent_output);
+
+        // Background shell still running in Claude Code must count as Working and filter status chrome.
+        let bg_shell = "\
+Ran 1 shell command
+Pushed to main and waiting for CI to turn green.
+* Baked for 6m 27s · done 4:51 PM · 1 shell still running
+✓ Update installed · /restart to apply
+──────────────────────────────────────────
+❯ 
+──────────────────────────────────────────
+▸▸ auto mode on · 1 shell";
+        let assessed = classify_manual_pane(bg_shell);
+        assert_eq!(assessed.activity, ManualSessionActivity::Working);
+        assert!(assessed.activity.occupies_concurrency_slot());
+        assert_eq!(
+            assessed.summary,
+            "Pushed to main and waiting for CI to turn green."
+        );
+
+        // Footer-only background shell count also classifies as Working.
+        let footer_shell = "\
+Waiting on deploy job.
+──────────────────────────────────────────
+❯ 
+──────────────────────────────────────────
+▸▸ auto mode on · 2 shells";
+        let assessed = classify_manual_pane(footer_shell);
+        assert_eq!(assessed.activity, ManualSessionActivity::Working);
+
+        // Completed turn with update/cache banners is IdleAtPrompt and ignores banner chrome in summary.
+        let idle_with_chrome = "\
+Ran 1 shell command
+All fixes are committed and pushed.
+~82k uncached · /clear to start fresh · ✓ Update installed · /restart to apply
+──────────────────────────────────────────
+❯ 
+──────────────────────────────────────────
+  shift+tab to cycle";
+        let assessed = classify_manual_pane(idle_with_chrome);
+        assert_eq!(assessed.activity, ManualSessionActivity::IdleAtPrompt);
+        assert_eq!(assessed.summary, "All fixes are committed and pushed.");
     }
 
     #[test]

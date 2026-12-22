@@ -119,6 +119,10 @@ pub enum ManualSupervisionAction {
         task_id: String,
         request_id: String,
     },
+    ResumedWorking {
+        session_id: String,
+        task_id: String,
+    },
 }
 
 fn lock(state: &Mutex<GodModeState>) -> Result<std::sync::MutexGuard<'_, GodModeState>, String> {
@@ -345,13 +349,13 @@ pub fn supervise_manual_sessions(
     let mut actions = Vec::new();
 
     for session in live_manual {
-        if excluded.contains(&session.project_id) || open_input_tasks.contains(&session.task_id) {
+        if excluded.contains(&session.project_id) {
             continue;
         }
         let Some(tmux) = session.tmux_session.clone() else {
             continue;
         };
-        let Some(task) = ctx.session.tasks.find_by_id(&session.task_id)? else {
+        let Some(mut task) = ctx.session.tasks.find_by_id(&session.task_id)? else {
             continue;
         };
         if task.is_done() {
@@ -359,7 +363,45 @@ pub fn supervise_manual_sessions(
         }
 
         let (assessment, fingerprint) = inspect_manual_pane(ctx.manual, &tmux);
-        if fingerprint.is_empty()
+        if fingerprint.is_empty() {
+            continue;
+        }
+
+        if assessment.activity == ManualSessionActivity::Working {
+            if open_input_tasks.remove(&session.task_id) {
+                let _ = resolve_open_input_requests_for_task(
+                    ctx.inputs,
+                    task.id(),
+                    "Manual session resumed working.",
+                    now,
+                );
+                task.unblock();
+                let _ = task.move_to(KanbanStatus::InProgress, &HashSet::new());
+                ctx.session.tasks.save(&task)?;
+                lock(state)?.clear_manual_fingerprint(&session.id);
+                audit(
+                    ctx.session.logs,
+                    &GodModeAuditEvent {
+                        session_id: Some(session.id.clone()),
+                        outcome: Some("ResumedWorking".to_string()),
+                        ..GodModeAuditEvent::for_task(
+                            AuditEventKind::Answered,
+                            task.id(),
+                            task.project_id(),
+                            "Manual session resumed working; cleared pending blocker.",
+                            now,
+                        )
+                    },
+                )?;
+                actions.push(ManualSupervisionAction::ResumedWorking {
+                    session_id: session.id.clone(),
+                    task_id: task.id().to_string(),
+                });
+            }
+            continue;
+        }
+
+        if open_input_tasks.contains(&session.task_id)
             || lock(state)?.is_manual_fingerprint_seen(&session.id, &fingerprint)
         {
             continue;
@@ -2493,6 +2535,32 @@ mod tests {
 
         // Second pass with unchanged panes produces zero duplicate actions.
         assert!(supervise_manual_sessions(&ctx, &state).unwrap().is_empty());
+
+        // When a previously escalated manual session resumes working (e.g. background shell / CI),
+        // supervision automatically clears its pending InputRequest and returns it to InProgress.
+        world.manual.set_pane(
+            "kleiber-t-red",
+            "Reinstalled dependencies and pushed fix.\n* Baked for 2m · done · 1 shell still running\n──────────\n❯ \n──────────\n▸▸ auto mode on · 1 shell",
+        );
+        let resumed = supervise_manual_sessions(&ctx, &state).unwrap();
+        assert_eq!(
+            resumed,
+            vec![ManualSupervisionAction::ResumedWorking {
+                session_id: "manual-t-red".to_string(),
+                task_id: "t-red".to_string(),
+            }]
+        );
+        assert_eq!(
+            world.tasks.find_by_id("t-red").unwrap().unwrap().status(),
+            KanbanStatus::InProgress
+        );
+        assert!(world
+            .inputs
+            .list_input_requests()
+            .unwrap()
+            .into_iter()
+            .filter(|r| r.task_id == "t-red")
+            .all(|r| !r.is_open()));
     }
 
     #[test]
