@@ -1,5 +1,5 @@
 import type { TaskComplexity } from "./health";
-import type { GateVerdict } from "./session";
+import type { GateVerdict, SessionStatus } from "./session";
 
 export interface BatchRunRequest {
   project_id: string | null;
@@ -10,7 +10,9 @@ export interface BatchTaskOutcome {
   task_id: string;
   task_title: string;
   session_id: string;
-  verdict: GateVerdict;
+  session_status: SessionStatus;
+  /** null when the last session did not complete, so nothing was verified. */
+  verdict: GateVerdict | null;
   task_closed: boolean;
   attempts: number;
   blocked_reason: string | null;
@@ -22,6 +24,8 @@ export interface BatchRunReport {
   blocked: number;
   outcomes: BatchTaskOutcome[];
   notified: boolean;
+  /** Why the batch ended before reaching every selected task. */
+  stopped_reason: string | null;
 }
 
 export interface ModelPerformanceSummary {

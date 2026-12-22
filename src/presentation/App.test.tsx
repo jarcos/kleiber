@@ -730,12 +730,24 @@ function createInMemorySystem(
           task_id: "t1",
           task_title: "Fix audio session memory leak",
           session_id: "sess-batch-1",
+          session_status: "completed",
           verdict: "passed",
           task_closed: true,
           attempts: 1,
           blocked_reason: null,
         },
+        {
+          task_id: "t-limited",
+          task_title: "Rate limited batch task",
+          session_id: "sess-batch-2",
+          session_status: "rate_limited",
+          verdict: null,
+          task_closed: false,
+          attempts: 2,
+          blocked_reason: "rate limit hit",
+        },
       ],
+      stopped_reason: "no enabled provider has remaining quota available",
     }),
     getTelemetryOverview: vi.fn().mockResolvedValue({
       total_runs: 3,
@@ -1055,6 +1067,12 @@ describe("Kleiber 3-Pane Conductor App", () => {
     );
     expect(
       await screen.findByText(/Autonomous batch complete: 1\/1 closed green/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Rate limited batch task").parentElement,
+    ).toHaveTextContent("Rate limited batch task — Rate Limited (2 attempts)");
+    expect(
+      screen.getByText(/Stopped early: no enabled provider/),
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Analyze Telemetry" }));

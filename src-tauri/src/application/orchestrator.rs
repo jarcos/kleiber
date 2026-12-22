@@ -23,7 +23,10 @@ pub struct BatchTaskOutcome {
     pub task_id: String,
     pub task_title: String,
     pub session_id: String,
-    pub verdict: GateVerdict,
+    /// How the last session ended.
+    pub session_status: SessionStatus,
+    /// `None` when the last session did not complete, so nothing was verified.
+    pub verdict: Option<GateVerdict>,
     pub task_closed: bool,
     pub attempts: u8,
     pub blocked_reason: Option<String>,
@@ -37,11 +40,14 @@ pub struct BatchRunReport {
     pub blocked: usize,
     pub outcomes: Vec<BatchTaskOutcome>,
     pub notified: bool,
+    /// Why the batch ended before reaching every selected task.
+    pub stopped_reason: Option<String>,
 }
 
 /// Executes a bounded autonomous queue of eligible `Todo` tasks:
 /// - Selects prioritized eligible tasks deterministically (0 LLM tokens).
-/// - Runs each task in `Orchestrator` mode, verifies `.gate`, and retries at most `MAX_RETRIES_PER_TASK`.
+/// - Runs each task in `Orchestrator` mode and retries at most `MAX_RETRIES_PER_TASK`.
+/// - Verifies `.gate` only after a completed session; rate-limited or failed ones never close a task.
 /// - Escalates persistently failing tasks to `AwaitingDecision` instead of retrying forever.
 /// - Records telemetry + refreshes self-improvement proposals + sends an `ntfy` mobile alert.
 pub fn run_autonomous_batch(
@@ -68,16 +74,16 @@ pub fn run_autonomous_batch(
     let mut outcomes = Vec::new();
     let mut closed = 0usize;
     let mut blocked = 0usize;
+    let mut stopped_reason = None;
 
-    for (task_id, task_title) in selected_ids {
+    'batch: for (task_id, task_title) in selected_ids {
         let mut attempts = 0u8;
-        let mut final_session_id = String::new();
-        let mut final_verdict = GateVerdict::Failed;
+        let mut last_session: Option<(String, SessionStatus)> = None;
+        let mut final_verdict = None;
         let mut task_closed = false;
         let mut last_failure: Option<String> = None;
 
         while attempts < BatchPolicy::MAX_RETRIES_PER_TASK {
-            attempts += 1;
             let live_profiles = profiles_with_live_quotas(quota_repo, ctx.providers)?;
             let live_ctx = SessionUseCaseContext {
                 providers: &live_profiles,
@@ -89,7 +95,7 @@ pub fn run_autonomous_batch(
                 .find_by_id(&task_id)?
                 .ok_or_else(|| format!("task '{task_id}' disappeared during batch"))?;
 
-            let session = launch_task_session(
+            let launched = launch_task_session(
                 &live_ctx,
                 &LaunchTaskInput {
                     task_id: task_id.clone(),
@@ -99,7 +105,24 @@ pub fn run_autonomous_batch(
                     initial_message: None,
                     resume: false,
                 },
-            )?;
+            );
+            let session = match launched {
+                Ok(session) => session,
+                // A retry that cannot start keeps the outcome of the session that did run.
+                Err(error) => match last_failure.as_mut() {
+                    Some(reason) => {
+                        reason.push_str(&format!(" Retry could not launch: {error}"));
+                        break;
+                    }
+                    None if outcomes.is_empty() => return Err(error),
+                    None => {
+                        stopped_reason = Some(error);
+                        break 'batch;
+                    }
+                },
+            };
+            attempts += 1;
+            last_session = Some((session.id.clone(), session.status));
             record_launch_quota(
                 quota_repo,
                 ctx.providers,
@@ -107,6 +130,17 @@ pub fn run_autonomous_batch(
                 task.complexity(),
                 session.status == SessionStatus::RateLimited,
             )?;
+
+            if session.status != SessionStatus::Completed {
+                let cause = match session.status {
+                    SessionStatus::RateLimited => "rate limit hit",
+                    SessionStatus::Failed => "session failed",
+                    _ => "session did not finish",
+                };
+                final_verdict = None;
+                last_failure = Some(format!("{cause}: {}", session.output_summary));
+                continue;
+            }
 
             let verification = verify_and_complete_session(
                 ctx.projects,
@@ -117,8 +151,8 @@ pub fn run_autonomous_batch(
                 &session.id,
             )?;
 
-            final_session_id = session.id.clone();
-            final_verdict = verification.evaluation.verdict;
+            let verdict = verification.evaluation.verdict;
+            final_verdict = Some(verdict);
             task_closed = verification.task_closed;
 
             let failure_reason = if task_closed {
@@ -126,13 +160,15 @@ pub fn run_autonomous_batch(
             } else {
                 Some(verification.evaluation.tail_output.clone())
             };
-            last_failure = failure_reason.clone();
+            last_failure = failure_reason
+                .as_ref()
+                .map(|tail| format!("verification failed: {tail}"));
 
             record_session_telemetry(
                 telemetry_repo,
                 &session,
                 task.complexity(),
-                final_verdict,
+                verdict,
                 failure_reason,
             )?;
 
@@ -142,14 +178,15 @@ pub fn run_autonomous_batch(
             }
         }
 
+        let Some((session_id, session_status)) = last_session else {
+            continue;
+        };
         let blocked_reason = if task_closed {
             None
         } else {
             let reason = format!(
-                "Autonomous batch reached {attempts} failed gate attempts: {}",
-                last_failure
-                    .as_deref()
-                    .unwrap_or("gate returned non-zero exit code")
+                "Autonomous batch stopped after {attempts} unsuccessful attempt(s): {}",
+                last_failure.as_deref().unwrap_or("no result")
             );
             block_task(ctx.tasks, &task_id, &reason)?;
             blocked += 1;
@@ -159,7 +196,8 @@ pub fn run_autonomous_batch(
         outcomes.push(BatchTaskOutcome {
             task_id,
             task_title,
-            session_id: final_session_id,
+            session_id,
+            session_status,
             verdict: final_verdict,
             task_closed,
             attempts,
@@ -170,9 +208,12 @@ pub fn run_autonomous_batch(
     let attempted = outcomes.len();
     let notified = if attempted > 0 {
         let priority = if blocked > 0 { "high" } else { "default" };
-        let body = format!(
+        let mut body = format!(
             "Processed {attempted} task(s): {closed} closed green, {blocked} awaiting human decision."
         );
+        if let Some(reason) = &stopped_reason {
+            body.push_str(&format!(" Batch stopped early: {reason}"));
+        }
         notifier
             .notify("Kleiber Autonomous Batch", &body, priority)
             .unwrap_or(false)
@@ -186,6 +227,7 @@ pub fn run_autonomous_batch(
         blocked,
         outcomes,
         notified,
+        stopped_reason,
     })
 }
 
@@ -583,5 +625,201 @@ mod tests {
         )
         .unwrap_err();
         assert!(busy_err.contains("Orchestrator"));
+    }
+
+    /// Replays the listed session statuses, repeating the last one.
+    struct ScriptedRunner(Mutex<Vec<SessionStatus>>);
+    impl AgentRunner for ScriptedRunner {
+        fn provider_kind(&self) -> ProviderKind {
+            ProviderKind::AgyCli
+        }
+        fn build_command(&self, req: &SessionRequest) -> Result<AgentCommandSpec, String> {
+            FakeRunner.build_command(req)
+        }
+        fn launch_session(&self, _: &SessionRequest) -> Result<SessionOutcome, String> {
+            let mut script = self.0.lock().unwrap();
+            let status = if script.len() > 1 {
+                script.remove(0)
+            } else {
+                script[0]
+            };
+            Ok(SessionOutcome {
+                status,
+                exit_code: Some(i32::from(status != SessionStatus::Completed)),
+                tmux_session: None,
+                output_summary: "Agent stopped".into(),
+                raw_lines: vec![],
+            })
+        }
+    }
+
+    struct ScriptedResolver(ScriptedRunner);
+    impl RunnerResolver for ScriptedResolver {
+        fn resolve(&self, _: &ProviderKind) -> Result<&dyn AgentRunner, String> {
+            Ok(&self.0)
+        }
+    }
+
+    struct NoGate;
+    impl GateRunner for NoGate {
+        fn detect_gate_command(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn run_gate(&self, _: &str, _: &str) -> Result<GateEvaluation, String> {
+            Err("no gate should run".into())
+        }
+    }
+
+    struct BatchRun {
+        report: BatchRunReport,
+        tasks: FakeTasks,
+        sessions: FakeSessions,
+        telemetry: FakeTelemetry,
+    }
+
+    fn run_scripted(
+        script: &[SessionStatus],
+        profiles: &[ProviderProfile],
+        task_ids: &[&str],
+    ) -> BatchRun {
+        let projects = FakeProjects(vec![Project::new(
+            "p1",
+            "Kleiber",
+            "~/Projects/kleiber",
+            ProjectKind::GitRepository,
+            ProjectPhase::Prioritized,
+        )
+        .unwrap()]);
+        let tasks = FakeTasks(Mutex::new(
+            task_ids
+                .iter()
+                .map(|id| {
+                    Task::new(NewTaskInput {
+                        id: (*id).into(),
+                        project_id: "p1".into(),
+                        external_code: None,
+                        title: "Unchecked task".into(),
+                        description: String::new(),
+                        status: KanbanStatus::Todo,
+                        priority: TaskPriority::High,
+                        complexity: TaskComplexity::Standard,
+                        verification_command: None,
+                        depends_on: vec![],
+                        blocked_by: None,
+                    })
+                    .unwrap()
+                })
+                .collect(),
+        ));
+        let sessions = FakeSessions(Mutex::new(vec![]));
+        let telemetry = FakeTelemetry {
+            records: Mutex::new(vec![]),
+            proposals: Mutex::new(vec![]),
+        };
+        let resolver = ScriptedResolver(ScriptedRunner(Mutex::new(script.to_vec())));
+        let mcps = ZeroBloatMcpSelector::default_catalog();
+        let memory = FakeMemory(Mutex::new("# MEMORY.md\n".into()));
+        let ctx = SessionUseCaseContext {
+            projects: &projects,
+            tasks: &tasks,
+            memory: &memory,
+            sessions: &sessions,
+            logs: &FakeLogs,
+            runners: &resolver,
+            providers: profiles,
+            runtime_settings: &[],
+            mcp_catalog: &mcps,
+            rtk_enabled: true,
+            worktrees: None,
+            attachments: None,
+            permission_mode: Default::default(),
+        };
+        let report = run_autonomous_batch(
+            &ctx,
+            &FakeQuota(Mutex::new(HashMap::new())),
+            &NoGate,
+            &telemetry,
+            &FakeNotifier(Mutex::new(vec![])),
+            &BatchRunRequest {
+                project_id: None,
+                max_tasks: 5,
+            },
+        )
+        .unwrap();
+        BatchRun {
+            report,
+            tasks,
+            sessions,
+            telemetry,
+        }
+    }
+
+    fn status_of(tasks: &FakeTasks, id: &str) -> KanbanStatus {
+        tasks.find_by_id(id).unwrap().unwrap().status()
+    }
+
+    #[test]
+    fn unsuccessful_sessions_are_never_verified_and_escalate_with_their_outcome() {
+        for (status, label) in [
+            (SessionStatus::RateLimited, "rate limit"),
+            (SessionStatus::Failed, "session failed"),
+        ] {
+            let profiles = ProviderProfile::default_reference_profiles();
+            let run = run_scripted(&[status], &profiles, &["t1"]);
+            let outcome = &run.report.outcomes[0];
+
+            assert_eq!((run.report.closed, run.report.blocked), (0, 1));
+            assert!(!outcome.task_closed);
+            assert_eq!(outcome.attempts, BatchPolicy::MAX_RETRIES_PER_TASK);
+            assert_eq!(outcome.session_status, status);
+            assert_eq!(outcome.verdict, None);
+            assert!(outcome.blocked_reason.as_ref().unwrap().contains(label));
+            assert_eq!(status_of(&run.tasks, "t1"), KanbanStatus::AwaitingDecision);
+            assert!(run
+                .sessions
+                .list(None)
+                .unwrap()
+                .iter()
+                .all(|s| s.status == status));
+            assert!(run.telemetry.list_telemetry().unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn retries_after_an_unsuccessful_session_and_verifies_only_the_completed_one() {
+        let profiles = ProviderProfile::default_reference_profiles();
+        let run = run_scripted(
+            &[SessionStatus::RateLimited, SessionStatus::Completed],
+            &profiles,
+            &["t1"],
+        );
+        let outcome = &run.report.outcomes[0];
+
+        assert_eq!(outcome.attempts, 2);
+        assert_eq!(outcome.session_status, SessionStatus::Completed);
+        assert_eq!(outcome.verdict, Some(GateVerdict::NotConfigured));
+        assert_eq!(status_of(&run.tasks, "t1"), KanbanStatus::Done);
+        assert_eq!(run.telemetry.list_telemetry().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn keeps_the_rate_limit_outcome_when_no_provider_is_left_for_a_retry() {
+        let profiles: Vec<ProviderProfile> = ProviderProfile::default_reference_profiles()
+            .into_iter()
+            .filter(|p| p.kind == ProviderKind::AgyCli)
+            .take(1)
+            .collect();
+        let run = run_scripted(&[SessionStatus::RateLimited], &profiles, &["t1", "t2"]);
+        let outcome = &run.report.outcomes[0];
+
+        assert_eq!(run.report.attempted, 1);
+        assert!(run.report.stopped_reason.is_some());
+        assert_eq!(outcome.attempts, 1);
+        assert_eq!(outcome.session_status, SessionStatus::RateLimited);
+        let reason = outcome.blocked_reason.as_ref().unwrap();
+        assert!(reason.contains("rate limit"));
+        assert!(reason.contains("Retry could not launch"));
+        assert_eq!(status_of(&run.tasks, "t1"), KanbanStatus::AwaitingDecision);
+        assert_eq!(status_of(&run.tasks, "t2"), KanbanStatus::Todo);
     }
 }

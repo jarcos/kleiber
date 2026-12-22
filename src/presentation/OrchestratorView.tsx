@@ -8,7 +8,7 @@ import {
   type TelemetryOverview,
 } from "../domain/orchestrator";
 import type { Project } from "../domain/portfolio";
-import { gateVerdictLabel } from "../domain/session";
+import { gateVerdictLabel, sessionStatusLabel } from "../domain/session";
 
 interface OrchestratorViewProps {
   projects: Project[];
@@ -135,11 +135,20 @@ export function OrchestratorView({
                     <strong className="text-[var(--ink-primary)]">
                       {o.task_title}
                     </strong>{" "}
-                    — {gateVerdictLabel(o.verdict)} ({o.attempts} attempt
+                    —{" "}
+                    {o.verdict
+                      ? gateVerdictLabel(o.verdict)
+                      : sessionStatusLabel(o.session_status)}{" "}
+                    ({o.attempts} attempt
                     {o.attempts === 1 ? "" : "s"})
                   </li>
                 ))}
               </ul>
+              {lastBatch.stopped_reason && (
+                <p className="text-[var(--amber)]">
+                  Stopped early: {lastBatch.stopped_reason}
+                </p>
+              )}
             </div>
           )}
         </section>
