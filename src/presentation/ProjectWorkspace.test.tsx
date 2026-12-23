@@ -181,7 +181,7 @@ function baseProps() {
     onChangeInspectorTab: vi.fn(),
     onToggleInspectorOpen: vi.fn(),
     onSelectTask: vi.fn(),
-    onSendLeadMessage: vi.fn().mockResolvedValue(undefined),
+    onSendLeadMessage: vi.fn().mockResolvedValue(true),
     onFailoverLead: vi.fn().mockResolvedValue(undefined),
     onSaveLeadThread: vi.fn().mockResolvedValue(undefined),
     onPickLeadImages: vi.fn().mockResolvedValue(["/tmp/shot.png"]),

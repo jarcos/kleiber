@@ -7,22 +7,26 @@
 use serde::{Deserialize, Serialize};
 
 use crate::application::attachments::create_task_with_attachments;
-use crate::application::kanban::{create_task, move_task, read_project_memory};
+use crate::application::kanban::{create_task, read_project_memory};
 use crate::application::ports::{
-    AttachmentStore, Clock, LeadThreadStore, ManualSessionController, QuotaRepository, TriageRunner,
+    AttachmentStore, Clock, LeadThreadStore, ManualSessionController, QuotaRepository, TaskCloser,
+    TriageRunner,
 };
 use crate::application::quota::{
     profiles_with_live_quotas, record_launch_quota, set_provider_quota,
 };
 use crate::application::sessions::{launch_task_session, LaunchTaskInput, SessionUseCaseContext};
+use crate::application::worktrees::WorktreeRelease;
 use crate::domain::lead::{
-    parse_lead_output, LeadMessage, LeadMessageRole, LeadPromptBuilder, LeadThread,
+    parse_lead_output, parse_structured_lead_output, LeadMessage, LeadMessageRole,
+    LeadPromptBuilder, LeadThread,
 };
+use crate::domain::project::Project;
 use crate::domain::routing::{
     ModelEffort, ModelRecommendation, ProviderProfile, RoutingPolicy, TaskComplexity,
 };
 use crate::domain::session::{detect_rate_limit, SessionRecord, SessionStatus};
-use crate::domain::task::{KanbanStatus, NewTaskInput};
+use crate::domain::task::{KanbanStatus, NewTaskInput, Task};
 
 /// Dependencies for Project Lead use cases.
 pub struct LeadUseCaseContext<'a> {
@@ -33,6 +37,7 @@ pub struct LeadUseCaseContext<'a> {
     pub manual: &'a dyn ManualSessionController,
     pub attachments: &'a dyn AttachmentStore,
     pub clock: &'a dyn Clock,
+    pub closer: &'a dyn TaskCloser,
 }
 
 /// Request from the UI to send one message to a project's live Lead thread.
@@ -57,6 +62,12 @@ pub struct LeadTurnResponse {
     pub spawned_sessions: Vec<SessionRecord>,
     #[serde(default)]
     pub spawn_errors: Vec<String>,
+    /// Replies to subagents and task closures the Lead asked for that could not be carried out.
+    #[serde(default)]
+    pub action_errors: Vec<String>,
+    /// Worktrees released because the Lead closed their tasks.
+    #[serde(default)]
+    pub worktree_releases: Vec<WorktreeRelease>,
 }
 
 /// Result of explicitly failing over a project's Lead to another provider.
@@ -79,6 +90,30 @@ pub fn read_lead_thread(
         Some(raw) => Ok(LeadThread::from_markdown(project_id, &path, &raw)),
         None => Ok(LeadThread::empty(project_id, &path)),
     }
+}
+
+/// Applies `change` to the thread as it is on disk right now and returns the result.
+fn update_lead_thread(
+    store: &dyn LeadThreadStore,
+    project_id: &str,
+    mut change: impl FnMut(&mut LeadThread),
+) -> Result<LeadThread, String> {
+    let path = store.thread_path_for(project_id);
+    let mut updated = LeadThread::empty(project_id, &path);
+    store.update_thread(project_id, &mut |raw| {
+        if let Some(raw) = raw {
+            updated = LeadThread::from_markdown(project_id, &path, &raw);
+        }
+        change(&mut updated);
+        updated.raw_markdown.clone()
+    })?;
+    Ok(updated)
+}
+
+/// True when a CLI printed its usage limit instead of answering. A reply that follows the JSON
+/// contract is an answer, even when it talks about limits.
+fn is_rate_limited_reply(output: &str) -> bool {
+    parse_structured_lead_output(output).is_none() && detect_rate_limit(output)
 }
 
 /// Persists manual edits made by the operator to `lead-thread.md` and returns the parsed thread.
@@ -108,21 +143,41 @@ pub fn append_subagent_event(
     if clean.is_empty() {
         return read_lead_thread(store, project_id);
     }
-    let mut thread = read_lead_thread(store, project_id)?;
-    let msg_id = format!("sub-{task_id}-{now_unix}-{}", thread.messages.len());
-    thread.push_message(LeadMessage {
-        id: msg_id,
-        role: LeadMessageRole::SubagentEvent,
-        timestamp_unix: now_unix,
-        provider_name: provider_name.map(str::to_string),
-        model: model.map(str::to_string),
-        text: clean.to_string(),
+    update_lead_thread(store, project_id, |thread| {
+        thread.push_message(LeadMessage {
+            id: format!("sub-{task_id}-{now_unix}-{}", thread.messages.len()),
+            role: LeadMessageRole::SubagentEvent,
+            timestamp_unix: now_unix,
+            provider_name: provider_name.map(str::to_string),
+            model: model.map(str::to_string),
+            text: clean.to_string(),
+            spawned_task_ids: Vec::new(),
+            task_id: Some(task_id.to_string()),
+            session_id: session_id.map(str::to_string),
+        });
+    })
+}
+
+/// Builds a plain message with no task or session attached.
+fn message(
+    id_prefix: &str,
+    role: LeadMessageRole,
+    now: u64,
+    position: usize,
+    author: Option<&ModelRecommendation>,
+    text: &str,
+) -> LeadMessage {
+    LeadMessage {
+        id: format!("{id_prefix}-{now}-{position}"),
+        role,
+        timestamp_unix: now,
+        provider_name: author.map(|r| r.provider_name.clone()),
+        model: author.map(|r| r.model.clone()),
+        text: text.to_string(),
         spawned_task_ids: Vec::new(),
-        task_id: Some(task_id.to_string()),
-        session_id: session_id.map(str::to_string),
-    });
-    store.write_thread(project_id, &thread.raw_markdown)?;
-    Ok(thread)
+        task_id: None,
+        session_id: None,
+    }
 }
 
 fn select_lead_provider(
@@ -191,7 +246,7 @@ pub fn failover_lead(
         .find_by_id(project_id)?
         .ok_or_else(|| format!("project '{project_id}' does not exist"))?;
 
-    let mut thread = read_lead_thread(ctx.lead_store, project_id)?;
+    let thread = read_lead_thread(ctx.lead_store, project_id)?;
     let profiles = profiles_with_live_quotas(ctx.quotas, ctx.session.providers)?;
     let previous_id = thread.active_provider_id.clone();
     let previous_name = previous_id.as_deref().and_then(|id| {
@@ -217,20 +272,18 @@ pub fn failover_lead(
             rec.provider_name, rec.model
         ),
     };
-    thread.set_active_provider(Some(rec.provider_id.clone()));
-    thread.push_message(LeadMessage {
-        id: format!("sys-failover-{now}-{}", thread.messages.len()),
-        role: LeadMessageRole::System,
-        timestamp_unix: now,
-        provider_name: Some(rec.provider_name.clone()),
-        model: Some(rec.model.clone()),
-        text: notice,
-        spawned_task_ids: Vec::new(),
-        task_id: None,
-        session_id: None,
-    });
-    ctx.lead_store
-        .write_thread(project_id, &thread.raw_markdown)?;
+    let thread = update_lead_thread(ctx.lead_store, project_id, |thread| {
+        thread.set_active_provider(Some(rec.provider_id.clone()));
+        let position = thread.messages.len();
+        thread.push_message(message(
+            "sys-failover",
+            LeadMessageRole::System,
+            now,
+            position,
+            Some(&rec),
+            &notice,
+        ));
+    })?;
 
     Ok(LeadFailoverResult {
         thread,
@@ -264,7 +317,7 @@ pub fn send_lead_message(
     let has_agents = ctx.session.memory.has_agents_md(project.relative_path());
     let tasks = ctx.session.tasks.list_by_project(project.id())?;
     let sessions = ctx.session.sessions.list(Some(project.id()))?;
-    let mut thread = read_lead_thread(ctx.lead_store, project.id())?;
+    let thread = read_lead_thread(ctx.lead_store, project.id())?;
 
     let now = ctx.clock.now_unix();
     let prompt = LeadPromptBuilder::build(
@@ -278,18 +331,46 @@ pub fn send_lead_message(
         &request.attachment_paths,
     );
 
-    thread.push_message(LeadMessage {
-        id: format!("usr-{now}-{}", thread.messages.len()),
-        role: LeadMessageRole::User,
-        timestamp_unix: now,
-        provider_name: None,
-        model: None,
-        text: clean_msg.to_string(),
-        spawned_task_ids: Vec::new(),
-        task_id: None,
-        session_id: None,
-    });
+    // Saved before the provider runs: a failed turn must not lose what the operator wrote.
+    update_lead_thread(ctx.lead_store, project.id(), |thread| {
+        let position = thread.messages.len();
+        thread.push_message(message(
+            "usr",
+            LeadMessageRole::User,
+            now,
+            position,
+            None,
+            clean_msg,
+        ));
+    })?;
 
+    let result = run_lead_turn(ctx, request, &project, &tasks, &thread, &prompt, now);
+    if let Err(err) = &result {
+        update_lead_thread(ctx.lead_store, project.id(), |thread| {
+            let position = thread.messages.len();
+            thread.push_message(message(
+                "sys-error",
+                LeadMessageRole::System,
+                now,
+                position,
+                None,
+                &format!("Project Lead turn failed: {err}"),
+            ));
+        })?;
+    }
+    result
+}
+
+/// Provider call plus everything the Lead asked for in its reply.
+fn run_lead_turn(
+    ctx: &LeadUseCaseContext<'_>,
+    request: &LeadMessageRequest,
+    project: &Project,
+    tasks: &[Task],
+    thread: &LeadThread,
+    prompt: &str,
+    now: u64,
+) -> Result<LeadTurnResponse, String> {
     let live_profiles = profiles_with_live_quotas(ctx.quotas, ctx.session.providers)?;
     let preferred = request
         .provider_override
@@ -309,12 +390,12 @@ pub fn send_lead_message(
             recommendation,
             rt.and_then(|r| r.binary.as_deref()),
             rt.and_then(|r| r.config_dir.as_deref()),
-            &prompt,
+            prompt,
         )
     };
 
     let raw_output = match invoke(&rec) {
-        Ok(out) if !detect_rate_limit(&out) => {
+        Ok(out) if !is_rate_limited_reply(&out) => {
             let _ = record_launch_quota(
                 ctx.quotas,
                 ctx.session.providers,
@@ -376,20 +457,6 @@ pub fn send_lead_message(
         Err(err) => return Err(err),
     };
 
-    if let Some(notice) = &failover_notice {
-        thread.push_message(LeadMessage {
-            id: format!("sys-fo-{now}-{}", thread.messages.len()),
-            role: LeadMessageRole::System,
-            timestamp_unix: now,
-            provider_name: Some(rec.provider_name.clone()),
-            model: Some(rec.model.clone()),
-            text: notice.clone(),
-            spawned_task_ids: Vec::new(),
-            task_id: None,
-            session_id: None,
-        });
-    }
-
     let parsed = parse_lead_output(&raw_output);
     let mut spawned_task_ids = Vec::new();
     let mut spawned_sessions = Vec::new();
@@ -409,7 +476,7 @@ pub fn send_lead_message(
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            if ctx.session.tasks.find_by_id(existing_id)?.is_some() {
+            if tasks.iter().any(|t| t.id() == existing_id) {
                 existing_id.to_string()
             } else {
                 format!("{}-lead-{now}-{idx}", project.id())
@@ -480,47 +547,73 @@ pub fn send_lead_message(
     }
 
     // Forward any inline subagent replies straight into their live tmux terminals.
+    let mut action_errors = Vec::new();
     if !parsed.reply_to_subagents.is_empty() {
         let current_sessions = ctx.session.sessions.list(Some(project.id()))?;
         for sub_reply in &parsed.reply_to_subagents {
-            if let Some(live) = current_sessions.iter().find(|s| {
-                s.task_id == sub_reply.task_id
-                    && s.status == SessionStatus::Running
-                    && s.tmux_session.is_some()
-            }) {
-                if let Some(tmux) = live.tmux_session.as_deref() {
-                    let _ = ctx.manual.send_input(tmux, sub_reply.message.trim());
-                }
+            let live = current_sessions
+                .iter()
+                .filter(|s| s.task_id == sub_reply.task_id && s.status == SessionStatus::Running)
+                .find_map(|s| s.tmux_session.as_deref());
+            let sent = match live {
+                Some(tmux) => ctx.manual.send_input(tmux, sub_reply.message.trim()),
+                None => Err("it has no live terminal".to_string()),
+            };
+            if let Err(err) = sent {
+                action_errors.push(format!("Could not reply to {}: {err}", sub_reply.task_id));
             }
         }
     }
 
+    let mut worktree_releases = Vec::new();
     for done_id in &parsed.mark_done_task_ids {
-        let _ = move_task(ctx.session.tasks, done_id, KanbanStatus::Done);
+        let in_project =
+            tasks.iter().any(|t| t.id() == done_id) || spawned_task_ids.contains(done_id);
+        let closed = if in_project {
+            ctx.closer.close_task(done_id)
+        } else {
+            Err("it is not a task of this project".to_string())
+        };
+        match closed {
+            Ok(released) => worktree_releases.extend(released),
+            Err(err) => action_errors.push(format!("Could not close {done_id}: {err}")),
+        }
     }
 
-    thread.set_active_provider(Some(rec.provider_id.clone()));
-    if let Some(summary) = parsed
+    let summary = parsed
         .summary_update
         .as_deref()
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        thread.set_summary(summary);
-    }
-    thread.push_message(LeadMessage {
-        id: format!("lead-{now}-{}", thread.messages.len()),
-        role: LeadMessageRole::Lead,
-        timestamp_unix: now,
-        provider_name: Some(rec.provider_name.clone()),
-        model: Some(rec.model.clone()),
-        text: parsed.reply,
-        spawned_task_ids,
-        task_id: None,
-        session_id: None,
-    });
-    ctx.lead_store
-        .write_thread(project.id(), &thread.raw_markdown)?;
+        .filter(|s| !s.is_empty());
+    let thread = update_lead_thread(ctx.lead_store, project.id(), |thread| {
+        if let Some(notice) = &failover_notice {
+            let position = thread.messages.len();
+            thread.push_message(message(
+                "sys-fo",
+                LeadMessageRole::System,
+                now,
+                position,
+                Some(&rec),
+                notice,
+            ));
+        }
+        thread.set_active_provider(Some(rec.provider_id.clone()));
+        if let Some(summary) = summary {
+            thread.set_summary(summary);
+        }
+        let position = thread.messages.len();
+        thread.push_message(LeadMessage {
+            spawned_task_ids: spawned_task_ids.clone(),
+            ..message(
+                "lead",
+                LeadMessageRole::Lead,
+                now,
+                position,
+                Some(&rec),
+                &parsed.reply,
+            )
+        });
+    })?;
 
     Ok(LeadTurnResponse {
         thread,
@@ -530,6 +623,8 @@ pub fn send_lead_message(
         failover_notice,
         spawned_sessions,
         spawn_errors,
+        action_errors,
+        worktree_releases,
     })
 }
 
@@ -548,7 +643,6 @@ mod tests {
     use crate::domain::quota::QuotaState;
     use crate::domain::routing::ProviderKind;
     use crate::domain::session::SessionLogEntry;
-    use crate::domain::task::Task;
 
     struct FakeProjects(Vec<Project>);
     impl ProjectRepository for FakeProjects {
@@ -755,6 +849,16 @@ mod tests {
                 .insert(project_id.to_string(), markdown.to_string());
             Ok(self.thread_path_for(project_id))
         }
+        fn update_thread(
+            &self,
+            project_id: &str,
+            update: &mut dyn FnMut(Option<String>) -> String,
+        ) -> Result<(), String> {
+            let mut threads = self.0.lock().unwrap();
+            let next = update(threads.get(project_id).cloned());
+            threads.insert(project_id.to_string(), next);
+            Ok(())
+        }
     }
 
     #[derive(Default)]
@@ -811,6 +915,211 @@ mod tests {
         }
     }
 
+    #[derive(Default)]
+    struct FakeCloser(Mutex<Vec<String>>);
+    impl TaskCloser for FakeCloser {
+        fn close_task(&self, task_id: &str) -> Result<Vec<WorktreeRelease>, String> {
+            if task_id == "t-blocked" {
+                return Err("unfinished dependencies".into());
+            }
+            self.0.lock().unwrap().push(task_id.to_string());
+            Ok(vec![])
+        }
+    }
+
+    /// Everything a Lead turn needs around one scripted provider.
+    struct World {
+        projects: FakeProjects,
+        tasks: FakeTasks,
+        sessions: FakeSessions,
+        quotas: FakeQuotas,
+        resolver: FakeResolver,
+        providers: Vec<ProviderProfile>,
+        lead_store: FakeLeadStore,
+        manual: FakeManual,
+        closer: FakeCloser,
+        clock: FakeClock,
+    }
+
+    impl World {
+        fn new() -> Self {
+            Self {
+                projects: FakeProjects(vec![Project::new(
+                    "p1",
+                    "PaceLoad",
+                    "~/Projects/paceload",
+                    ProjectKind::GitRepository,
+                    ProjectPhase::Prioritized,
+                )
+                .unwrap()]),
+                tasks: FakeTasks::default(),
+                sessions: FakeSessions::default(),
+                quotas: FakeQuotas::default(),
+                resolver: FakeResolver(FakeRunner),
+                providers: ProviderProfile::default_reference_profiles(),
+                lead_store: FakeLeadStore::default(),
+                manual: FakeManual::default(),
+                closer: FakeCloser::default(),
+                clock: FakeClock(Mutex::new(1000)),
+            }
+        }
+
+        fn add_task(&self, id: &str, project_id: &str) {
+            let task = Task::new(NewTaskInput {
+                id: id.into(),
+                project_id: project_id.into(),
+                external_code: None,
+                title: format!("Task {id}"),
+                description: String::new(),
+                status: KanbanStatus::Todo,
+                priority: crate::domain::task::TaskPriority::Medium,
+                complexity: TaskComplexity::Standard,
+                verification_command: None,
+                depends_on: vec![],
+                blocked_by: None,
+            })
+            .unwrap();
+            self.tasks.save(&task).unwrap();
+        }
+
+        fn send(&self, runner: &dyn TriageRunner, text: &str) -> Result<LeadTurnResponse, String> {
+            let ctx = LeadUseCaseContext {
+                session: SessionUseCaseContext {
+                    projects: &self.projects,
+                    tasks: &self.tasks,
+                    memory: &FakeMemory,
+                    sessions: &self.sessions,
+                    logs: &FakeLogs,
+                    runners: &self.resolver,
+                    providers: &self.providers,
+                    runtime_settings: &[],
+                    mcp_catalog: &[],
+                    rtk_enabled: false,
+                    worktrees: None,
+                    attachments: None,
+                    permission_mode: Default::default(),
+                },
+                quotas: &self.quotas,
+                triage_runner: runner,
+                lead_store: &self.lead_store,
+                manual: &self.manual,
+                attachments: &FakeAttachments,
+                clock: &self.clock,
+                closer: &self.closer,
+            };
+            send_lead_message(
+                &ctx,
+                &LeadMessageRequest {
+                    project_id: "p1".into(),
+                    message: text.into(),
+                    provider_override: None,
+                    attachment_paths: vec![],
+                },
+            )
+        }
+
+        fn stored(&self) -> Vec<(LeadMessageRole, String)> {
+            read_lead_thread(&self.lead_store, "p1")
+                .unwrap()
+                .messages
+                .into_iter()
+                .map(|m| (m.role, m.text))
+                .collect()
+        }
+    }
+
+    #[test]
+    fn a_failed_turn_keeps_the_operator_message_and_records_why() {
+        let world = World::new();
+        let runner = FakeTriageRunner::new(vec![Err("claude: not found".into())]);
+        assert!(world.send(&runner, "Long request").is_err());
+        assert_eq!(
+            world.stored(),
+            vec![
+                (LeadMessageRole::User, "Long request".to_string()),
+                (
+                    LeadMessageRole::System,
+                    "Project Lead turn failed: claude: not found".to_string()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn events_reported_while_the_lead_thinks_stay_in_the_thread() {
+        struct Reporting<'a>(&'a FakeLeadStore);
+        impl TriageRunner for Reporting<'_> {
+            fn supports(&self, _: &ProviderKind) -> bool {
+                true
+            }
+            fn run_scoping_prompt(
+                &self,
+                _: &str,
+                _: &ModelRecommendation,
+                _: Option<&str>,
+                _: Option<&str>,
+                _: &str,
+            ) -> Result<String, String> {
+                append_subagent_event(self.0, "p1", "t9", None, None, None, "Gate passed", 5)?;
+                Ok(r#"{"reply":"ok"}"#.into())
+            }
+        }
+        let world = World::new();
+        let response = world
+            .send(&Reporting(&world.lead_store), "status?")
+            .unwrap();
+        let texts: Vec<&str> = response
+            .thread
+            .messages
+            .iter()
+            .map(|m| m.text.as_str())
+            .collect();
+        assert_eq!(texts, ["status?", "Gate passed", "ok"]);
+        assert_eq!(world.stored().len(), 3);
+    }
+
+    #[test]
+    fn a_structured_reply_that_mentions_limits_is_not_a_rate_limit() {
+        let world = World::new();
+        let runner = FakeTriageRunner::new(vec![Ok(
+            r#"{"reply":"I will fix the usage limit label","spawn_tasks":[{"title":"Fix it"}]}"#
+                .into(),
+        )]);
+        let response = world.send(&runner, "fix the label").unwrap();
+        assert_eq!(response.failover_notice, None);
+        assert_eq!(response.spawned_sessions.len(), 1);
+        assert_eq!(runner.called_providers.lock().unwrap().len(), 1);
+
+        let limited = FakeTriageRunner::new(vec![
+            Ok("You've hit your usage limit".into()),
+            Ok(r#"{"reply":"second provider"}"#.into()),
+        ]);
+        let response = world.send(&limited, "again").unwrap();
+        assert!(response.failover_notice.is_some());
+    }
+
+    #[test]
+    fn closes_tasks_through_the_full_cleanup_and_reports_what_it_could_not_do() {
+        let world = World::new();
+        world.add_task("t-ok", "p1");
+        world.add_task("t-blocked", "p1");
+        world.add_task("t-other", "p2");
+        let runner = FakeTriageRunner::new(vec![Ok(r#"{"reply":"closing",
+            "reply_to_subagents":[{"task_id":"t-ok","message":"stop"}],
+            "mark_done_task_ids":["t-ok","t-blocked","t-other"]}"#
+            .into())]);
+        let response = world.send(&runner, "close them").unwrap();
+        assert_eq!(*world.closer.0.lock().unwrap(), ["t-ok"]);
+        assert_eq!(
+            response.action_errors,
+            [
+                "Could not reply to t-ok: it has no live terminal",
+                "Could not close t-blocked: unfinished dependencies",
+                "Could not close t-other: it is not a task of this project",
+            ]
+        );
+    }
+
     #[test]
     fn lead_launches_subagents_directly_handles_rate_limit_failover_and_records_subagent_events() {
         let projects = FakeProjects(vec![Project::new(
@@ -861,6 +1170,7 @@ mod tests {
             manual: &manual,
             attachments: &attachments,
             clock: &clock,
+            closer: &FakeCloser::default(),
         };
 
         let response = send_lead_message(

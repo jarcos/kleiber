@@ -45,7 +45,7 @@ use crate::application::ports::{
     AttachmentStore, ClipboardWriter, ConventionsStore, DirectoryPicker, GateRunner,
     GitHostIdentity, ImagePicker, LeadThreadStore, ManualSessionController, MemoryStore, Notifier,
     ProviderReadinessProbe, QuotaProbe, RunnerResolver, SessionLivenessProbe, SessionLogStore,
-    SessionRepository, SkillSyncStore, SystemClock, SystemFontCatalog, TaskImporter,
+    SessionRepository, SkillSyncStore, SystemClock, SystemFontCatalog, TaskCloser, TaskImporter,
     TaskRepository, TriageRunner, WorkspaceInspector, WorkspaceProvisioner, WorktreeManager,
 };
 use crate::application::quota::{
@@ -923,6 +923,14 @@ impl AppState {
                 kill_tmux_session(&SystemProcessExecutor, tmux_session)
             }
         }
+        struct LeadTaskCloser<'a>(&'a AppState);
+        impl TaskCloser for LeadTaskCloser<'_> {
+            fn close_task(&self, task_id: &str) -> Result<Vec<WorktreeRelease>, String> {
+                self.0
+                    .move_task_with_cleanup(task_id, KanbanStatus::Done)
+                    .map(|outcome| outcome.worktree_releases)
+            }
+        }
         let cfg = self.current_config();
         let manual = LeadManualBridge {
             liveness: self.liveness.as_ref(),
@@ -936,6 +944,7 @@ impl AppState {
             manual: &manual,
             attachments: self.attachments.as_ref(),
             clock: &SystemClock,
+            closer: &LeadTaskCloser(self),
         };
         run(&ctx)
     }

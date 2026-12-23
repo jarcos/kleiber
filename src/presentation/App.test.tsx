@@ -857,6 +857,8 @@ function createInMemorySystem(
       failover_notice: null,
       spawned_sessions: [],
       spawn_errors: [],
+      action_errors: [],
+      worktree_releases: [],
     })),
     failoverLead: vi.fn().mockImplementation(async (projectId: string) => ({
       thread: {
@@ -976,6 +978,93 @@ describe("Kleiber 3-Pane Conductor App", () => {
     expect(
       screen.getByText(/Choose weak ref or teardown/),
     ).toBeInTheDocument();
+  });
+
+  it("opens the Done task that was clicked, not another active one", async () => {
+    const system = createInMemorySystem();
+    const user = userEvent.setup();
+    render(<App system={system} />);
+
+    await screen.findByRole("textbox", { name: "Message Project Lead" });
+    await user.click(screen.getByRole("button", { name: /^Done \(/ }));
+    await user.click(
+      await screen.findByRole("button", { name: /Ship telemetry metrics/ }),
+    );
+    const inspector = screen.getByRole("complementary", {
+      name: "Project Inspector",
+    });
+    expect(
+      await within(inspector).findByText("Ship telemetry metrics"),
+    ).toBeInTheDocument();
+    expect(
+      within(inspector).queryByText("Fix audio session memory leak"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("gives the message back and reloads the thread when a Lead turn fails", async () => {
+    const system = createInMemorySystem();
+    vi.mocked(system.sendLeadMessage).mockRejectedValueOnce(
+      new Error("claude: not found"),
+    );
+    const user = userEvent.setup();
+    render(<App system={system} />);
+
+    const composer = await screen.findByRole("textbox", {
+      name: "Message Project Lead",
+    });
+    await waitFor(() => expect(system.readLeadThread).toHaveBeenCalledTimes(1));
+    await user.type(composer, "Long request");
+    await user.click(screen.getByRole("button", { name: "Send ↵" }));
+
+    expect(await screen.findByText(/claude: not found/)).toBeInTheDocument();
+    expect(
+      screen.getByRole("textbox", { name: "Message Project Lead" }),
+    ).toHaveValue("Long request");
+    expect(system.readLeadThread).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps each project's Lead conversation to itself while a reply is pending", async () => {
+    const system = createInMemorySystem();
+    const answer = vi.mocked(system.sendLeadMessage).getMockImplementation()!;
+    let release: () => void = () => {};
+    vi.mocked(system.sendLeadMessage).mockImplementationOnce(
+      async (request) => {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return {
+          ...(await answer(request)),
+          action_errors: ["Could not close t9: unfinished dependencies"],
+        };
+      },
+    );
+    const user = userEvent.setup();
+    render(<App system={system} />);
+
+    await user.type(
+      await screen.findByRole("textbox", { name: "Message Project Lead" }),
+      "Slow question",
+    );
+    await user.click(screen.getByRole("button", { name: "Send ↵" }));
+    await user.click(screen.getByRole("button", { name: /parked workspaces/ }));
+    await user.click(screen.getByRole("button", { name: /UOC Studies/ }));
+    await screen.findByRole("heading", { level: 1, name: "UOC Studies" });
+    await user.type(
+      screen.getByRole("textbox", { name: "Message Project Lead" }),
+      "Other draft",
+    );
+    expect(screen.getByRole("button", { name: "Send ↵" })).toBeEnabled();
+
+    await act(async () => release());
+    expect(
+      await screen.findByText(/Could not close t9: unfinished dependencies/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("textbox", { name: "Message Project Lead" }),
+    ).toHaveValue("Other draft");
+    expect(
+      screen.queryByText(/Spawned subagent terminal in isolated worktree/),
+    ).not.toBeInTheDocument();
   });
 
   it("resolves decisions, launches Conductor tmux, guides via composer, verifies .gate, and runs failover", async () => {

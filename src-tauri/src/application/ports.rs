@@ -1,3 +1,4 @@
+use crate::application::worktrees::WorktreeRelease;
 use crate::domain::appearance::FontFamily;
 use crate::domain::gate::GateEvaluation;
 use crate::domain::god_mode::InputRequest;
@@ -417,4 +418,16 @@ pub trait LeadThreadStore: Send + Sync {
     fn thread_path_for(&self, project_id: &str) -> String;
     fn read_thread(&self, project_id: &str) -> Result<Option<String>, String>;
     fn write_thread(&self, project_id: &str, markdown: &str) -> Result<String, String>;
+    /// Rewrites the thread from its current content as one step, so concurrent writers
+    /// (a Lead turn, a gate result, a closed task) never drop each other's messages.
+    fn update_thread(
+        &self,
+        project_id: &str,
+        update: &mut dyn FnMut(Option<String>) -> String,
+    ) -> Result<(), String>;
+}
+
+/// Closes a task the same way "Mark Done" does: live terminals, worktrees and open questions.
+pub trait TaskCloser {
+    fn close_task(&self, task_id: &str) -> Result<Vec<WorktreeRelease>, String>;
 }

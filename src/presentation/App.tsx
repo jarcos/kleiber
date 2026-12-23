@@ -141,7 +141,8 @@ export function App({ system }: AppProps) {
   const [leadThread, setLeadThread] = useState<LeadThread | null>(null);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("tasks");
   const [inspectorOpen, setInspectorOpen] = useState(true);
-  const [sendingLead, setSendingLead] = useState(false);
+  /** Projects whose Lead is currently working on a reply. */
+  const [sendingLeadFor, setSendingLeadFor] = useState<string[]>([]);
   const [failingOverLead, setFailingOverLead] = useState(false);
 
   const [notice, setNotice] = useState<string | null>(null);
@@ -413,10 +414,14 @@ export function App({ system }: AppProps) {
     [doneTasks, projects, sessions, openInputRequests],
   );
 
+  // The project inspector lists Active and Done side by side, so either can be selected there.
+  // Only the Ready Queue list is limited to its current tab.
   const visibleRows = listTab === "now" ? nowRows : doneRows;
+  const selectableRows =
+    scope.kind === "project" ? [...nowRows, ...doneRows] : visibleRows;
   const activeRow =
-    visibleRows.find((r) => r.task.id === activeTaskId) ??
-    visibleRows[0] ??
+    selectableRows.find((r) => r.task.id === activeTaskId) ??
+    (scope.kind === "project" ? nowRows : visibleRows)[0] ??
     null;
   const selectedTaskId = activeRow?.task.id ?? null;
   const latestSessionId = activeRow?.latestSession?.id ?? null;
@@ -1006,12 +1011,21 @@ export function App({ system }: AppProps) {
   const activeProjectId =
     scope.kind === "project" ? scope.projectId : null;
 
+  const activeProjectIdRef = useRef(activeProjectId);
+  activeProjectIdRef.current = activeProjectId;
+
+  /** Shows `thread` unless the operator has moved on to another project meanwhile. */
+  const showLeadThread = useCallback((thread: LeadThread) => {
+    if (activeProjectIdRef.current === thread.project_id) setLeadThread(thread);
+  }, []);
+
   const reloadLeadContext = useCallback(
     async (projectId: string) => {
       const [thread, mem] = await Promise.all([
         system.readLeadThread(projectId).catch(() => null),
         system.readMemory(projectId).catch(() => null),
       ]);
+      if (activeProjectIdRef.current !== projectId) return;
       setLeadThread(thread);
       if (mem) setMemory(mem);
     },
@@ -1027,36 +1041,42 @@ export function App({ system }: AppProps) {
     message: string,
     leadProviderOverride?: string | null,
     attachmentPaths: string[] = [],
-  ) {
-    if (!activeProjectId) return;
-    setSendingLead(true);
+  ): Promise<boolean> {
+    if (!activeProjectId) return false;
+    const projectId = activeProjectId;
+    setSendingLeadFor((prev) => [...prev, projectId]);
     setError(null);
     try {
       const response = await system.sendLeadMessage({
-        project_id: activeProjectId,
+        project_id: projectId,
         message,
         provider_override: leadProviderOverride ?? null,
         attachment_paths: attachmentPaths,
       });
-      setLeadThread(response.thread);
+      showLeadThread(response.thread);
+      showWorktreeReleases(response.worktree_releases);
       await reloadAll();
       await reloadGodMode();
       if (response.spawned_sessions.length > 0) {
         const first = response.spawned_sessions[0]!;
-        setActiveTaskId(first.task_id);
+        if (activeProjectIdRef.current === projectId) {
+          setActiveTaskId(first.task_id);
+        }
         setNotice(
           `Project Lead spawned ${response.spawned_sessions.length} isolated subagent terminal(s).`,
         );
       } else if (response.failover_notice) {
         setNotice(response.failover_notice);
       }
-      if (response.spawn_errors.length > 0) {
-        setError(response.spawn_errors.join(" · "));
-      }
+      const problems = [...response.spawn_errors, ...response.action_errors];
+      if (problems.length > 0) setError(problems.join(" · "));
+      return true;
     } catch (err: unknown) {
       setError(extractErrorMessage(err, "Project Lead turn failed"));
+      await reloadLeadContext(projectId);
+      return false;
     } finally {
-      setSendingLead(false);
+      setSendingLeadFor((prev) => prev.filter((id) => id !== projectId));
     }
   }
 
@@ -1069,7 +1089,7 @@ export function App({ system }: AppProps) {
         activeProjectId,
         targetProviderId ?? null,
       );
-      setLeadThread(result.thread);
+      showLeadThread(result.thread);
       setNotice(
         `Project Lead switched to ${result.provider_name} (${result.model}) using local Markdown memory.`,
       );
@@ -1084,7 +1104,7 @@ export function App({ system }: AppProps) {
     if (!activeProjectId) return;
     await runAction(async () => {
       const saved = await system.saveLeadThread(activeProjectId, markdown);
-      setLeadThread(saved);
+      showLeadThread(saved);
       setNotice("lead-thread.md saved.");
     });
   }
@@ -1102,7 +1122,7 @@ export function App({ system }: AppProps) {
         sessionId,
         message,
       );
-      setLeadThread(updated);
+      showLeadThread(updated);
       setNotice("Subagent update posted to the Project Lead thread.");
     });
   }
@@ -1348,7 +1368,7 @@ export function App({ system }: AppProps) {
 
   function selectLiveTab(tab: LiveSessionTab) {
     const targetTask = tasks.find((t) => t.id === tab.taskId);
-    const inCurrentScope = visibleRows.some((r) => r.task.id === tab.taskId);
+    const inCurrentScope = selectableRows.some((r) => r.task.id === tab.taskId);
     if (!inCurrentScope) {
       setScope({ kind: "project", projectId: tab.projectId });
     }
@@ -1591,7 +1611,7 @@ export function App({ system }: AppProps) {
             godMode={buildGodModeIndicator(godMode?.snapshot ?? null)}
             inspectorTab={inspectorTab}
             inspectorOpen={inspectorOpen}
-            sendingLead={sendingLead}
+            sendingLead={sendingLeadFor.includes(currentProject.id)}
             failingOverLead={failingOverLead}
             launchPlan={launchPlan}
             preferredTerminal={settings?.preferredTerminal ?? "auto"}

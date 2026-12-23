@@ -1,6 +1,6 @@
 import type { InputRequest } from "./godMode";
 import type { Task } from "./portfolio";
-import type { SessionRecord } from "./session";
+import type { SessionRecord, WorktreeRelease } from "./session";
 
 export type LeadMessageRole = "user" | "lead" | "subagent_event" | "system";
 
@@ -40,6 +40,9 @@ export interface LeadTurnResponse {
   failover_notice: string | null;
   spawned_sessions: SessionRecord[];
   spawn_errors: string[];
+  /** Subagent replies and task closures the Lead asked for that failed. */
+  action_errors: string[];
+  worktree_releases: WorktreeRelease[];
 }
 
 export interface LeadFailoverResult {

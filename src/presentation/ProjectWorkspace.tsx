@@ -71,7 +71,7 @@ interface ProjectWorkspaceProps {
     message: string,
     providerOverride?: string | null,
     attachmentPaths?: string[],
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   onFailoverLead: (targetProviderId?: string | null) => Promise<void>;
   onSaveLeadThread: (markdown: string) => Promise<void>;
   onPickLeadImages: () => Promise<string[]>;
@@ -117,6 +117,15 @@ interface ProjectWorkspaceProps {
   onRemoveAttachment: (taskId: string, storedPath: string) => Promise<void>;
   onDeleteTask: (taskId: string) => Promise<void>;
 }
+
+/** What the operator is preparing for one project's Lead. */
+interface LeadDraft {
+  text: string;
+  provider: string;
+  attachments: string[];
+}
+
+const EMPTY_LEAD_DRAFT: LeadDraft = { text: "", provider: "", attachments: [] };
 
 const MINI_BTN =
   "inline-flex h-[26px] items-center gap-1 rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2.5 text-ui-11 font-medium text-[var(--ink-secondary)] transition hover:border-[var(--border-hover)] hover:text-[var(--ink-primary)] disabled:opacity-40";
@@ -348,9 +357,17 @@ export function ProjectWorkspace({
   onRemoveAttachment,
   onDeleteTask,
 }: ProjectWorkspaceProps) {
-  const [leadInput, setLeadInput] = useState("");
-  const [leadProviderOverride, setLeadProviderOverride] = useState("");
-  const [leadAttachments, setLeadAttachments] = useState<string[]>([]);
+  const [leadDrafts, setLeadDrafts] = useState<Record<string, LeadDraft>>({});
+  const {
+    text: leadInput,
+    provider: leadProviderOverride,
+    attachments: leadAttachments,
+  } = leadDrafts[project.id] ?? EMPTY_LEAD_DRAFT;
+  const updateLeadDraft = (change: (draft: LeadDraft) => Partial<LeadDraft>) =>
+    setLeadDrafts((prev) => {
+      const draft = prev[project.id] ?? EMPTY_LEAD_DRAFT;
+      return { ...prev, [project.id]: { ...draft, ...change(draft) } };
+    });
   const [memoryDraft, setMemoryDraft] = useState(memory?.content ?? "");
   const [threadDraft, setThreadDraft] = useState(leadThread?.raw_markdown ?? "");
   const [taskSubTab, setTaskSubTab] = useState<"active" | "done">("active");
@@ -409,16 +426,25 @@ export function ProjectWorkspace({
     e.preventDefault();
     const text = leadInput.trim();
     if (!text || sendingLead) return;
-    setLeadInput("");
     const imgs = [...leadAttachments];
-    setLeadAttachments([]);
-    await onSendLeadMessage(text, leadProviderOverride || null, imgs);
+    updateLeadDraft(() => ({ text: "", attachments: [] }));
+    const sent = await onSendLeadMessage(text, leadProviderOverride || null, imgs);
+    if (sent === false) {
+      // Give the message back, unless a new one is already being written.
+      updateLeadDraft((draft) =>
+        draft.text || draft.attachments.length > 0
+          ? {}
+          : { text, attachments: imgs },
+      );
+    }
   }
 
   async function handleAttachImages() {
     const picked = await onPickLeadImages();
     if (picked.length > 0) {
-      setLeadAttachments((prev) => [...prev, ...picked]);
+      updateLeadDraft((draft) => ({
+        attachments: [...draft.attachments, ...picked],
+      }));
     }
   }
 
@@ -555,7 +581,7 @@ export function ProjectWorkspace({
                 <input
                   aria-label="Message Project Lead"
                   value={leadInput}
-                  onChange={(e) => setLeadInput(e.target.value)}
+                  onChange={(e) => updateLeadDraft(() => ({ text: e.target.value }))}
                   placeholder={`What should we work on in ${project.name}?`}
                   className="w-full bg-transparent text-ui-14 text-[var(--ink-primary)] placeholder-[var(--ink-ghost)] focus:outline-none"
                 />
@@ -573,9 +599,11 @@ export function ProjectWorkspace({
                             type="button"
                             aria-label={`Remove ${fileName}`}
                             onClick={() =>
-                              setLeadAttachments((prev) =>
-                                prev.filter((item) => item !== path),
-                              )
+                              updateLeadDraft((draft) => ({
+                                attachments: draft.attachments.filter(
+                                  (item) => item !== path,
+                                ),
+                              }))
                             }
                             className="text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
                           >
@@ -591,7 +619,7 @@ export function ProjectWorkspace({
                     <select
                       aria-label="Lead provider"
                       value={leadProviderOverride}
-                      onChange={(e) => setLeadProviderOverride(e.target.value)}
+                      onChange={(e) => updateLeadDraft(() => ({ provider: e.target.value }))}
                       className="kleiber-mono rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2 py-0.5 text-ui-10h text-[var(--ink-secondary)]"
                     >
                       <option value="">Lead: {activeLeadProvider}</option>
@@ -792,7 +820,7 @@ export function ProjectWorkspace({
                 <input
                   aria-label="Message Project Lead"
                   value={leadInput}
-                  onChange={(e) => setLeadInput(e.target.value)}
+                  onChange={(e) => updateLeadDraft(() => ({ text: e.target.value }))}
                   placeholder={`Ask ${project.name} Lead to spawn subagents, check status, or decide next step...`}
                   className="w-full bg-transparent text-ui-13 text-[var(--ink-primary)] placeholder-[var(--ink-ghost)] focus:outline-none"
                 />
@@ -813,7 +841,7 @@ export function ProjectWorkspace({
                     <select
                       aria-label="Lead provider"
                       value={leadProviderOverride}
-                      onChange={(e) => setLeadProviderOverride(e.target.value)}
+                      onChange={(e) => updateLeadDraft(() => ({ provider: e.target.value }))}
                       className="kleiber-mono rounded-[4px] border border-[var(--border)] bg-[var(--bg-btn)] px-2 py-0.5 text-ui-10h text-[var(--ink-secondary)]"
                     >
                       <option value="">Lead: {activeLeadProvider}</option>

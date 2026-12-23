@@ -60,6 +60,54 @@ pub struct LeadThread {
 const META_PREFIX: &str = "<!-- kleiber:msg ";
 const META_SUFFIX: &str = " -->";
 
+fn role_from_heading(heading: &str) -> Option<LeadMessageRole> {
+    match heading.trim().to_lowercase().as_str() {
+        "user" => Some(LeadMessageRole::User),
+        "lead" => Some(LeadMessageRole::Lead),
+        "subagent" => Some(LeadMessageRole::SubagentEvent),
+        "system" => Some(LeadMessageRole::System),
+        _ => None,
+    }
+}
+
+/// True for lines the thread format itself uses, which message text must never imitate.
+fn is_structural_line(line: &str) -> bool {
+    let line = line.trim();
+    line == "## Summary"
+        || line == "## Thread"
+        || line.starts_with(META_PREFIX)
+        || line
+            .strip_prefix("### ")
+            .is_some_and(|heading| role_from_heading(heading).is_some())
+}
+
+/// Backslash-escapes structural lines (`### User` becomes `\### User`, valid Markdown).
+fn escape_text(text: &str) -> String {
+    text.trim()
+        .lines()
+        .map(|line| {
+            let body = line.trim_start();
+            if is_structural_line(body.trim_start_matches('\\')) {
+                format!("{}\\{body}", &line[..line.len() - body.len()])
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Reverses [`escape_text`] for one line.
+fn unescape_line(line: &str) -> String {
+    let body = line.trim_start();
+    match body.strip_prefix('\\') {
+        Some(rest) if is_structural_line(rest.trim_start_matches('\\')) => {
+            format!("{}{rest}", &line[..line.len() - body.len()])
+        }
+        _ => line.to_string(),
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct MessageMeta {
     id: String,
@@ -127,7 +175,7 @@ impl LeadThread {
         if self.summary.trim().is_empty() {
             out.push_str("_No rolling summary yet._\n");
         } else {
-            out.push_str(self.summary.trim());
+            out.push_str(&escape_text(&self.summary));
             out.push('\n');
         }
         out.push_str("\n## Thread\n");
@@ -152,7 +200,7 @@ impl LeadThread {
             out.push('\n');
             out.push_str(&format!("### {role_heading}\n"));
             out.push_str(&format!("{META_PREFIX}{meta_json}{META_SUFFIX}\n"));
-            out.push_str(msg.text.trim());
+            out.push_str(&escape_text(&msg.text));
             out.push('\n');
         }
         out
@@ -183,60 +231,56 @@ impl LeadThread {
         let mut in_summary = false;
         let mut in_thread = false;
         let mut current_meta: Option<MessageMeta> = None;
-        let mut current_text: Vec<&str> = Vec::new();
+        let mut current_text: Vec<String> = Vec::new();
         let mut fallback_counter: usize = 0;
 
-        let flush =
-            |meta: &mut Option<MessageMeta>, lines: &mut Vec<&str>, out: &mut Vec<LeadMessage>| {
-                if let Some(m) = meta.take() {
-                    let text = lines.join("\n").trim().to_string();
-                    lines.clear();
-                    if !text.is_empty() || !m.spawned_task_ids.is_empty() {
-                        out.push(LeadMessage {
-                            id: m.id,
-                            role: m.role,
-                            timestamp_unix: m.timestamp_unix,
-                            provider_name: m.provider_name,
-                            model: m.model,
-                            text,
-                            spawned_task_ids: m.spawned_task_ids,
-                            task_id: m.task_id,
-                            session_id: m.session_id,
-                        });
-                    }
+        let flush = |meta: &mut Option<MessageMeta>,
+                     lines: &mut Vec<String>,
+                     out: &mut Vec<LeadMessage>| {
+            if let Some(m) = meta.take() {
+                let text = lines.join("\n").trim().to_string();
+                lines.clear();
+                if !text.is_empty() || !m.spawned_task_ids.is_empty() {
+                    out.push(LeadMessage {
+                        id: m.id,
+                        role: m.role,
+                        timestamp_unix: m.timestamp_unix,
+                        provider_name: m.provider_name,
+                        model: m.model,
+                        text,
+                        spawned_task_ids: m.spawned_task_ids,
+                        task_id: m.task_id,
+                        session_id: m.session_id,
+                    });
                 }
-            };
+            }
+        };
 
         for line in body.lines() {
             let trimmed = line.trim();
-            if trimmed == "## Summary" {
+            // Inside the thread these headings can only be message text.
+            if !in_thread && trimmed == "## Summary" {
                 in_summary = true;
                 in_thread = false;
                 continue;
             }
-            if trimmed == "## Thread" {
+            if !in_thread && trimmed == "## Thread" {
                 in_summary = false;
                 in_thread = true;
                 continue;
             }
             if in_summary {
                 if trimmed != "_No rolling summary yet._" {
-                    summary_lines.push(line);
+                    summary_lines.push(unescape_line(line));
                 }
                 continue;
             }
             if !in_thread {
                 continue;
             }
-            if let Some(heading) = trimmed.strip_prefix("### ") {
+            if let Some(role) = trimmed.strip_prefix("### ").and_then(role_from_heading) {
                 flush(&mut current_meta, &mut current_text, &mut messages);
                 fallback_counter += 1;
-                let role = match heading.to_lowercase().as_str() {
-                    "user" => LeadMessageRole::User,
-                    "subagent" => LeadMessageRole::SubagentEvent,
-                    "system" => LeadMessageRole::System,
-                    _ => LeadMessageRole::Lead,
-                };
                 current_meta = Some(MessageMeta {
                     id: format!("msg-parsed-{fallback_counter}"),
                     role,
@@ -259,7 +303,7 @@ impl LeadThread {
                 }
             }
             if current_meta.is_some() {
-                current_text.push(line);
+                current_text.push(unescape_line(line));
             }
         }
         flush(&mut current_meta, &mut current_text, &mut messages);
@@ -451,20 +495,27 @@ impl LeadPromptBuilder {
              Rules:\n\
              - Only populate `spawn_tasks` when the user wants work started now (otherwise `[]`).\n\
              - Reuse `existing_task_id` when starting a task already listed above.\n\
+             - Only populate `mark_done_task_ids` when the user asks to close those tasks; it ends their live terminals.\n\
              - `priority`: `high` | `medium` | `low`. `complexity`: `light` | `standard` | `deep`. `mode`: `conductor` | `orchestrator`.\n",
         );
         out
     }
 }
 
+/// Parses a Lead reply that follows the requested JSON contract, or `None` for anything else.
+pub fn parse_structured_lead_output(raw: &str) -> Option<LeadAgentOutput> {
+    let trimmed = raw.trim();
+    let candidate = extract_json_block(trimmed).unwrap_or(trimmed);
+    serde_json::from_str::<LeadAgentOutput>(candidate)
+        .ok()
+        .filter(|parsed| !parsed.reply.trim().is_empty())
+}
+
 /// Parses a Lead agent's output, extracting fenced or raw JSON and falling back cleanly to plain prose.
 pub fn parse_lead_output(raw: &str) -> LeadAgentOutput {
     let trimmed = raw.trim();
-    let candidate = extract_json_block(trimmed).unwrap_or(trimmed);
-    if let Ok(parsed) = serde_json::from_str::<LeadAgentOutput>(candidate) {
-        if !parsed.reply.trim().is_empty() {
-            return parsed;
-        }
+    if let Some(parsed) = parse_structured_lead_output(trimmed) {
+        return parsed;
     }
     LeadAgentOutput {
         reply: if trimmed.is_empty() {
@@ -559,6 +610,29 @@ mod tests {
         assert_eq!(parsed.messages[1].spawned_task_ids, vec!["t-strava"]);
         assert_eq!(parsed.messages[2].role, LeadMessageRole::SubagentEvent);
         assert_eq!(parsed.messages[2].task_id.as_deref(), Some("t-strava"));
+    }
+
+    #[test]
+    fn message_text_and_summary_survive_lines_that_look_like_thread_structure() {
+        let text = "Plan:\n### User\nstep one\n  ## Summary\n\\### Lead\n### Next steps\n<!-- kleiber:msg {} -->\nend";
+        let mut thread = LeadThread::empty("p1", "/tmp/t.md");
+        thread.set_summary("State\n## Thread\nstill summary");
+        thread.push_message(LeadMessage {
+            id: "m1".into(),
+            role: LeadMessageRole::Lead,
+            timestamp_unix: 5,
+            provider_name: None,
+            model: None,
+            text: text.into(),
+            spawned_task_ids: vec![],
+            task_id: None,
+            session_id: None,
+        });
+        let parsed = LeadThread::from_markdown("p1", "/tmp/t.md", &thread.raw_markdown);
+        assert_eq!(parsed.summary, "State\n## Thread\nstill summary");
+        assert_eq!(parsed.messages.len(), 1);
+        assert_eq!(parsed.messages[0].text, text);
+        assert_eq!(parsed.to_markdown(), thread.raw_markdown);
     }
 
     #[test]
