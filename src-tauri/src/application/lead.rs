@@ -15,7 +15,9 @@ use crate::application::ports::{
 use crate::application::quota::{
     profiles_with_live_quotas, record_launch_quota, set_provider_quota,
 };
-use crate::application::sessions::{launch_task_session, LaunchTaskInput, SessionUseCaseContext};
+use crate::application::sessions::{
+    launch_isolated_task_session, LaunchTaskInput, SessionUseCaseContext,
+};
 use crate::application::worktrees::WorktreeRelease;
 use crate::domain::lead::{
     parse_lead_output, parse_structured_lead_output, LeadMessage, LeadMessageRole,
@@ -516,7 +518,7 @@ fn run_lead_turn(
             }
         }
 
-        let launched = launch_task_session(
+        let launched = launch_isolated_task_session(
             &live_session_ctx,
             &LaunchTaskInput {
                 task_id: resolved_task_id.clone(),
@@ -927,6 +929,31 @@ mod tests {
         }
     }
 
+    struct FakeWorktrees;
+    impl crate::application::ports::WorktreeManager for FakeWorktrees {
+        fn ensure_worktree(
+            &self,
+            _: &str,
+            plan: &crate::domain::worktree::WorktreePlan,
+        ) -> Result<String, String> {
+            Ok(format!("/wt/{}", plan.relative_dir))
+        }
+        fn status(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+        ) -> Result<crate::domain::worktree::WorktreeStatus, String> {
+            unreachable!()
+        }
+        fn fast_forward(&self, _: &str, _: &str) -> Result<bool, String> {
+            unreachable!()
+        }
+        fn remove(&self, _: &str, _: &str, _: Option<&str>) -> Result<(), String> {
+            unreachable!()
+        }
+    }
+
     /// Everything a Lead turn needs around one scripted provider.
     struct World {
         projects: FakeProjects,
@@ -939,6 +966,7 @@ mod tests {
         manual: FakeManual,
         closer: FakeCloser,
         clock: FakeClock,
+        worktrees: FakeWorktrees,
     }
 
     impl World {
@@ -961,6 +989,7 @@ mod tests {
                 manual: FakeManual::default(),
                 closer: FakeCloser::default(),
                 clock: FakeClock(Mutex::new(1000)),
+                worktrees: FakeWorktrees,
             }
         }
 
@@ -995,7 +1024,7 @@ mod tests {
                     runtime_settings: &[],
                     mcp_catalog: &[],
                     rtk_enabled: false,
-                    worktrees: None,
+                    worktrees: Some(&self.worktrees),
                     attachments: None,
                     permission_mode: Default::default(),
                 },
@@ -1118,6 +1147,38 @@ mod tests {
                 "Could not close t-other: it is not a task of this project",
             ]
         );
+    }
+
+    #[test]
+    fn the_first_subagent_already_runs_in_its_own_worktree() {
+        let world = World::new();
+        world.add_task("t1", "p1");
+        world.add_task("t2", "p1");
+        let start = |id: &str| {
+            Ok(format!(
+                r#"{{"reply":"On it.","spawn_tasks":[{{"title":"Go","existing_task_id":"{id}"}}]}}"#
+            ))
+        };
+        let runner = FakeTriageRunner::new(vec![start("t1"), start("t2")]);
+        let response = world.send(&runner, "Start t1").unwrap();
+        assert_eq!(response.spawn_errors, Vec::<String>::new());
+        assert_eq!(
+            response.spawned_sessions[0].worktree_path.as_deref(),
+            Some("/wt/p1/t1")
+        );
+
+        // Work already begun in the main working tree is continued there, not hidden.
+        let mut finished = response.spawned_sessions[0].clone();
+        finished.status = SessionStatus::Completed;
+        world.sessions.save(&finished).unwrap();
+        let mut in_main_tree = finished;
+        in_main_tree.id = "s-t2".into();
+        in_main_tree.task_id = "t2".into();
+        in_main_tree.worktree_path = None;
+        world.sessions.save(&in_main_tree).unwrap();
+        let response = world.send(&runner, "Start t2").unwrap();
+        assert_eq!(response.spawn_errors, Vec::<String>::new());
+        assert_eq!(response.spawned_sessions[0].worktree_path, None);
     }
 
     #[test]

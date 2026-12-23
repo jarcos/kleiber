@@ -258,7 +258,7 @@ Manual Failover captures bounded pane or log output, Git status and diff statist
 
 ## Parallel work
 
-Kleiber permits one running session per task. For example, launch a test-writing task while a separate documentation task runs. In Git projects Kleiber tries to isolate concurrent work under `~/.kleiber/worktrees/<project-id>/<task-id>` on branch `kleiber/<task-id>`. Resume and Failover try to return to the same worktree. The stage shows `worktree · kleiber/<task-id>` when a session has an isolated tree. Hover over the badge to see its path. Check the working directory and branch before editing. Uncommitted changes elsewhere may be absent.
+Kleiber permits one running session per task. For example, launch a test-writing task while a separate documentation task runs. In Git projects Kleiber tries to isolate concurrent work under `~/.kleiber/worktrees/<project-id>/<task-id>` on branch `kleiber/<task-id>`. New subagents launched by the Project Lead get their own worktree even when nothing else is running; a task you already started in the main tree continues there. Resume and Failover try to return to the same worktree. The stage shows `worktree · kleiber/<task-id>` when a session has an isolated tree. Hover over the badge to see its path. Check the working directory and branch before editing. Uncommitted changes elsewhere may be absent.
 
 Without isolation, two Conductors can share a working tree. Heed the warning and split file ownership. An Orchestrator needs exclusive access to a shared workspace. If creating a worktree fails, the same shared rules apply.
 

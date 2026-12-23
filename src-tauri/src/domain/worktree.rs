@@ -103,7 +103,7 @@ impl WorktreeCleanupPolicy {
 pub fn worktree_brief_note(plan: &WorktreePlan) -> String {
     format!(
         "## Isolated Git Worktree\n\
-         - Another session is live in this repository, so you run in an isolated worktree on branch `{branch}`.\n\
+         - You run in an isolated worktree on branch `{branch}`. Uncommitted changes in the main working tree are not here.\n\
          - Commit your work on `{branch}`; do not switch branches. Kleiber fast-forwards it into the main working tree after the gate passes, or keeps the branch for a human handoff.\n",
         branch = plan.branch
     )

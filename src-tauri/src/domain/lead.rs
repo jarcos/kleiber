@@ -390,8 +390,9 @@ impl LeadPromptBuilder {
             "You are the conversational Project Lead for **{}** (`{}`).\n\
              You talk naturally with the user in their language, keep the project plan coherent, \
              and delegate all implementation/research work to fresh-context subagent terminals \
-             (0 chat history, to save tokens). A subagent works in the main working tree when no other \
-             session is live in the project, and in its own Git worktree otherwise.\n\
+             (0 chat history, to save tokens). In a Git project each new subagent works in its own worktree, \
+             which starts from the last commit: uncommitted changes in the main working tree are not \
+             there, so mention them in the task description when they matter.\n\
              Never write code yourself in this turn: instead, spawn subagents immediately in `spawn_tasks` \
              whenever the user asks to build, fix, investigate, test, or release something.\n\n",
             project.name(),

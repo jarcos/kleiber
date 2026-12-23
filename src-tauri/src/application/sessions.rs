@@ -307,7 +307,17 @@ pub fn launch_task_session(
     ctx: &SessionUseCaseContext<'_>,
     input: &LaunchTaskInput,
 ) -> Result<SessionRecord, String> {
-    launch_with_handoff(ctx, input, None)
+    launch(ctx, input, None, false)
+}
+
+/// [`launch_task_session`] in the task's own worktree even when nothing else is running, so a
+/// delegated agent never edits the operator's working tree. Work already begun in the main tree
+/// is continued there, and projects without Git share their folder as usual.
+pub fn launch_isolated_task_session(
+    ctx: &SessionUseCaseContext<'_>,
+    input: &LaunchTaskInput,
+) -> Result<SessionRecord, String> {
+    launch(ctx, input, None, true)
 }
 
 /// [`launch_task_session`] for a session that takes over another one's work.
@@ -315,6 +325,15 @@ pub fn launch_with_handoff(
     ctx: &SessionUseCaseContext<'_>,
     input: &LaunchTaskInput,
     handoff: Option<&SessionHandoff<'_>>,
+) -> Result<SessionRecord, String> {
+    launch(ctx, input, handoff, false)
+}
+
+fn launch(
+    ctx: &SessionUseCaseContext<'_>,
+    input: &LaunchTaskInput,
+    handoff: Option<&SessionHandoff<'_>>,
+    prefer_isolation: bool,
 ) -> Result<SessionRecord, String> {
     let plan = prepare_task_launch(ctx, input)?;
 
@@ -344,10 +363,13 @@ pub fn launch_with_handoff(
     let mut worktree_path = None;
     let mut isolation_notice = None;
     // Continued work stays where it was left, even if nothing else is running any more.
-    let continues_in_worktree = (input.resume || handoff.is_some())
-        && latest_task_session(ctx.sessions, &plan.project_id, &plan.task_id)?
-            .is_some_and(|s| s.worktree_path.is_some());
-    let isolate = concurrency.isolate_in_worktree || continues_in_worktree;
+    let previous = latest_task_session(ctx.sessions, &plan.project_id, &plan.task_id)?;
+    let began_in_worktree = previous.as_ref().map(|s| s.worktree_path.is_some());
+    let continues_in_worktree =
+        (input.resume || handoff.is_some()) && began_in_worktree == Some(true);
+    let isolate = concurrency.isolate_in_worktree
+        || continues_in_worktree
+        || (prefer_isolation && began_in_worktree != Some(false));
     if let (true, Some(manager)) = (isolate, worktrees) {
         let worktree_plan = WorktreePlan::for_task(&plan.project_id, &plan.task_id);
         match manager.ensure_worktree(&plan.working_dir, &worktree_plan) {
