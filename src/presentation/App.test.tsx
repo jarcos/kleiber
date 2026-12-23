@@ -1274,7 +1274,7 @@ describe("Kleiber 3-Pane Conductor App", () => {
     await user.click(screen.getByRole("tab", { name: /Tasks/ }));
     await user.click(
       within(screen.getByLabelText("Project Inspector")).getByRole("button", {
-        name: /Fix audio session memory leak/,
+        name: /^Fix audio session memory leak/,
       }),
     );
     await user.click(screen.getByRole("button", { name: "Mark Done" }));
@@ -2696,6 +2696,150 @@ describe("Global keyboard shortcuts", () => {
     expect(activeTab()).toContain("Beta");
     press(digit(1));
     expect(activeTab()).toContain("Alpha");
+  });
+
+  it("brings the terminal into view with Cmd+2 from the Tasks tab", async () => {
+    const { activeTab } = await renderWithTabs();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("tab", { name: /^Tasks/ }));
+    press(digit(2));
+    expect(await screen.findByRole("tab", { name: "Terminal" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(activeTab()).toContain("Beta");
+  });
+
+  it("opens the exact session chosen in the palette and returns to the latest", async () => {
+    const system = createInMemorySystem();
+    system.listTasks = vi.fn().mockResolvedValue([task("t1", "p1", "Alpha")]);
+    const past = (id: string, startedAt: number): SessionRecord => ({
+      ...liveSession(1),
+      id,
+      status: "completed",
+      tmux_session: null,
+      started_at_unix: startedAt,
+      output_summary: `Summary of ${id}`,
+    });
+    system.listSessions = vi
+      .fn()
+      .mockResolvedValue([past("older", 100), past("newer", 200)]);
+    const user = userEvent.setup();
+    render(<App system={system} />);
+    await screen.findByRole("button", { name: /^Alpha/ });
+
+    press({ key: "k" });
+    await user.type(
+      within(dialog("Command Palette")!).getByRole("textbox"),
+      "Summary of older",
+    );
+    await user.click(await screen.findByText("Summary of older"));
+
+    expect(await screen.findByText(/\] Summary of older/)).toBeInTheDocument();
+    expect(system.readSessionLogs).toHaveBeenLastCalledWith("older", 100);
+    expect(
+      screen.queryByRole("button", { name: "Run .gate" }),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Back to latest" }));
+    expect(await screen.findByText(/\] Summary of newer/)).toBeInTheDocument();
+    expect(system.readSessionLogs).toHaveBeenLastCalledWith("newer", 100);
+
+    // The preview is available after a first session too.
+    await user.click(screen.getByRole("button", { name: "Command preview" }));
+    expect(
+      screen.getByText(/\$ claude --model opus --strict-mcp-config/),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the project that received a new task", async () => {
+    const system = createInMemorySystem();
+    const user = userEvent.setup();
+    render(<App system={system} />);
+    await screen.findByRole("textbox", { name: "Message Project Lead" });
+    await user.click(screen.getByRole("button", { name: "+ Task" }));
+    await user.click(screen.getByRole("button", { name: "Manual" }));
+    await user.selectOptions(screen.getByLabelText("Task project"), "p2");
+    await user.type(screen.getByPlaceholderText("Task title..."), "Read unit 3");
+    await user.click(screen.getByRole("button", { name: "Create task" }));
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "UOC Studies" }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: /^Read unit 3/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("re-queues batch tasks paused by quota from the Inbox", async () => {
+    const system = createInMemorySystem();
+    system.listTasks = vi.fn().mockResolvedValue([
+      {
+        ...task("t1", "p1", "Alpha"),
+        status: "awaiting_decision",
+        blocked_by: "Autonomous batch stopped: rate limit hit",
+      },
+    ]);
+    const user = userEvent.setup();
+    render(<App system={system} />);
+    await user.click(await screen.findByRole("button", { name: /Inbox/ }));
+    await user.click(
+      await screen.findByRole("button", { name: "Re-queue all exhausted (1)" }),
+    );
+    expect(system.unblockTask).toHaveBeenCalledWith("t1");
+  });
+
+  it("explains why a launch could not be prepared and retries", async () => {
+    const system = createInMemorySystem();
+    system.listTasks = vi.fn().mockResolvedValue([task("t1", "p1", "Alpha")]);
+    const plan = vi.mocked(system.prepareTaskLaunch).getMockImplementation()!;
+    let broken = true;
+    vi.mocked(system.prepareTaskLaunch).mockImplementation(async (input) => {
+      if (broken) throw new Error("no provider has quota left");
+      return plan(input);
+    });
+    const user = userEvent.setup();
+    render(<App system={system} />);
+    await openTerminalTab(user);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not prepare a launch: no provider has quota left",
+    );
+    expect(screen.queryByText(/Preparing Fresh/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/38k tok/)).not.toBeInTheDocument();
+
+    broken = false;
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText(/0 MCP \(-48k tok\)/)).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Could not prepare a launch/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("chooses the launch mode and reorders tasks inside a project", async () => {
+    const system = createInMemorySystem();
+    system.listTasks = vi
+      .fn()
+      .mockResolvedValue([task("t1", "p1", "Alpha"), task("t2", "p1", "Beta")]);
+    const user = userEvent.setup();
+    render(<App system={system} />);
+
+    await user.click(
+      await screen.findByRole("button", { name: "Move Alpha down" }),
+    );
+    expect(system.reorderTasks).toHaveBeenLastCalledWith("t1", 1);
+    fireEvent.keyDown(screen.getByRole("button", { name: /^Alpha/ }), {
+      key: "ArrowUp",
+      altKey: true,
+    });
+    expect(system.reorderTasks).toHaveBeenLastCalledWith("t1", 0);
+
+    await openTerminalTab(user);
+    await user.click(screen.getByRole("button", { name: "Orchestrator" }));
+    await waitFor(() =>
+      expect(system.prepareTaskLaunch).toHaveBeenLastCalledWith(
+        expect.objectContaining({ mode: "orchestrator" }),
+      ),
+    );
   });
 
   it("never closes a running session with Cmd+W, and dismisses an exited tab", async () => {

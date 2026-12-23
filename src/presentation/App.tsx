@@ -12,7 +12,6 @@ import {
   filterTasksForScope,
   partitionProjects,
   splitNowAndDone,
-  type LiveSessionTab,
   type SidebarScope,
   type TaskListTab,
   isWideScope,
@@ -119,6 +118,10 @@ export function App({ system }: AppProps) {
   const [providerOverride, setProviderOverride] = useState("");
   const [capabilitiesText, setCapabilitiesText] = useState("");
   const [launchPlan, setLaunchPlan] = useState<LaunchPlan | null>(null);
+  const [planError, setPlanError] = useState<string | null>(null);
+  const [planAttempt, setPlanAttempt] = useState(0);
+  /** Session picked explicitly in the palette; null follows the task's latest one. */
+  const [pickedSessionId, setPickedSessionId] = useState<string | null>(null);
   const [launching, setLaunching] = useState(false);
   const [sessionLogs, setSessionLogs] = useState<SessionLogEntry[]>([]);
   const [lastVerification, setLastVerification] =
@@ -424,7 +427,18 @@ export function App({ system }: AppProps) {
     (scope.kind === "project" ? nowRows : visibleRows)[0] ??
     null;
   const selectedTaskId = activeRow?.task.id ?? null;
-  const latestSessionId = activeRow?.latestSession?.id ?? null;
+  const earlierSession =
+    sessions.find(
+      (s) =>
+        s.id === pickedSessionId &&
+        s.task_id === selectedTaskId &&
+        s.id !== activeRow?.latestSession?.id,
+    ) ?? null;
+  const stageRow =
+    activeRow && earlierSession
+      ? { ...activeRow, latestSession: earlierSession }
+      : activeRow;
+  const latestSessionId = stageRow?.latestSession?.id ?? null;
 
   const parseCapabilities = useCallback(
     () =>
@@ -439,9 +453,13 @@ export function App({ system }: AppProps) {
     const hasStage = scope.kind === "project" || scope.kind === "ready";
     if (!selectedTaskId || !hasStage) {
       setLaunchPlan(null);
+      setPlanError(null);
       return;
     }
     let active = true;
+    // Never show one task's plan or error while another task's is being prepared.
+    setLaunchPlan((plan) => (plan?.task_id === selectedTaskId ? plan : null));
+    setPlanError(null);
     system
       .prepareTaskLaunch({
         task_id: selectedTaskId,
@@ -452,14 +470,17 @@ export function App({ system }: AppProps) {
       .then((plan) => {
         if (active) setLaunchPlan(plan);
       })
-      .catch(() => {
-        if (active) setLaunchPlan(null);
+      .catch((err: unknown) => {
+        if (!active) return;
+        setLaunchPlan(null);
+        setPlanError(extractErrorMessage(err, "Unknown error"));
       });
     return () => {
       active = false;
     };
   }, [
     parseCapabilities,
+    planAttempt,
     providerOverride,
     rhythm,
     scope,
@@ -603,6 +624,16 @@ export function App({ system }: AppProps) {
       setNotice(`Task "${created.title}" created.`);
       setListTab("now");
       setActiveTaskId(created.id);
+      setPickedSessionId(null);
+      // The Ready Queue lists every project; anywhere else, show the project that got the task.
+      if (
+        scope.kind !== "ready" ||
+        (created.status !== "todo" && created.status !== "in_progress")
+      ) {
+        setScope({ kind: "project", projectId: created.project_id });
+        setInspectorTab("tasks");
+        setInspectorOpen(true);
+      }
       await reloadAll();
       return null;
     } catch (err: unknown) {
@@ -692,6 +723,7 @@ export function App({ system }: AppProps) {
 
   async function launchSession(initialMessage?: string) {
     if (!selectedTaskId) return;
+    setPickedSessionId(null);
     await runBusyAction("launch", "Starting agent session...", async () => {
       setLaunching(true);
       try {
@@ -1062,8 +1094,11 @@ export function App({ system }: AppProps) {
         if (activeProjectIdRef.current === projectId) {
           setActiveTaskId(first.task_id);
         }
+        const isolated = response.spawned_sessions.filter(
+          (s) => s.worktree_path,
+        ).length;
         setNotice(
-          `Project Lead spawned ${response.spawned_sessions.length} isolated subagent terminal(s).`,
+          `Project Lead spawned ${response.spawned_sessions.length} subagent terminal(s), ${isolated} in an isolated worktree.`,
         );
       } else if (response.failover_notice) {
         setNotice(response.failover_notice);
@@ -1235,6 +1270,24 @@ export function App({ system }: AppProps) {
     });
   }
 
+  /** Re-queues every quota-paused Inbox item, whether God Mode or a batch paused it. */
+  async function requeueQuotaPausedTasks() {
+    await runGodModeAction(async () => {
+      const paused = unifiedInboxItems.filter((i) => i.category === "quota");
+      for (const item of paused) {
+        if (item.inputRequest) {
+          await system.answerInputRequest(
+            item.inputRequest.id,
+            "Quota restored; re-queued for God Mode.",
+          );
+        } else {
+          await system.unblockTask(item.task.id);
+        }
+      }
+      return `Re-queued ${paused.length} quota-paused task(s).`;
+    });
+  }
+
   async function requeueExhaustedGodModeInputs() {
     await runGodModeAction(async () => {
       const exhausted = (godMode?.waiting ?? []).filter(
@@ -1299,15 +1352,9 @@ export function App({ system }: AppProps) {
         setScope({ kind: "project", projectId: item.targetId });
         setListTab("now");
         break;
-      case "start_task": {
-        const found = tasks.find((t) => t.id === item.targetId);
-        if (found) {
-          setScope({ kind: "project", projectId: found.project_id });
-          setListTab(found.status === "done" ? "done" : "now");
-          setActiveTaskId(found.id);
-        }
+      case "start_task":
+        openInTerminal(item.targetId);
         break;
-      }
       case "god_mode":
         if (item.targetId === "stop_all") {
           await stopAllGodMode();
@@ -1317,10 +1364,7 @@ export function App({ system }: AppProps) {
         break;
       case "inspect_session": {
         const found = sessions.find((s) => s.id === item.targetId);
-        if (found) {
-          setScope({ kind: "project", projectId: found.project_id });
-          setActiveTaskId(found.task_id);
-        }
+        if (found) openInTerminal(found.task_id, found.id);
         break;
       }
     }
@@ -1366,14 +1410,20 @@ export function App({ system }: AppProps) {
     [selectedTaskId, sessions, stageProject],
   );
 
-  function selectLiveTab(tab: LiveSessionTab) {
-    const targetTask = tasks.find((t) => t.id === tab.taskId);
-    const inCurrentScope = selectableRows.some((r) => r.task.id === tab.taskId);
-    if (!inCurrentScope) {
-      setScope({ kind: "project", projectId: tab.projectId });
+  /** Selects a task's latest session, or an exact one, and brings its terminal into view. */
+  function openInTerminal(taskId: string, sessionId: string | null = null) {
+    const target = tasks.find((t) => t.id === taskId);
+    if (!target) return;
+    const visibleInReady =
+      scope.kind === "ready" && visibleRows.some((r) => r.task.id === taskId);
+    if (!visibleInReady) {
+      setScope({ kind: "project", projectId: target.project_id });
     }
-    setListTab(targetTask?.status === "done" ? "done" : "now");
-    setActiveTaskId(tab.taskId);
+    setListTab(target.status === "done" ? "done" : "now");
+    setActiveTaskId(taskId);
+    setPickedSessionId(sessionId);
+    setInspectorTab("terminal");
+    setInspectorOpen(true);
   }
 
   const sidebarProjects = [...focused, ...parked].map((item) => item.project);
@@ -1408,7 +1458,7 @@ export function App({ system }: AppProps) {
 
   function selectTabAt(index: number | null) {
     const tab = index === null ? undefined : liveSessionTabs[index];
-    if (tab) selectLiveTab(tab);
+    if (tab) openInTerminal(tab.taskId);
   }
 
   function runShortcut(action: ShortcutAction) {
@@ -1475,8 +1525,14 @@ export function App({ system }: AppProps) {
     projects.find((p) => p.id === drawerProjectId) ?? null;
 
   const unifiedInboxItems = useMemo(
-    () => buildUnifiedInbox(tasks, projects, sessions, openInputRequests),
-    [openInputRequests, projects, sessions, tasks],
+    () => buildUnifiedInbox(
+        tasks,
+        projects,
+        sessions,
+        openInputRequests,
+        waitingBySession,
+      ),
+    [openInputRequests, projects, sessions, tasks, waitingBySession],
   );
   const decisionCount = unifiedInboxItems.length;
   const readyCount = tasks.filter(
@@ -1575,11 +1631,9 @@ export function App({ system }: AppProps) {
             onAnswerInput={answerGodModeInput}
             onUnblockTask={unblockTask}
             onMarkDone={markTaskDoneFromGodMode}
-            onRequeueExhausted={requeueExhaustedGodModeInputs}
-            onOpenInProject={(projectId, taskId) => {
-              setScope({ kind: "project", projectId });
-              setListTab("now");
-              setActiveTaskId(taskId);
+            onRequeueExhausted={requeueQuotaPausedTasks}
+            onOpenInProject={(_projectId, taskId) => {
+              openInTerminal(taskId);
               setInspectorTab("terminal");
               setInspectorOpen(true);
             }}
@@ -1604,7 +1658,7 @@ export function App({ system }: AppProps) {
             tasks={tasks}
             nowRows={nowRows}
             doneRows={doneRows}
-            activeRow={activeRow}
+            activeRow={stageRow}
             sessions={sessions}
             openInputRequests={openInputRequests}
             providers={health?.configured_providers ?? []}
@@ -1614,6 +1668,12 @@ export function App({ system }: AppProps) {
             sendingLead={sendingLeadFor.includes(currentProject.id)}
             failingOverLead={failingOverLead}
             launchPlan={launchPlan}
+            planError={planError}
+            onRetryPlan={() => setPlanAttempt((n) => n + 1)}
+            viewingEarlierSession={earlierSession !== null}
+            onShowLatestSession={() => setPickedSessionId(null)}
+            onChangeRhythm={setRhythm}
+            onReorderTask={reorderTask}
             preferredTerminal={settings?.preferredTerminal ?? "auto"}
             effectiveTheme={effectiveTheme}
             rhythm={rhythm}
@@ -1635,11 +1695,8 @@ export function App({ system }: AppProps) {
             onChangeInspectorTab={setInspectorTab}
             onToggleInspectorOpen={() => setInspectorOpen((v) => !v)}
             onSelectTask={(taskId, openTerminal) => {
-              setActiveTaskId(taskId);
-              if (openTerminal) {
-                setInspectorTab("terminal");
-                setInspectorOpen(true);
-              }
+              if (openTerminal) openInTerminal(taskId);
+              else setActiveTaskId(taskId);
             }}
             onSendLeadMessage={sendLeadMessage}
             onFailoverLead={failoverProjectLead}
@@ -1655,7 +1712,7 @@ export function App({ system }: AppProps) {
             onOpenWorkspaceDrawer={() =>
               void openWorkspaceDrawer(currentProject.id)
             }
-            onSelectLiveTab={selectLiveTab}
+            onSelectLiveTab={(tab) => openInTerminal(tab.taskId)}
             onChangeProviderOverride={setProviderOverride}
             onChangeCapabilities={setCapabilitiesText}
             onLaunchSession={launchSession}
@@ -1703,6 +1760,7 @@ export function App({ system }: AppProps) {
               onChangeTab={setListTab}
               onSelectTask={(id) => {
                 setActiveTaskId(id);
+                setPickedSessionId(null);
               }}
               onReorderTask={reorderTask}
               onOpenNewTask={() => setNewTaskModalOpen(true)}
@@ -1714,8 +1772,12 @@ export function App({ system }: AppProps) {
             />
 
             <ConductorStage
-              row={activeRow}
+              row={stageRow}
               launchPlan={launchPlan}
+              planError={planError}
+              onRetryPlan={() => setPlanAttempt((n) => n + 1)}
+              viewingEarlierSession={earlierSession !== null}
+              onShowLatestSession={() => setPickedSessionId(null)}
               providers={health?.configured_providers ?? []}
               preferredTerminal={settings?.preferredTerminal ?? "auto"}
               effectiveTheme={effectiveTheme}
@@ -1743,7 +1805,7 @@ export function App({ system }: AppProps) {
                   : null
               }
               onAnswerInputRequest={answerGodModeInput}
-              onSelectLiveTab={selectLiveTab}
+              onSelectLiveTab={(tab) => openInTerminal(tab.taskId)}
               onChangeProviderOverride={setProviderOverride}
               onChangeCapabilities={setCapabilitiesText}
               onLaunchSession={launchSession}

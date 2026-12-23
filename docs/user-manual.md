@@ -38,18 +38,18 @@ Edit the **Project profile** between its markers in [KLEIBER.md](./conventions/K
 
 ## Navigation
 
-The left sidebar selects a project or a portfolio view. Inside a project, the center stage hosts a single live **Project Lead** conversation that spawns isolated subagent terminals directly and renders live subagent status cards inline. A collapsible right **Inspector** switches between **Tasks** (Active and Done), **Terminal** (live embedded tmux session with bidirectional **Sync to Lead**), and **Memory** (`MEMORY.md` and `lead-thread.md`). The cross-project **Ready Queue** retains the classic three-pane task list and stage. The app initially prefers a prioritized project. Each project's count covers open tasks. An amber dot indicates a pending decision, blue indicates running work, green indicates other open work and a muted dot indicates no open work. Decisions take precedence.
+The left sidebar selects a project or a portfolio view. Inside a project, the center stage hosts a single live **Project Lead** conversation that spawns subagent terminals directly and renders live subagent status cards inline. A collapsible right **Inspector** switches between **Tasks** (Active and Done), **Terminal** (live embedded tmux session with bidirectional **Sync to Lead**), and **Memory** (`MEMORY.md` and `lead-thread.md`). The cross-project **Ready Queue** retains the classic three-pane task list and stage. The app initially prefers a prioritized project. Each project's count covers open tasks. An amber dot indicates a pending decision, blue indicates running work, green indicates other open work and a muted dot indicates no open work. Decisions take precedence.
 
 | View | Use it to |
 |---|---|
 | Active | Review one project's Awaiting Decision, In Progress, Verification, To Do and Backlog tasks inside the right inspector's **Tasks** tab. |
 | Done | Find completed work in the selected project. Six statuses appear as groups and export headings. There is no six-column drag board. |
-| Inbox | Triage every blocked decision, failed verification gate, quota pause and Autopilot question across all projects in one unified queue. |
+| Inbox | Triage every blocked decision, failed verification gate, quota pause, Autopilot question and terminal waiting for input across all projects in one unified queue. |
 | Ready Queue | Find To Do and In Progress tasks across projects in the three-pane queue. Check dependencies before launching. This list also includes tasks that cannot yet run. |
 | Orchestrator & Insights | Run a finite batch, review statistics or decide on proposals. |
 | Autopilot | Manage continuous God Mode scheduling, manual session supervision, questions and project exclusions. The sidebar status indicator opens this view too. |
 
-**⌘K** searches titles, subtitles and badges. Type part of a path, task title, model or session summary, then click a result. Up to 12 results appear. **Start** results select an open task for inspection. Use the stage to launch. Session results navigate by task and can show its latest attempt even if you selected an older one. Use the corresponding JSONL file for an exact historical record.
+**⌘K** searches titles, subtitles and badges. Type part of a path, task title, model or session summary, then click a result. Up to 12 results appear. **Start** results select an open task for inspection. Use the stage to launch. Session results open that exact session in the **Terminal** tab. For an earlier one, **Back to latest** returns to the current attempt.
 
 ### Keyboard reference
 
@@ -201,7 +201,7 @@ For example, choose Ask before reviewing a new clone and inspect the CLI's actua
 
 ## Launch and context
 
-Select a task and choose **Conductor** for a live conversation or **Orchestrator** for one noninteractive run. The stage shows the recommended provider, model and context estimate when a plan is available. Inspect **Command preview** before the first launch. With an earlier attempt, the previous log can occupy the preview area. The task list identifies recorded Codex sessions with a CODEX badge. Choose **Auto** or override the provider in the composer. Check the selection, capability field and any unsent text again when switching tasks.
+Select a task and choose **Conductor** for a live conversation or **Orchestrator** for one noninteractive run. The stage shows the recommended provider, model and context estimate when a plan is available. Inspect **Command preview** before the first launch. In a project, the **Terminal** tab holds the mode selector. The task list identifies recorded Codex sessions with a CODEX badge. Choose **Auto** or override the provider in the composer. Check the selection, capability field and any unsent text again when switching tasks.
 
 - Click **Start Agent** or **Run Autonomous** for the selected mode. To include a particular instruction, type it under **Guide Conductor** and submit with the arrow or Enter instead. For example, “Keep the existing JSON API unchanged.” Submission starts work immediately. During a live interactive run, type directly in its terminal.
 - A fresh brief includes the task, priority, tier, verification guidance, an `AGENTS.md` reading instruction when present, L0 memory, selected MCP names, image paths, the latest available handoff and any operator note. **0 chat history** describes a fresh start. Resume can reuse a CLI conversation.
@@ -210,7 +210,7 @@ Select a task and choose **Conductor** for a live conversation or **Orchestrator
 
 ### Select MCP tools
 
-MCP servers supply tools to an agent. When no catalog entry matches, Kleiber selects none. Open **0 MCP** in the composer and enter comma-separated capabilities such as `design, browser`. Hover over the stage MCP count for selected names. Clear the field when done. The composer reflects requests, while a project may already have automatic selections. A queue label of **0 MCP** can be inaccurate.
+MCP servers supply tools to an agent. When no catalog entry matches, Kleiber selects none. Open the MCP button in the composer and enter comma-separated capabilities such as `design, browser`. Hover over the stage MCP count for selected names. Clear the field when done. The composer reflects requests, while a project may already have automatic selections.
 
 Edit `mcpCatalog` in `~/.kleiber/config.json` while Kleiber is closed and restart. For example, merge this entry into the array after substituting your installed stdio server.
 
@@ -318,7 +318,7 @@ In **Manual sessions**, inspect **Working**, **Needs input** and **Idle at promp
 
 ## Insights and alerts
 
-**Orchestrator & Insights** shows recorded runs, a first-try pass percentage, estimated MCP tokens saved and per-provider, model and tier results with average durations. Manual gate runs, batch checks and God Mode verification feed local telemetry. Treat the first-try figure cautiously. The current calculation counts non-failing verdicts including missing gates, and retries can contribute separate records.
+**Orchestrator & Insights** shows recorded runs, a first-try pass percentage, estimated MCP tokens saved and per-provider, model and tier results with average durations. Manual gate runs, batch checks and God Mode verification feed local telemetry. Treat the first-try figure cautiously. A pass counts only when the gate really ran and no earlier run of the same task had failed it. Projects without a gate are left out. Records from version 0.2.0 and earlier used a looser rule.
 
 **Analyze Telemetry** looks for project patterns. Two Light or Standard failures can prompt a higher tier. Two successful Deep runs of at most 120 seconds can suggest a lower tier. A repeated failure reason can suggest a memory rule. Read the rationale and proposed change before choosing **Approve** or **Dismiss**. Approval of a memory rule appends a `[Rule]` line to that project's `MEMORY.md`. Approval of a routing recommendation records the decision. Apply the suggested tier yourself on future tasks. For example, choose Standard for routine documentation after reviewing the evidence for a downgrade.
 

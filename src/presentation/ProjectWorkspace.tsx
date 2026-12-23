@@ -1,9 +1,12 @@
+import { groupPosition } from "../domain/taskOrder";
+import { RhythmSwitch } from "./RhythmSwitch";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   describeSessionWorktree,
   type LiveSessionTab,
   type SharedWorkspaceNotice,
   type TaskRowPresentation,
+  describeMcpSelection,
 } from "../domain/conductorStage";
 import type { GodModeIndicator, InputRequest } from "../domain/godMode";
 import type { ProviderProfile } from "../domain/health";
@@ -51,6 +54,8 @@ interface ProjectWorkspaceProps {
   failingOverLead: boolean;
   // Subagent terminal / ConductorStage props
   launchPlan: LaunchPlan | null;
+  planError?: string | null;
+  viewingEarlierSession?: boolean;
   preferredTerminal: PreferredTerminal;
   effectiveTheme: "dark" | "light";
   rhythm: ExecutionMode;
@@ -90,6 +95,10 @@ interface ProjectWorkspaceProps {
   onChangePhase: (projectId: string, phase: ProjectPhase) => Promise<void>;
   onOpenWorkspaceDrawer: () => void;
   // ConductorStage pass-through
+  onRetryPlan?: () => void;
+  onShowLatestSession?: () => void;
+  onChangeRhythm: (mode: ExecutionMode) => void;
+  onReorderTask: (taskId: string, toIndex: number) => void;
   onSelectLiveTab: (tab: LiveSessionTab) => void;
   onChangeProviderOverride: (providerId: string) => void;
   onChangeCapabilities: (text: string) => void;
@@ -219,8 +228,19 @@ function InlineSubagentCard({
             <span className="text-[var(--blue)]">{worktree.branch}</span>
           </>
         )}
-        <span>·</span>
-        <span className="text-[var(--green)]">0 history · 0 MCP</span>
+        {session && (
+          <>
+            <span>·</span>
+            <span>
+              {
+                describeMcpSelection(
+                  session.provider_kind,
+                  session.allowed_mcps,
+                ).label
+              }
+            </span>
+          </>
+        )}
       </div>
 
       {session?.output_summary && (
@@ -313,6 +333,8 @@ export function ProjectWorkspace({
   sendingLead,
   failingOverLead,
   launchPlan,
+  planError = null,
+  viewingEarlierSession = false,
   preferredTerminal,
   effectiveTheme,
   rhythm,
@@ -341,6 +363,10 @@ export function ProjectWorkspace({
   onSaveMemory,
   onChangePhase,
   onOpenWorkspaceDrawer,
+  onRetryPlan,
+  onShowLatestSession,
+  onChangeRhythm,
+  onReorderTask,
   onSelectLiveTab,
   onChangeProviderOverride,
   onChangeCapabilities,
@@ -420,6 +446,15 @@ export function ProjectWorkspace({
     () => tasks.filter((t) => t.project_id === project.id),
     [project.id, tasks],
   );
+
+  /** Moves a task one place among this project's tasks with the same status. */
+  function moveTask(taskId: string, step: -1 | 1) {
+    const position = groupPosition(projectTasks, taskId);
+    const target = (position?.index ?? 0) + step;
+    if (position && target >= 0 && target < position.size) {
+      onReorderTask(taskId, target);
+    }
+  }
 
   const latestSessionFor = (taskId: string): SessionRecord | null =>
     sessions
@@ -578,7 +613,7 @@ export function ProjectWorkspace({
                       .filter((l) => l.trim() && !l.startsWith("#"))
                       .slice(0, 2)
                       .join(" ") ||
-                    "Chat with your Project Lead. It keeps memory in local Markdown files and spawns isolated fresh-context subagent terminals to save tokens."}
+                    "Chat with your Project Lead. It keeps memory in local Markdown files and spawns fresh-context subagent terminals to save tokens."}
                 </p>
               </div>
 
@@ -647,7 +682,7 @@ export function ProjectWorkspace({
                       + Image
                     </button>
                     <span className="kleiber-mono rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2 py-0.5 text-ui-10h text-[var(--green)]">
-                      0 MCP · local .md
+                      Memory: local .md
                     </span>
                   </div>
                   <button
@@ -869,7 +904,7 @@ export function ProjectWorkspace({
                       + Image
                     </button>
                     <span className="kleiber-mono text-ui-10 text-[var(--green)]">
-                      Subagents: 0 history · 0 MCP
+                      Subagents start with a fresh context
                     </span>
                   </div>
                   <button
@@ -986,10 +1021,18 @@ export function ProjectWorkspace({
                   </p>
                 ) : (
                   (taskSubTab === "active" ? nowRows : doneRows).map((row) => (
+                    <div key={row.task.id} className="group relative">
                     <button
-                      key={row.task.id}
                       type="button"
                       onClick={() => onSelectTask(row.task.id, true)}
+                      onKeyDown={(e) => {
+                        if (!e.altKey) return;
+                        const step =
+                          e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
+                        if (step === 0) return;
+                        e.preventDefault();
+                        moveTask(row.task.id, step);
+                      }}
                       className={`flex w-full flex-col gap-1 rounded-[8px] border px-3 py-2.5 text-left transition ${
                         activeRow?.task.id === row.task.id
                           ? "border-[var(--border-hover)] bg-[var(--bg-active-row)]"
@@ -1020,6 +1063,22 @@ export function ProjectWorkspace({
                         </span>
                       </div>
                     </button>
+                    {(groupPosition(projectTasks, row.task.id)?.size ?? 0) > 1 && (
+                      <span className="absolute right-2 top-2 hidden gap-0.5 group-focus-within:inline-flex group-hover:inline-flex">
+                        {([-1, 1] as const).map((step) => (
+                          <button
+                            key={step}
+                            type="button"
+                            aria-label={`Move ${row.task.title} ${step < 0 ? "up" : "down"}`}
+                            onClick={() => moveTask(row.task.id, step)}
+                            className="rounded-[4px] border border-[var(--border)] bg-[var(--bg-btn)] px-1.5 text-ui-10 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                          >
+                            {step < 0 ? "↑" : "↓"}
+                          </button>
+                        ))}
+                      </span>
+                    )}
+                    </div>
                   ))
                 )}
               </div>
@@ -1028,10 +1087,18 @@ export function ProjectWorkspace({
 
           {inspectorTab === "terminal" && (
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3.5 py-1.5 text-ui-11 text-[var(--ink-muted)]">
+                Next launch runs as
+                <RhythmSwitch rhythm={rhythm} onChange={onChangeRhythm} />
+              </div>
               <div className="min-h-0 flex-1 overflow-hidden">
                 <ConductorStage
                   row={activeRow}
                   launchPlan={launchPlan}
+                  planError={planError}
+                  onRetryPlan={onRetryPlan}
+                  viewingEarlierSession={viewingEarlierSession}
+                  onShowLatestSession={onShowLatestSession}
                   providers={providers}
                   preferredTerminal={preferredTerminal}
                   effectiveTheme={effectiveTheme}

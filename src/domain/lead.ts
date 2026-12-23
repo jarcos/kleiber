@@ -1,3 +1,4 @@
+import { classifyInputRequest, classifyTaskBlocker } from "./conductorStage";
 import type { InputRequest } from "./godMode";
 import type { Task } from "./portfolio";
 import type { SessionRecord, WorktreeRelease } from "./session";
@@ -109,14 +110,20 @@ export interface UnifiedInboxItem {
   hasLiveTerminal: boolean;
   category: "decision" | "gate" | "quota";
   summary: string;
+  /** Nothing is recorded to answer: the agent is asking inside its live terminal. */
+  waitsInTerminal: boolean;
 }
 
-/** Merges manual blocked tasks and God Mode input requests into one de-duplicated Inbox list. */
+/**
+ * Merges blocked tasks, God Mode input requests and live terminals waiting for input into one
+ * de-duplicated Inbox list. `waitingByTmuxSession` maps a tmux session to what it waits for.
+ */
 export function buildUnifiedInbox(
   tasks: Task[],
   projects: { id: string; name: string }[],
   sessions: SessionRecord[],
   openInputRequests: InputRequest[],
+  waitingByTmuxSession: Record<string, string> = {},
 ): UnifiedInboxItem[] {
   const byTaskId = new Map<string, InputRequest>();
   for (const req of openInputRequests) {
@@ -130,30 +137,35 @@ export function buildUnifiedInbox(
       .map((s) => s.task_id),
   );
 
+  const terminalPrompts = new Map<string, string>();
+  for (const session of sessions) {
+    const prompt = session.tmux_session
+      ? waitingByTmuxSession[session.tmux_session]
+      : undefined;
+    if (prompt && session.status === "running") {
+      terminalPrompts.set(session.task_id, prompt);
+    }
+  }
+
   const items: UnifiedInboxItem[] = [];
   for (const task of tasks) {
     const req = byTaskId.get(task.id) ?? null;
-    if (task.status !== "awaiting_decision" && !req) continue;
+    const terminalPrompt = terminalPrompts.get(task.id) ?? null;
+    if (task.status !== "awaiting_decision" && !req && !terminalPrompt) continue;
     if (task.status === "done") continue;
 
     const projectName =
       projects.find((p) => p.id === task.project_id)?.name ?? task.project_id;
-    const raw = req?.question ?? task.blocked_by ?? "Needs your decision.";
-    const lower = raw.toLowerCase();
-    let category: UnifiedInboxItem["category"] = "decision";
-    if (
-      req?.kind === "retry_cap_reached" ||
-      lower.includes("verification gate failed") ||
-      lower.includes(".gate failed")
-    ) {
-      category = "gate";
-    } else if (
-      req?.kind === "providers_exhausted" ||
-      lower.includes("providers exhausted") ||
-      lower.includes("out of quota")
-    ) {
-      category = "quota";
-    }
+    // Same classification as the task rows, so both always agree.
+    const blocker = req
+      ? classifyInputRequest(req)
+      : classifyTaskBlocker(task, openInputRequests);
+    const category: UnifiedInboxItem["category"] =
+      blocker === "gate_failed"
+        ? "gate"
+        : blocker === "quota"
+          ? "quota"
+          : "decision";
 
     items.push({
       task,
@@ -161,7 +173,13 @@ export function buildUnifiedInbox(
       inputRequest: req,
       hasLiveTerminal: liveManualTaskIds.has(task.id),
       category,
-      summary: raw,
+      summary:
+        req?.question ??
+        task.blocked_by ??
+        terminalPrompt ??
+        "Needs your decision.",
+      waitsInTerminal:
+        !req && task.status !== "awaiting_decision" && terminalPrompt !== null,
     });
   }
   return items;

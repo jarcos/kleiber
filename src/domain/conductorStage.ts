@@ -1,5 +1,5 @@
 import type { InputRequest } from "./godMode";
-import type { TaskComplexity } from "./health";
+import type { ProviderKind, TaskComplexity } from "./health";
 import { describeCompletion, type Project, type Task } from "./portfolio";
 import type { SessionRecord } from "./session";
 
@@ -48,6 +48,12 @@ export function describeSessionWorktree(
   return { branch: `kleiber/${leaf}`, path };
 }
 
+export function classifyInputRequest(request: InputRequest): BlockerCategory {
+  if (request.kind === "retry_cap_reached") return "gate_failed";
+  if (request.kind === "providers_exhausted") return "quota";
+  return "decision";
+}
+
 /** Distinguishes manual decisions, God Mode questions, gate failures, and quota pauses. */
 export function classifyTaskBlocker(
   task: Task,
@@ -57,14 +63,11 @@ export function classifyTaskBlocker(
   const open = openInputRequests.find(
     (r) => r.task_id === task.id && r.answer === null,
   );
-  if (open) {
-    if (open.kind === "retry_cap_reached") return "gate_failed";
-    if (open.kind === "providers_exhausted") return "quota";
-    return "decision";
-  }
+  if (open) return classifyInputRequest(open);
   const text = (task.blocked_by ?? "").toLowerCase();
   if (
     text.includes("verification gate failed") ||
+    text.includes("verification failed:") ||
     text.includes("retry cap reached") ||
     text.includes(".gate failed")
   ) {
@@ -221,6 +224,40 @@ export function formatTierBadge(complexity: TaskComplexity): string {
   }
 }
 
+function providerBadge(session: SessionRecord): string {
+  switch (session.provider_kind) {
+    case "claude_cli":
+      return "CLAUDE-CODE";
+    case "codex_cli":
+      return "CODEX";
+    case "agy_cli":
+      return "ANTIGRAVITY";
+    default:
+      return (session.provider_name.split(" (")[0] ?? "").toUpperCase();
+  }
+}
+
+/** Describes the MCP servers of a planned or recorded session without inventing a count. */
+export function describeMcpSelection(
+  providerKind: ProviderKind,
+  selected: string[],
+): { label: string; detail: string } {
+  if (providerKind === "agy_cli") {
+    return {
+      label: "agy MCP config",
+      detail:
+        "Antigravity loads the MCP servers enabled in its own configuration.",
+    };
+  }
+  return {
+    label: `${selected.length} MCP`,
+    detail:
+      selected.length > 0
+        ? `Selected MCPs: ${selected.join(", ")}`
+        : "No MCP servers selected",
+  };
+}
+
 export function buildTaskRowPresentation(
   task: Task,
   projects: Project[],
@@ -235,7 +272,7 @@ export function buildTaskRowPresentation(
   const latestSession = matchingSessions[0] ?? null;
 
   let tone: TaskVisualTone = "ready";
-  let statusLabel = "Ready · 0 MCP";
+  let statusLabel = "Ready";
   if (task.status === "awaiting_decision") {
     const category = classifyTaskBlocker(task, openInputRequests);
     if (category === "gate_failed") {
@@ -268,15 +305,8 @@ export function buildTaskRowPresentation(
     statusLabel = "Backlog";
   }
 
-  const providerTag = latestSession
-    ? latestSession.provider_kind === "claude_cli"
-      ? "CLAUDE-CODE"
-      : latestSession.provider_kind === "codex_cli"
-        ? "CODEX"
-        : "ANTIGRAVITY"
-    : task.complexity === "deep"
-      ? "CLAUDE-CODE"
-      : "ANTIGRAVITY";
+  // Routing follows live quota, so no provider is known until a session runs.
+  const providerTag = latestSession ? providerBadge(latestSession) : "AUTO";
 
   return {
     task,

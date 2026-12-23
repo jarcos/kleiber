@@ -168,15 +168,15 @@ describe("conductorStage pure domain helpers", () => {
   it("builds task row presentation labels and model tags", () => {
     const blocked = buildTaskRowPresentation(tasks[0]!, projects, sessions);
     expect(blocked.tone).toBe("blocked");
-    expect(blocked.modelTag).toBe("CLAUDE-CODE / DEEP");
+    expect(blocked.modelTag).toBe("AUTO / DEEP");
 
     const running = buildTaskRowPresentation(tasks[1]!, projects, sessions);
     expect(running.statusLabel).toBe("In Progress · tmux");
     expect(running.modelTag).toBe("ANTIGRAVITY / STD");
 
     const ready = buildTaskRowPresentation(tasks[2]!, projects, sessions);
-    expect(ready.statusLabel).toBe("Ready · 0 MCP");
-    expect(ready.modelTag).toBe("ANTIGRAVITY / LIGHT");
+    expect(ready.statusLabel).toBe("Ready");
+    expect(ready.modelTag).toBe("AUTO / LIGHT");
 
     const verified = buildTaskRowPresentation(tasks[3]!, projects, sessions);
     expect(verified.statusLabel).toBe("Done");

@@ -22,8 +22,8 @@ const NAVIGATION_ITEMS: PaletteItem[] = [
   {
     id: "nav-decisions",
     kind: "navigate",
-    title: "Go to Decisions",
-    subtitle: "Blocked tasks awaiting human decision across all workspaces",
+    title: "Go to Inbox",
+    subtitle: "Decisions, failed gates and quota pauses across all workspaces",
     badge: "Attention",
     targetId: "decisions",
   },
@@ -38,8 +38,9 @@ const NAVIGATION_ITEMS: PaletteItem[] = [
   {
     id: "nav-god-mode",
     kind: "navigate",
-    title: "Go to God Mode",
-    subtitle: "Running, queued and waiting autonomous tasks across the portfolio",
+    title: "Go to Autopilot",
+    subtitle:
+      "God Mode: running, queued and waiting autonomous tasks across the portfolio",
     badge: "God Mode",
     targetId: "god_mode",
   },

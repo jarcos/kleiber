@@ -36,18 +36,18 @@ Edita **Project profile** entre los marcadores de [KLEIBER.md](./conventions/KLE
 
 ## Navegación
 
-En la barra izquierda eliges el proyecto o una vista global. Dentro de un proyecto, la vista central aloja un único hilo vivo del **Project Lead** que lanza terminales de subagente aisladas directamente y muestra sus tarjetas de estado en línea. Un **Inspector** derecho plegable alterna entre **Tasks** (Active y Done), **Terminal** (sesión tmux integrada con envío bidireccional **Sync to Lead**) y **Memory** (`MEMORY.md` y `lead-thread.md`). La vista global **Ready Queue** conserva la lista clásica de tareas y el panel en tres columnas. Al abrir la aplicación, Kleiber da preferencia a un proyecto prioritario. La cifra de cada proyecto indica sus tareas abiertas. El punto ámbar señala una decisión pendiente, el azul indica actividad, el verde indica otras tareas abiertas y el gris indica que no hay tareas abiertas. Las decisiones tienen preferencia.
+En la barra izquierda eliges el proyecto o una vista global. Dentro de un proyecto, la vista central aloja un único hilo vivo del **Project Lead** que lanza terminales de subagente directamente y muestra sus tarjetas de estado en línea. Un **Inspector** derecho plegable alterna entre **Tasks** (Active y Done), **Terminal** (sesión tmux integrada con envío bidireccional **Sync to Lead**) y **Memory** (`MEMORY.md` y `lead-thread.md`). La vista global **Ready Queue** conserva la lista clásica de tareas y el panel en tres columnas. Al abrir la aplicación, Kleiber da preferencia a un proyecto prioritario. La cifra de cada proyecto indica sus tareas abiertas. El punto ámbar señala una decisión pendiente, el azul indica actividad, el verde indica otras tareas abiertas y el gris indica que no hay tareas abiertas. Las decisiones tienen preferencia.
 
 | Vista | Para qué sirve |
 |---|---|
 | Active | Revisa las tareas del proyecto en Awaiting Decision, In Progress, Verification, To Do y Backlog dentro de la pestaña **Tasks** del inspector derecho. |
 | Done | Reúne las tareas terminadas del proyecto. Los seis estados aparecen como grupos y encabezados al exportar. No hay un tablero de seis columnas para arrastrar tarjetas. |
-| Inbox | Centraliza en una sola bandeja las decisiones bloqueadas, verificaciones fallidas, pausas por cuota y preguntas de Autopilot de todos los proyectos. |
+| Inbox | Centraliza en una sola bandeja las decisiones bloqueadas, verificaciones fallidas, pausas por cuota, preguntas de Autopilot y terminales que esperan respuesta de todos los proyectos. |
 | Ready Queue | Muestra To Do e In Progress de todos los proyectos en la cola de tres paneles. Comprueba las dependencias, ya que también aparecen tareas que aún no se pueden iniciar. |
 | Orchestrator & Insights | Permite ejecutar un lote limitado, revisar estadísticas y valorar propuestas. |
 | Autopilot | Gestiona la programación continua de God Mode, la supervisión de sesiones manuales, las preguntas y los proyectos excluidos. El indicador de la barra lateral también abre esta vista. |
 
-Con **⌘K** puedes buscar en títulos, subtítulos y etiquetas. Escribe parte de una ruta, un título, un modelo o un resumen de sesión y pulsa un resultado. Aparecen hasta 12. Los resultados **Start** seleccionan una tarea abierta para revisarla. Inicia el trabajo en el panel derecho. Los resultados de sesiones llevan a la tarea y pueden mostrar el intento más reciente aunque elijas otro anterior. Para ver un registro histórico exacto, consulta su archivo JSONL.
+Con **⌘K** puedes buscar en títulos, subtítulos y etiquetas. Escribe parte de una ruta, un título, un modelo o un resumen de sesión y pulsa un resultado. Aparecen hasta 12. Los resultados **Start** seleccionan una tarea abierta para revisarla. Inicia el trabajo en el panel derecho. Los resultados de sesiones abren esa sesión exacta en la pestaña **Terminal**. Si es anterior, **Back to latest** vuelve al intento actual.
 
 ### Atajos de teclado
 
@@ -199,7 +199,7 @@ Por ejemplo, selecciona Ask antes de revisar un repositorio recién clonado y co
 
 ## Inicio y contexto
 
-Selecciona una tarea y elige **Conductor** para conversar en directo u **Orchestrator** para una ejecución sin interacción. Cuando hay un plan, el panel derecho muestra el proveedor recomendado, el modelo y una estimación del contexto. Antes del primer inicio, consulta **Command preview**. Si ya hubo un intento, su registro puede ocupar el lugar de la vista previa. La lista de tareas identifica las sesiones registradas de Codex con la etiqueta CODEX. Elige **Auto** o selecciona un proveedor en el cuadro de instrucciones. Revisa el proveedor, las capacidades y el texto sin enviar al cambiar de tarea.
+Selecciona una tarea y elige **Conductor** para conversar en directo u **Orchestrator** para una ejecución sin interacción. Cuando hay un plan, el panel derecho muestra el proveedor recomendado, el modelo y una estimación del contexto. Antes del primer inicio, consulta **Command preview**. En un proyecto, el selector de modo está en la pestaña **Terminal**. La lista de tareas identifica las sesiones registradas de Codex con la etiqueta CODEX. Elige **Auto** o selecciona un proveedor en el cuadro de instrucciones. Revisa el proveedor, las capacidades y el texto sin enviar al cambiar de tarea.
 
 - Pulsa **Start Agent** o **Run Autonomous** según el modo. Para incluir una instrucción concreta, escríbela en **Guide Conductor** y envíala con la flecha o Intro. Por ejemplo, «Conserva la API JSON actual». El trabajo comienza en cuanto lo envías. Durante una sesión interactiva, escribe directamente en la terminal.
 - Una sesión nueva recibe la tarea, prioridad, nivel, verificación, indicación de leer `AGENTS.md` si existe, memoria L0, nombres de MCP seleccionados, rutas de imágenes, último informe de relevo disponible y notas del operador. **0 chat history** indica un inicio sin historial. Resume puede recuperar una conversación de la CLI.
@@ -208,7 +208,7 @@ Selecciona una tarea y elige **Conductor** para conversar en directo u **Orchest
 
 ### Seleccionar herramientas MCP
 
-Los servidores MCP proporcionan herramientas al agente. Si ninguna entrada del catálogo coincide, Kleiber no selecciona ninguna. Abre **0 MCP** en el cuadro de instrucciones e introduce capacidades separadas por comas, como `design, browser`. Pasa el puntero sobre el recuento MCP del panel derecho para ver los nombres seleccionados. Borra el campo al terminar. El cuadro muestra las peticiones y el proyecto puede tener selecciones automáticas. La indicación **0 MCP** de la cola puede ser inexacta.
+Los servidores MCP proporcionan herramientas al agente. Si ninguna entrada del catálogo coincide, Kleiber no selecciona ninguna. Abre el botón MCP del cuadro de instrucciones e introduce capacidades separadas por comas, como `design, browser`. Pasa el puntero sobre el recuento MCP del panel derecho para ver los nombres seleccionados. Borra el campo al terminar. El cuadro muestra las peticiones y el proyecto puede tener selecciones automáticas.
 
 Con Kleiber cerrado, edita `mcpCatalog` en `~/.kleiber/config.json` y vuelve a abrir la aplicación. Por ejemplo, añade esta entrada a la lista después de adaptarla al servidor stdio que tengas instalado.
 
@@ -316,7 +316,7 @@ En **Manual sessions**, consulta **Working**, **Needs input** e **Idle at prompt
 
 ## Métricas y avisos
 
-**Orchestrator & Insights** muestra las ejecuciones registradas, el porcentaje de éxito al primer intento, el ahorro estimado de tokens MCP y los resultados por proveedor, modelo y nivel con las duraciones medias. Las verificaciones manuales, las de lotes y las de God Mode alimentan la telemetría local. Interpreta con cautela la cifra del primer intento. El cálculo actual incluye resultados sin fallo aunque falte la verificación y los reintentos pueden generar registros separados.
+**Orchestrator & Insights** muestra las ejecuciones registradas, el porcentaje de éxito al primer intento, el ahorro estimado de tokens MCP y los resultados por proveedor, modelo y nivel con las duraciones medias. Las verificaciones manuales, las de lotes y las de God Mode alimentan la telemetría local. Interpreta con cautela la cifra del primer intento. Solo cuenta como éxito si la verificación se ejecutó de verdad y ninguna ejecución previa de la misma tarea la había fallado. Los proyectos sin verificación quedan fuera. Los registros de la versión 0.2.0 y anteriores seguían una regla más laxa.
 
 **Analyze Telemetry** busca patrones por proyecto. Dos fallos en Light o Standard pueden motivar una propuesta de subir de nivel. Dos ejecuciones Deep satisfactorias de 120 segundos o menos pueden sugerir un nivel inferior. Un motivo de fallo repetido puede originar una regla de memoria. Lee la justificación y la propuesta antes de elegir **Approve** o **Dismiss**. Aprobar una regla de memoria añade una línea `[Rule]` a `MEMORY.md` del proyecto. Aprobar una recomendación de nivel registra la decisión. Aplica tú el nivel sugerido en las tareas futuras. Por ejemplo, elige Standard para documentación rutinaria tras revisar los datos que justifican bajar de nivel.
 

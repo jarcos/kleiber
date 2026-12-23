@@ -1,3 +1,4 @@
+import { RhythmSwitch } from "./RhythmSwitch";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   TaskListTab,
@@ -203,34 +204,7 @@ export function TaskListPane({
           </h2>
         </div>
 
-        <div
-          role="group"
-          aria-label="Execution Rhythm"
-          className="inline-flex shrink-0 rounded-[5px] border border-[var(--border)] bg-[var(--bg-sidebar)] p-0.5"
-        >
-          <button
-            type="button"
-            onClick={() => onChangeRhythm("conductor")}
-            className={`rounded-[3px] px-2 py-[3px] text-ui-11 font-medium transition ${
-              rhythm === "conductor"
-                ? "bg-[var(--bg-active-row)] text-[var(--ink-primary)]"
-                : "text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]"
-            }`}
-          >
-            Conductor
-          </button>
-          <button
-            type="button"
-            onClick={() => onChangeRhythm("orchestrator")}
-            className={`rounded-[3px] px-2 py-[3px] text-ui-11 font-medium transition ${
-              rhythm === "orchestrator"
-                ? "bg-[var(--bg-active-row)] text-[var(--ink-primary)]"
-                : "text-[var(--ink-muted)] hover:text-[var(--ink-secondary)]"
-            }`}
-          >
-            Orchestrator
-          </button>
-        </div>
+        <RhythmSwitch rhythm={rhythm} onChange={onChangeRhythm} />
       </div>
 
       <div className="flex items-center justify-between px-4 pb-1.5 pt-2.5">

@@ -6,6 +6,7 @@ import {
   type LiveSessionTab,
   type SharedWorkspaceNotice,
   type TaskRowPresentation,
+  describeMcpSelection,
 } from "../domain/conductorStage";
 import type { InputRequest } from "../domain/godMode";
 import type { ProviderProfile } from "../domain/health";
@@ -38,6 +39,12 @@ const EXTERNAL_TERMINAL_LABEL: Record<PreferredTerminal, string> = {
 interface ConductorStageProps {
   row: TaskRowPresentation | null;
   launchPlan: LaunchPlan | null;
+  /** Why the launch could not be prepared, if it failed. */
+  planError?: string | null;
+  onRetryPlan?: () => void;
+  /** The session shown is an earlier one the operator picked, not the latest. */
+  viewingEarlierSession?: boolean;
+  onShowLatestSession?: () => void;
   providers: ProviderProfile[];
   preferredTerminal: PreferredTerminal;
   effectiveTheme: "dark" | "light";
@@ -100,6 +107,10 @@ interface ConductorStageProps {
 export function ConductorStage({
   row,
   launchPlan,
+  planError = null,
+  onRetryPlan,
+  viewingEarlierSession = false,
+  onShowLatestSession,
   providers,
   preferredTerminal,
   effectiveTheme,
@@ -215,6 +226,12 @@ export function ConductorStage({
   const canResume = canResumeSession(latestSession, task.status, rhythm);
   const worktreeSummary = describeSessionWorktree(latestSession);
   const isBusy = launching || busyKey !== null;
+  const plannedMcp = launchPlan
+    ? describeMcpSelection(
+        launchPlan.recommendation.provider_kind,
+        launchPlan.mcp_selection.selected_servers,
+      )
+    : null;
 
   async function handleBlockerReplySubmit(event: FormEvent) {
     event.preventDefault();
@@ -251,7 +268,20 @@ export function ConductorStage({
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
-          {hasRunningSession && latestSession ? (
+          {viewingEarlierSession ? (
+            <>
+              <span className="text-ui-12 text-[var(--ink-muted)]">
+                Earlier session
+              </span>
+              <button
+                type="button"
+                onClick={onShowLatestSession}
+                className="inline-flex h-[30px] items-center rounded-[5px] bg-[var(--btn-primary-bg)] px-3 text-ui-12 font-medium text-[var(--btn-primary-ink)] transition hover:bg-[var(--btn-primary-hover)]"
+              >
+                Back to latest
+              </button>
+            </>
+          ) : hasRunningSession && latestSession ? (
             <>
               <button
                 type="button"
@@ -386,15 +416,15 @@ export function ConductorStage({
           </button>
           <span
             title={
-              launchPlan?.mcp_selection.selected_servers.length
-                ? `Selected MCPs: ${launchPlan.mcp_selection.selected_servers.join(", ")}`
-                : "Zero MCP servers loaded"
+              plannedMcp?.detail ?? "Known once a launch is prepared"
             }
             className="kleiber-mono inline-flex items-center rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1 text-ui-11 text-[var(--green)]"
           >
-            {launchPlan
-              ? `${launchPlan.mcp_selection.selected_servers.length} MCP (-${Math.round(launchPlan.mcp_selection.estimated_tokens_saved / 1000)}k tok)`
-              : "0 MCP (-38k tok)"}
+            {launchPlan && plannedMcp
+              ? launchPlan.recommendation.provider_kind === "agy_cli"
+                ? plannedMcp.label
+                : `${plannedMcp.label} (-${Math.round(launchPlan.mcp_selection.estimated_tokens_saved / 1000)}k tok)`
+              : "MCP: no plan yet"}
           </span>
           <span className="kleiber-mono inline-flex items-center rounded-[5px] border border-[var(--border)] bg-[var(--bg-window)] px-2.5 py-1 text-ui-11 text-[var(--ink-body)]">
             {launchPlan?.rtk_enabled ? "rtk on" : "rtk off"}
@@ -658,7 +688,7 @@ export function ConductorStage({
                   {showRawLogs ? "Formatted" : "Raw JSON"}
                 </button>
               )}
-              {!hasInteractivePty && launchPlan && (
+              {!hasInteractivePty && !viewingEarlierSession && launchPlan && (
                 <button
                   type="button"
                   onClick={() => setShowCommandPreview((v) => !v)}
@@ -719,6 +749,28 @@ export function ConductorStage({
             />
           ) : (
             <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3.5 text-ui-11h leading-[1.65] text-[var(--ink-body)]">
+              {showCommandPreview && launchPlan && (
+                <div className="kleiber-mono mb-3 whitespace-pre-wrap break-words rounded border border-[var(--border)] bg-[var(--bg-sidebar)] p-2.5 text-ui-11 text-[var(--ink-secondary)]">
+                  $ {launchPlan.command_preview}
+                </div>
+              )}
+              {planError && !viewingEarlierSession && (
+                <div
+                  role="alert"
+                  className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--red)] px-3 py-2 text-ui-12 text-[var(--red)]"
+                >
+                  <span>Could not prepare a launch: {planError}</span>
+                  {onRetryPlan && (
+                    <button
+                      type="button"
+                      onClick={onRetryPlan}
+                      className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-btn)] px-2.5 py-1 text-ui-11 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                    >
+                      Retry
+                    </button>
+                  )}
+                </div>
+              )}
               {latestSession ? (
                 <>
                   <div className="kleiber-mono mb-2 text-[var(--blue)]">
@@ -814,13 +866,8 @@ export function ConductorStage({
                     Context Pack: ~{launchPlan.context_pack.estimated_tokens}{" "}
                     tokens · {launchPlan.recommendation.reason}
                   </p>
-                  {showCommandPreview && (
-                    <div className="mt-2 rounded border border-[var(--border)] bg-[var(--bg-sidebar)] p-2.5 text-ui-11 text-[var(--ink-secondary)]">
-                      $ {launchPlan.command_preview}
-                    </div>
-                  )}
                 </div>
-              ) : (
+              ) : planError ? null : (
                 <p className="font-sans text-ui-12 text-[var(--ink-muted)]">
                   Preparing Fresh Context Pack...
                 </p>
@@ -830,7 +877,7 @@ export function ConductorStage({
         </div>
       </div>
 
-      {!hasInteractivePty && (
+      {!hasInteractivePty && !viewingEarlierSession && (
         <div className="shrink-0 px-6 pb-4">
           <form
             onSubmit={handleComposerSubmit}
@@ -890,7 +937,7 @@ export function ConductorStage({
                 >
                   {capabilitiesText.trim()
                     ? `MCP: ${capabilitiesText}`
-                    : "0 MCP"}
+                    : (plannedMcp?.label ?? "MCP tools")}
                 </button>
 
                 <button

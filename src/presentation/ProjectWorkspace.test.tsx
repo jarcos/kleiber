@@ -193,6 +193,8 @@ function baseProps() {
     onSaveMemory: vi.fn().mockResolvedValue(undefined),
     onChangePhase: vi.fn().mockResolvedValue(undefined),
     onOpenWorkspaceDrawer: vi.fn(),
+    onChangeRhythm: vi.fn(),
+    onReorderTask: vi.fn(),
     onSelectLiveTab: vi.fn(),
     onChangeProviderOverride: vi.fn(),
     onChangeCapabilities: vi.fn(),

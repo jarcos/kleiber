@@ -130,6 +130,16 @@ function InboxCard({
             Mark Done
           </button>
         </form>
+      ) : item.waitsInTerminal ? (
+        <div className="mt-3">
+          <button
+            type="button"
+            onClick={() => onOpenInProject(item.task.project_id, item.task.id)}
+            className="h-[30px] rounded-[5px] bg-[var(--btn-primary-bg)] px-3 text-ui-12 font-medium text-[var(--btn-primary-ink)] hover:bg-[var(--btn-primary-hover)]"
+          >
+            Answer in terminal
+          </button>
+        </div>
       ) : (
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <button

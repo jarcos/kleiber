@@ -121,4 +121,58 @@ describe("Project Lead & Unified Inbox domain helpers", () => {
       category: "quota",
     });
   });
+
+  it("classifies batch failures like the task rows and lists terminals waiting for input", () => {
+    const blocked = (id: string, blockedBy: string): Task => ({
+      id,
+      project_id: "p1",
+      external_code: null,
+      title: id,
+      description: "",
+      status: "awaiting_decision",
+      priority: "medium",
+      complexity: "light",
+      verification_command: null,
+      depends_on: [],
+      blocked_by: blockedBy,
+    });
+    const batch = (cause: string) =>
+      `Autonomous batch stopped after 2 unsuccessful attempt(s): ${cause}`;
+    const live: Task = {
+      ...blocked("live", ""),
+      status: "in_progress",
+      blocked_by: null,
+    };
+    const items = buildUnifiedInbox(
+      [
+        blocked("gate", batch("verification failed: 2 tests failed")),
+        blocked("quota", batch("rate limit hit: try later")),
+        blocked("cap", "Retry cap reached"),
+        live,
+      ],
+      [{ id: "p1", name: "Demo" }],
+      [
+        {
+          id: "s1",
+          project_id: "p1",
+          task_id: "live",
+          status: "running",
+          tmux_session: "kleiber-s1",
+        } as SessionRecord,
+      ],
+      [],
+      { "kleiber-s1": "Permission approval required" },
+    );
+    expect(items.map((i) => [i.task.id, i.category])).toEqual([
+      ["gate", "gate"],
+      ["quota", "quota"],
+      ["cap", "gate"],
+      ["live", "decision"],
+    ]);
+    expect(items[3]).toMatchObject({
+      waitsInTerminal: true,
+      summary: "Permission approval required",
+    });
+    expect(items[0]!.waitsInTerminal).toBe(false);
+  });
 });

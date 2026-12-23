@@ -34,6 +34,7 @@ describe("InboxView", () => {
       },
       hasLiveTerminal: true,
       category: "gate",
+      waitsInTerminal: false,
       summary: "\x1b[41mLine 1\x1b[0m\nLine 2\nLine 3\nLine 4",
     },
     {
@@ -54,6 +55,7 @@ describe("InboxView", () => {
       inputRequest: null,
       hasLiveTerminal: false,
       category: "decision",
+      waitsInTerminal: false,
       summary: "Plausible or PostHog?",
     },
     {
@@ -84,6 +86,7 @@ describe("InboxView", () => {
       },
       hasLiveTerminal: false,
       category: "quota",
+      waitsInTerminal: false,
       summary: "All providers exhausted",
     },
   ];
