@@ -31,6 +31,7 @@ function setup() {
       onListFonts={vi.fn().mockResolvedValue([])}
       quotas={[]}
       readiness={[]}
+      appVersion="9.8.7"
       updateInfo={null}
       installingUpdate={false}
       effectiveTheme="dark"
@@ -127,6 +128,14 @@ describe("SettingsModal tabs", () => {
   });
 });
 
+describe("App updates", () => {
+  it("shows the version of the running app before any update check", async () => {
+    const t = setup();
+    await t.user.click(t.tab("Updates"));
+    expect(screen.getByText(/Running Kleiber v9\.8\.7/)).toBeInTheDocument();
+  });
+});
+
 describe("Default terminal permission mode", () => {
   const select = () =>
     screen.getByRole("combobox", {
@@ -152,6 +161,12 @@ describe("Default terminal permission mode", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       /run commands and change files without confirmation/i,
     );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /Codex also runs without its sandbox/,
+    );
+    expect(
+      screen.getByText(/new Claude Code, agy and Codex agent terminals/),
+    ).toBeInTheDocument();
     await t.user.click(screen.getByRole("button", { name: "Save Settings" }));
     expect(t.onSave).toHaveBeenCalledWith(
       expect.objectContaining({ terminalPermissionMode: "skip" }),

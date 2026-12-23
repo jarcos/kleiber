@@ -197,7 +197,7 @@ The router uses the lower remaining percentage and chooses the eligible profile 
 | Auto | Requests the corresponding CLI auto mode. | Requests a workspace-write sandbox with on-request approval. |
 | Skip | Skips permission prompts. | **Bypasses approvals and the sandbox.** |
 
-For example, choose Ask before reviewing a new clone and inspect the CLI's actual permissions. Skip allows commands and file changes without confirmation. The setting applies to Codex even where the help text names only the other two providers.
+For example, choose Ask before reviewing a new clone and inspect the CLI's actual permissions. Skip allows commands and file changes without confirmation. The setting also covers the terminals the Project Lead starts.
 
 ## Launch and context
 

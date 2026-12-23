@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -14,12 +14,20 @@ pub struct TelemetryRecord {
     pub provider_name: String,
     pub model: String,
     pub complexity: TaskComplexity,
+    /// False when the project had no gate to run: such a session proves nothing about the model.
+    #[serde(default = "gate_ran_by_default")]
+    pub gate_ran: bool,
+    /// The gate passed and no earlier run of the same task had failed it.
     pub gate_passed_first_try: bool,
     pub estimated_mcp_tokens_saved: u32,
     pub rtk_enabled: bool,
     pub duration_secs: u64,
     pub failure_reason: Option<String>,
     pub recorded_at_unix: u64,
+}
+
+fn gate_ran_by_default() -> bool {
+    true
 }
 
 /// Aggregated performance metrics grouped by provider, model, and complexity tier.
@@ -73,7 +81,7 @@ impl SelfImprovementAnalyzer {
         type Key<'a> = (&'a str, &'a str, &'a str, TaskComplexity);
         let mut buckets: HashMap<Key<'_>, (u32, u32, u64, u64)> = HashMap::new();
 
-        for r in records {
+        for r in records.iter().filter(|r| r.gate_ran) {
             let entry = buckets
                 .entry((&r.provider_id, &r.provider_name, &r.model, r.complexity))
                 .or_insert((0, 0, 0, 0));
@@ -140,13 +148,16 @@ impl SelfImprovementAnalyzer {
             let low_tier_failures = proj_records
                 .iter()
                 .filter(|r| {
-                    !r.gate_passed_first_try
+                    r.gate_ran
+                        && !r.gate_passed_first_try
                         && matches!(
                             r.complexity,
                             TaskComplexity::Light | TaskComplexity::Standard
                         )
                 })
-                .count();
+                .map(|r| r.task_id.as_str())
+                .collect::<HashSet<_>>()
+                .len();
             if low_tier_failures >= 2
                 && !Self::has_existing(existing, project_id, ProposalKind::EscalateTier)
             {
@@ -156,7 +167,7 @@ impl SelfImprovementAnalyzer {
                     kind: ProposalKind::EscalateTier,
                     title: format!("Escalate routing tier for '{project_id}'"),
                     rationale: format!(
-                        "{low_tier_failures} Light/Standard runs failed the verification gate on first try."
+                        "{low_tier_failures} Light/Standard tasks failed the verification gate on first try."
                     ),
                     suggested_change:
                         "Route tricky modules in this project one tier higher (Standard -> Deep)."
@@ -264,6 +275,7 @@ mod tests {
                 "sonnet".into()
             },
             complexity,
+            gate_ran: true,
             gate_passed_first_try: passed,
             estimated_mcp_tokens_saved: 38_000,
             rtk_enabled: true,

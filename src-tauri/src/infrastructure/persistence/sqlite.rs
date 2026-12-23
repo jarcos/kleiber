@@ -14,7 +14,7 @@ use crate::domain::project::{Project, ProjectKind, ProjectPhase};
 use crate::domain::quota::QuotaState;
 use crate::domain::routing::{ModelEffort, ProviderKind, TaskComplexity};
 use crate::domain::session::{ExecutionMode, SessionRecord, SessionStatus};
-use crate::domain::task::{KanbanStatus, NewTaskInput, Task, TaskPriority};
+use crate::domain::task::{KanbanStatus, NewTaskInput, Task, TaskCompletion, TaskPriority};
 use crate::domain::task_order::{assign_positions, next_position};
 use crate::domain::telemetry::{
     ImprovementProposal, ProposalKind, ProposalStatus, TelemetryRecord,
@@ -45,6 +45,7 @@ struct RawTaskRow {
     verification_command: Option<String>,
     depends_on_json: String,
     blocked_by: Option<String>,
+    completion: Option<String>,
 }
 
 struct RawSessionRow {
@@ -72,7 +73,8 @@ struct RawSessionRow {
 }
 
 const SELECT_TASKS: &str = "SELECT id, project_id, external_code, title, description, status,
-            priority, complexity, verification_command, depends_on_json, blocked_by
+            priority, complexity, verification_command, depends_on_json, blocked_by,
+            completion
      FROM tasks";
 
 const SELECT_SESSIONS: &str =
@@ -230,8 +232,30 @@ impl SqliteRepository {
             "ALTER TABLE provider_quotas ADD COLUMN weekly_pct INTEGER NOT NULL DEFAULT 100",
             "ALTER TABLE provider_quotas ADD COLUMN weekly_reset_unix INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE sessions ADD COLUMN worktree_path TEXT",
+            "ALTER TABLE telemetry_records ADD COLUMN gate_ran INTEGER NOT NULL DEFAULT 1",
         ] {
             let _ = conn.execute(migration, []);
+        }
+
+        // How finished tasks were verified. The first time, it is recovered from what each task's
+        // sessions recorded; tasks without such a record stay unknown.
+        if conn
+            .execute("ALTER TABLE tasks ADD COLUMN completion TEXT", [])
+            .is_ok()
+        {
+            for (summary, completion) in [
+                ("Task closed (no gate configured)%", "no_gate"),
+                ("Verification gate passed%", "gate_passed"),
+            ] {
+                conn.execute(
+                    "UPDATE tasks SET completion = ?2 WHERE status = 'done' AND EXISTS (
+                         SELECT 1 FROM sessions
+                         WHERE sessions.task_id = tasks.id AND sessions.output_summary LIKE ?1
+                     )",
+                    [summary, completion],
+                )
+                .map_err(|e| format!("SQLite task completion backfill failed: {e}"))?;
+            }
         }
 
         // Manual task order. Existing rows get their current display order (per project, by
@@ -297,6 +321,7 @@ impl SqliteRepository {
             verification_command: row.get(8)?,
             depends_on_json: row.get(9)?,
             blocked_by: row.get(10)?,
+            completion: row.get(11)?,
         })
     }
 
@@ -330,8 +355,16 @@ impl SqliteRepository {
         let status: KanbanStatus = Self::decode_enum(&raw.status)?;
         let priority: TaskPriority = Self::decode_enum(&raw.priority)?;
         let complexity: TaskComplexity = Self::decode_enum(&raw.complexity)?;
-        let depends_on: Vec<String> =
+        let mut depends_on: Vec<String> =
             serde_json::from_str(&raw.depends_on_json).map_err(|e| e.to_string())?;
+        // Older versions could import a task that depended on itself and could never be closed.
+        depends_on.retain(|dep| *dep != raw.id && Some(dep) != raw.external_code.as_ref());
+
+        let completion: Option<TaskCompletion> = raw
+            .completion
+            .as_deref()
+            .map(Self::decode_enum)
+            .transpose()?;
 
         Task::new(NewTaskInput {
             id: raw.id,
@@ -346,6 +379,7 @@ impl SqliteRepository {
             depends_on,
             blocked_by: raw.blocked_by,
         })
+        .map(|task| task.with_completion(completion))
         .map_err(|e| e.to_string())
     }
 
@@ -437,6 +471,7 @@ impl SqliteRepository {
                 duration_secs: row.get(10)?,
                 failure_reason: row.get(11)?,
                 recorded_at_unix: row.get(12)?,
+                gate_ran: row.get::<_, i64>(13)? != 0,
             },
             row.get(6)?,
         ))
@@ -564,6 +599,11 @@ impl TaskRepository for SqliteRepository {
         let priority = Self::encode_enum(&task.priority())?;
         let complexity = Self::encode_enum(&task.complexity())?;
         let depends_json = serde_json::to_string(task.depends_on()).map_err(|e| e.to_string())?;
+        let completion = task
+            .completion()
+            .as_ref()
+            .map(Self::encode_enum)
+            .transpose()?;
 
         let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
         // A brand-new task goes to the end of its project; an update keeps its place.
@@ -578,8 +618,8 @@ impl TaskRepository for SqliteRepository {
             "INSERT INTO tasks (
                  id, project_id, external_code, title, description, status,
                  priority, complexity, verification_command, depends_on_json, blocked_by,
-                 position
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                 position, completion
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
              ON CONFLICT(id) DO UPDATE SET
                  project_id = excluded.project_id,
                  external_code = excluded.external_code,
@@ -590,7 +630,8 @@ impl TaskRepository for SqliteRepository {
                  complexity = excluded.complexity,
                  verification_command = excluded.verification_command,
                  depends_on_json = excluded.depends_on_json,
-                 blocked_by = excluded.blocked_by",
+                 blocked_by = excluded.blocked_by,
+                 completion = excluded.completion",
             params![
                 task.id(),
                 task.project_id(),
@@ -604,6 +645,7 @@ impl TaskRepository for SqliteRepository {
                 depends_json,
                 task.blocked_by(),
                 next_position(max_position),
+                completion,
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -822,7 +864,7 @@ impl TelemetryRepository for SqliteRepository {
             .prepare(
                 "SELECT id, project_id, task_id, provider_id, provider_name, model, complexity,
                         gate_passed_first_try, estimated_mcp_tokens_saved, rtk_enabled,
-                        duration_secs, failure_reason, recorded_at_unix
+                        duration_secs, failure_reason, recorded_at_unix, gate_ran
                  FROM telemetry_records",
             )
             .and_then(|mut s| {
@@ -840,9 +882,10 @@ impl TelemetryRepository for SqliteRepository {
             "INSERT INTO telemetry_records (
                  id, project_id, task_id, provider_id, provider_name, model, complexity,
                  gate_passed_first_try, estimated_mcp_tokens_saved, rtk_enabled,
-                 duration_secs, failure_reason, recorded_at_unix
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                 duration_secs, failure_reason, recorded_at_unix, gate_ran
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
              ON CONFLICT(id) DO UPDATE SET
+                 gate_ran = excluded.gate_ran,
                  gate_passed_first_try = excluded.gate_passed_first_try,
                  failure_reason = excluded.failure_reason",
             params![
@@ -859,6 +902,7 @@ impl TelemetryRepository for SqliteRepository {
                 record.duration_secs,
                 record.failure_reason,
                 record.recorded_at_unix,
+                i64::from(record.gate_ran),
             ],
         )
         .map(|_| ())
@@ -1222,6 +1266,7 @@ mod tests {
             provider_name: "Claude Code".into(),
             model: "sonnet".into(),
             complexity: TaskComplexity::Standard,
+            gate_ran: true,
             gate_passed_first_try: true,
             estimated_mcp_tokens_saved: 38_000,
             rtk_enabled: true,
@@ -1408,6 +1453,97 @@ mod tests {
                 .as_deref(),
             Some("~/.kleiber/worktrees/p1/t-new")
         );
+    }
+
+    #[test]
+    fn completion_evidence_persists_and_is_recovered_once_from_past_sessions() {
+        let dir = std::env::temp_dir().join(format!("kleiber-sqlite-done-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("legacy.db");
+        {
+            let repo = SqliteRepository::open_file(&path).unwrap();
+            let project = Project::new(
+                "p1",
+                "p1",
+                "~/Projects/p1",
+                ProjectKind::GitRepository,
+                ProjectPhase::Active,
+            )
+            .unwrap();
+            ProjectRepository::save(&repo, &project).unwrap();
+            for id in ["passed", "ungated", "unknown"] {
+                TaskRepository::save(&repo, &ordered_task(id, "p1", KanbanStatus::Done)).unwrap();
+            }
+            let conn = repo.conn.lock().unwrap();
+            for (task, summary) in [
+                ("passed", "Verification gate passed; task closed."),
+                (
+                    "ungated",
+                    "Task closed (no gate configured) and MEMORY.md updated.",
+                ),
+                ("unknown", "Session ended."),
+            ] {
+                conn.execute(
+                    "INSERT INTO sessions (id, project_id, task_id, provider_id, provider_name,
+                         provider_kind, model, effort, mode, status, allowed_mcps_json,
+                         estimated_mcp_tokens_saved, rtk_enabled, log_path, command_preview,
+                         started_at_unix, output_summary)
+                     VALUES (?1,'p1',?1,'c','C','claude_cli','m','low','conductor','completed',
+                         '[]',0,0,'l','c',1,?2)",
+                    [task, summary],
+                )
+                .unwrap();
+            }
+            conn.execute("ALTER TABLE tasks DROP COLUMN completion", [])
+                .unwrap();
+        }
+        let completion_of = |repo: &SqliteRepository, id: &str| {
+            TaskRepository::find_by_id(repo, id)
+                .unwrap()
+                .unwrap()
+                .completion()
+        };
+        {
+            let repo = SqliteRepository::open_file(&path).unwrap();
+            assert_eq!(
+                completion_of(&repo, "passed"),
+                Some(TaskCompletion::GatePassed)
+            );
+            assert_eq!(
+                completion_of(&repo, "ungated"),
+                Some(TaskCompletion::NoGate)
+            );
+            assert_eq!(completion_of(&repo, "unknown"), None);
+
+            let mut reopened = TaskRepository::find_by_id(&repo, "passed")
+                .unwrap()
+                .unwrap();
+            let none = std::collections::HashSet::new();
+            reopened.move_to(KanbanStatus::Todo, &none).unwrap();
+            reopened.move_to(KanbanStatus::Done, &none).unwrap();
+            TaskRepository::save(&repo, &reopened).unwrap();
+        }
+        let repo = SqliteRepository::open_file(&path).unwrap();
+        assert_eq!(completion_of(&repo, "passed"), Some(TaskCompletion::Manual));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn loads_an_older_task_that_depended_on_itself_without_that_dependency() {
+        let repo = repo_with_two_projects();
+        TaskRepository::save(&repo, &ordered_task("p1-loop", "p1", KanbanStatus::Todo)).unwrap();
+        repo.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE tasks SET external_code = 'loop', depends_on_json = '[\"loop\",\"other\"]'",
+                [],
+            )
+            .unwrap();
+        let task = TaskRepository::find_by_id(&repo, "p1-loop")
+            .unwrap()
+            .unwrap();
+        assert_eq!(task.depends_on(), ["other"]);
     }
 
     #[test]

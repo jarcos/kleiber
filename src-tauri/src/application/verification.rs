@@ -12,7 +12,7 @@ use crate::domain::gate::{CompletionRule, CompletionVerdict, GateEvaluation, Gat
 use crate::domain::handoff::append_milestone_to_memory;
 use crate::domain::project::ProjectKind;
 use crate::domain::session::SessionStatus;
-use crate::domain::task::KanbanStatus;
+use crate::domain::task::{KanbanStatus, TaskCompletion};
 
 /// Outcome of verifying a session against the project's deterministic gate (`.gate` / `.puerta`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,7 +119,12 @@ pub fn verify_session(
     let is_git = project.kind() == ProjectKind::GitRepository;
     match rule.judge(evaluation.verdict, is_git) {
         CompletionVerdict::Close => {
-            task.move_to(KanbanStatus::Done, &done_ids)
+            let completion = if evaluation.verdict == GateVerdict::Passed {
+                TaskCompletion::GatePassed
+            } else {
+                TaskCompletion::NoGate
+            };
+            task.complete(completion, &done_ids)
                 .map_err(|e| e.to_string())?;
             tasks.save(&task)?;
 

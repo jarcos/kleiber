@@ -11,11 +11,12 @@ import {
   buildProjectActivitySummary,
   type LeadThread,
 } from "../domain/lead";
-import type {
-  MemoryDocument,
-  Project,
-  ProjectPhase,
-  Task,
+import {
+  describeCompletion,
+  type MemoryDocument,
+  type Project,
+  type ProjectPhase,
+  type Task,
 } from "../domain/portfolio";
 import type {
   ExecutionMode,
@@ -149,6 +150,7 @@ function InlineSubagentCard({
   const worktree = describeSessionWorktree(session);
   const isRunning = session?.status === "running";
   const isDone = task.status === "done";
+  const completion = describeCompletion(task);
   const needsYou = Boolean(openRequest) || task.status === "awaiting_decision";
 
   async function submit(e: FormEvent) {
@@ -172,8 +174,14 @@ function InlineSubagentCard({
             {task.title}
           </span>
           {isDone ? (
-            <span className="kleiber-mono text-ui-10h text-[var(--green)]">
-              ✓ Done · .gate
+            <span
+              className={`kleiber-mono text-ui-10h ${
+                completion.gatePassed
+                  ? "text-[var(--green)]"
+                  : "text-[var(--ink-muted)]"
+              }`}
+            >
+              ✓ {completion.label}
             </span>
           ) : needsYou ? (
             <span className="kleiber-mono text-ui-10h text-[var(--amber)]">

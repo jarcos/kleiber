@@ -1,6 +1,6 @@
 import type { InputRequest } from "./godMode";
 import type { TaskComplexity } from "./health";
-import type { Project, Task } from "./portfolio";
+import { describeCompletion, type Project, type Task } from "./portfolio";
 import type { SessionRecord } from "./session";
 
 export type SidebarScope =
@@ -257,8 +257,9 @@ export function buildTaskRowPresentation(
       ? "In Progress · tmux"
       : "In Progress";
   } else if (task.status === "done") {
-    tone = "verified";
-    statusLabel = "Verified · .gate";
+    const completion = describeCompletion(task);
+    tone = completion.gatePassed ? "verified" : "ready";
+    statusLabel = completion.label;
   } else if (task.status === "verification") {
     tone = "blocked";
     statusLabel = "Gate · Verification";

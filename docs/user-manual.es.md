@@ -195,7 +195,7 @@ Kleiber toma el menor porcentaje restante y elige el perfil disponible con mayor
 | Auto | Solicita el modo automático de la CLI. | Solicita un entorno aislado con escritura en el espacio de trabajo y aprobación bajo petición. |
 | Skip | Omite las solicitudes de permiso. | **Omite las aprobaciones y el aislamiento de la ejecución.** |
 
-Por ejemplo, selecciona Ask antes de revisar un repositorio recién clonado y comprueba los permisos efectivos de la CLI. Skip permite ejecutar comandos y modificar archivos sin confirmación. También se aplica a Codex aunque el texto de ayuda solo mencione los otros dos proveedores.
+Por ejemplo, selecciona Ask antes de revisar un repositorio recién clonado y comprueba los permisos efectivos de la CLI. Skip permite ejecutar comandos y modificar archivos sin confirmación. El ajuste también se aplica a las terminales que inicia el Project Lead.
 
 ## Inicio y contexto
 

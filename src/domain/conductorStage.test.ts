@@ -10,7 +10,7 @@ import {
   partitionProjects,
   splitNowAndDone,
 } from "./conductorStage";
-import type { Project, Task } from "./portfolio";
+import type { Project, Task, TaskCompletion } from "./portfolio";
 import type { SessionRecord } from "./session";
 
 describe("conductorStage pure domain helpers", () => {
@@ -179,7 +179,19 @@ describe("conductorStage pure domain helpers", () => {
     expect(ready.modelTag).toBe("ANTIGRAVITY / LIGHT");
 
     const verified = buildTaskRowPresentation(tasks[3]!, projects, sessions);
-    expect(verified.tone).toBe("verified");
+    expect(verified.statusLabel).toBe("Done");
+    expect(verified.tone).toBe("ready");
+    const rowFor = (completion: TaskCompletion) =>
+      buildTaskRowPresentation({ ...tasks[3]!, completion }, projects, sessions);
+    expect(rowFor("gate_passed")).toMatchObject({
+      tone: "verified",
+      statusLabel: "Verified · .gate",
+    });
+    expect(rowFor("no_gate")).toMatchObject({
+      tone: "ready",
+      statusLabel: "Done · No gate",
+    });
+    expect(rowFor("manual").statusLabel).toBe("Done · Manual");
 
     const backlog = buildTaskRowPresentation(tasks[4]!, projects, sessions);
     expect(backlog.statusLabel).toBe("Backlog");

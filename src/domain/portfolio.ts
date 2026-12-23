@@ -37,6 +37,9 @@ export type KanbanStatus =
 
 export type TaskPriority = "high" | "medium" | "low";
 
+/** How a task reached Done; null when nothing was recorded (older or imported tasks). */
+export type TaskCompletion = "gate_passed" | "no_gate" | "manual";
+
 export interface Task {
   id: string;
   project_id: string;
@@ -51,6 +54,7 @@ export interface Task {
   blocked_by: string | null;
   /** Images kept for the task; the backend always sends it. */
   attachments?: TaskAttachment[];
+  completion?: TaskCompletion | null;
 }
 
 export interface MoveTaskOutcome extends Task {
@@ -203,4 +207,34 @@ export function computeCockpitSummary(
     blocked,
     done,
   };
+}
+
+/** Describes a finished task, claiming a passing gate only when one was recorded. */
+export function describeCompletion(task: Task): {
+  label: string;
+  gateLabel: string;
+  gatePassed: boolean;
+} {
+  switch (task.completion) {
+    case "gate_passed":
+      return {
+        label: "Verified · .gate",
+        gateLabel: ".gate · passed",
+        gatePassed: true,
+      };
+    case "no_gate":
+      return {
+        label: "Done · No gate",
+        gateLabel: ".gate · none",
+        gatePassed: false,
+      };
+    case "manual":
+      return {
+        label: "Done · Manual",
+        gateLabel: ".gate · not run",
+        gatePassed: false,
+      };
+    default:
+      return { label: "Done", gateLabel: ".gate · unknown", gatePassed: false };
+  }
 }

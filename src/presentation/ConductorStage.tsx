@@ -1,3 +1,4 @@
+import { describeCompletion } from "../domain/portfolio";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { FileDropEvent } from "../domain/terminalDrop";
 import {
@@ -191,10 +192,11 @@ export function ConductorStage({
       ? lastVerification
       : null;
 
+  const completion = task.status === "done" ? describeCompletion(task) : null;
   const gatePillText = activeVerification
     ? `.gate · ${gateVerdictLabel(activeVerification.evaluation.verdict).toLowerCase()}`
-    : task.status === "done"
-      ? ".gate · passed"
+    : completion
+      ? completion.gateLabel
       : latestSession?.status === "failed"
         ? ".gate · failing"
         : task.verification_command
@@ -203,7 +205,7 @@ export function ConductorStage({
 
   const gatePassed =
     activeVerification?.evaluation.verdict === "passed" ||
-    task.status === "done";
+    completion?.gatePassed === true;
 
   const isLongSpec = task.description.length > 180;
   const hasRunningSession = latestSession?.status === "running";

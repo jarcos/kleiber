@@ -69,6 +69,7 @@ use crate::application::triage::{
 use crate::application::verification::{verify_and_complete_session, VerificationOutcome};
 use crate::application::worktrees::{release_session_worktree, WorktreeRelease};
 use crate::domain::appearance::{AppearanceSettings, FontFamily};
+use crate::domain::gate::GateVerdict;
 use crate::domain::god_mode::{
     clamp_max_concurrent, DeterministicDecisionEngine, GodModeSnapshot, GodModeState, InputRequest,
     LaunchDecision,
@@ -664,7 +665,10 @@ impl AppState {
                 None,
                 None,
                 None,
-                &format!("Task **{}** marked Done.", task.title()),
+                &format!(
+                    "Task **{}** marked Done by hand; no gate was run.",
+                    task.title()
+                ),
                 now,
             );
             released
@@ -700,7 +704,11 @@ impl AppState {
                 let _ = resolve_open_input_requests_for_task(
                     self.sqlite.as_ref(),
                     &session.task_id,
-                    "Verification gate passed; task closed.",
+                    if outcome.evaluation.verdict == GateVerdict::Passed {
+                        "Verification gate passed; task closed."
+                    } else {
+                        "Task closed without a gate."
+                    },
                     now,
                 );
             }
@@ -712,10 +720,14 @@ impl AppState {
                 .map(|t| t.title().to_string())
                 .unwrap_or_else(|| session.task_id.clone());
             let gate_report = if outcome.task_closed {
-                format!(
-                    "Subagent **{}** passed `.gate` and was marked Done.",
-                    task_title
-                )
+                match outcome.evaluation.verdict {
+                    GateVerdict::Passed => {
+                        format!("Subagent **{task_title}** passed `.gate` and was marked Done.")
+                    }
+                    _ => format!(
+                        "Subagent **{task_title}** was marked Done without verification: the project has no gate."
+                    ),
+                }
             } else {
                 format!(
                     "Subagent **{}** ran `.gate` ({:?}): {}",

@@ -31,6 +31,8 @@ interface SettingsModalProps {
   onListFonts: () => Promise<FontFamily[]>;
   quotas: QuotaState[];
   readiness: ProviderReadiness[];
+  /** Version of the running app; null until health is loaded. */
+  appVersion: string | null;
   updateInfo: UpdateInfo | null;
   installingUpdate: boolean;
   effectiveTheme: "dark" | "light";
@@ -111,6 +113,7 @@ export function SettingsModal({
   onListFonts,
   quotas,
   readiness,
+  appVersion,
   updateInfo,
   installingUpdate,
   effectiveTheme,
@@ -162,6 +165,7 @@ export function SettingsModal({
       setChecking(false);
     }
   }
+  const runningVersion = updateInfo?.current_version ?? appVersion;
   const [draft, setDraft] = useState<AppSettings>(() => ({
     ...settings,
     providers: settings.providers.map((p) => ({ ...p, models: { ...p.models } })),
@@ -372,10 +376,11 @@ export function SettingsModal({
                   </select>
                 </label>
                 <p className="text-ui-11 text-[var(--ink-muted)]">
-                  Applies to new Claude Code and agy agent terminals, not to
-                  running ones, sign-in or autonomous runs. Ask adds no flags, so
-                  each CLI follows its own settings (agy starts in auto mode
-                  unless you configure it otherwise). A CLI that cannot run auto
+                  Applies to new Claude Code, agy and Codex agent terminals,
+                  including those the Project Lead starts, not to running ones,
+                  sign-in or autonomous runs. Ask adds no flags, so each CLI
+                  follows its own settings (agy starts in auto mode unless you
+                  configure it otherwise). A CLI that cannot run auto
                   mode for your plan or model falls back to asking.
                 </p>
                 {draft.terminalPermissionMode === "skip" && (
@@ -384,7 +389,8 @@ export function SettingsModal({
                     className="rounded-[5px] border border-[var(--amber)] px-2.5 py-1.5 text-ui-12 text-[var(--amber)]"
                   >
                     Warning: agents can run commands and change files without
-                    confirmation.
+                    confirmation. Codex also runs without its sandbox, so it can
+                    write outside the project.
                   </p>
                 )}
               </section>
@@ -776,7 +782,7 @@ export function SettingsModal({
                   <p className="text-ui-11 text-[var(--ink-muted)]">
                     {updateInfo?.available && updateInfo.latest_version
                       ? `Kleiber v${updateInfo.latest_version} is ready to install.`
-                      : `Running Kleiber v${updateInfo?.current_version ?? "0.1.1"} (signed auto-updater enabled).`}
+                      : `Running Kleiber${runningVersion ? ` v${runningVersion}` : ""} (signed auto-updater enabled).`}
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5">

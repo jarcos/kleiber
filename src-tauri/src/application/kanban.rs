@@ -129,7 +129,7 @@ pub fn unblock_task(task_repo: &dyn TaskRepository, task_id: &str) -> Result<Tas
     Ok(task)
 }
 
-/// Idempotent one-shot import: never duplicates tasks already imported by id, code, or title.
+/// Idempotent one-shot import: an invalid entry imports nothing, and it never duplicates tasks already imported by id, code, or title.
 pub fn import_tasks_from_source(
     project_repo: &dyn ProjectRepository,
     task_repo: &dyn TaskRepository,
@@ -154,7 +154,7 @@ pub fn import_tasks_from_source(
         .collect();
 
     let candidates = importer.read_from_path(project_id, file_path)?;
-    let mut imported = 0;
+    let mut accepted = Vec::new();
     let mut skipped_duplicates = 0;
 
     for input in candidates {
@@ -170,17 +170,20 @@ pub fn import_tasks_from_source(
         }
 
         let task = Task::new(input).map_err(|e| e.to_string())?;
-        task_repo.save(&task)?;
         seen_keys.insert(task.id().to_string());
         seen_keys.insert(title_key);
         if let Some(code) = task.external_code() {
             seen_keys.insert(code.to_string());
         }
-        imported += 1;
+        accepted.push(task);
+    }
+
+    for task in &accepted {
+        task_repo.save(task)?;
     }
 
     Ok(ImportSummary {
-        imported,
+        imported: accepted.len(),
         skipped_duplicates,
     })
 }
@@ -508,6 +511,32 @@ mod tests {
         .unwrap();
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].id(), "t2");
+    }
+
+    #[test]
+    fn an_invalid_entry_imports_nothing() {
+        let entry = |id: &str, depends_on: Vec<String>| NewTaskInput {
+            id: format!("p1-{id}"),
+            project_id: "p1".into(),
+            external_code: Some(id.into()),
+            title: id.into(),
+            description: String::new(),
+            status: KanbanStatus::Todo,
+            priority: TaskPriority::Medium,
+            complexity: TaskComplexity::Light,
+            verification_command: None,
+            depends_on,
+            blocked_by: None,
+        };
+        let importer = FakeImporter(vec![
+            entry("ok", vec![]),
+            entry("loop", vec!["loop".into()]),
+        ]);
+        let tasks = FakeTaskRepo(Mutex::new(vec![]));
+        let error = import_tasks_from_source(&sample_projects(), &tasks, &importer, "p1", "f.json")
+            .unwrap_err();
+        assert!(error.contains("p1-loop"), "{error}");
+        assert!(tasks.list_all().unwrap().is_empty());
     }
 
     #[test]

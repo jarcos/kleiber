@@ -27,6 +27,19 @@ pub enum TaskPriority {
     Low,
 }
 
+/// How a task reached Done. Tasks closed before this was recorded, or imported already
+/// finished, have none: nothing is known about their verification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskCompletion {
+    /// The verification gate ran and passed.
+    GatePassed,
+    /// Verification was requested, but the project has no gate to run.
+    NoGate,
+    /// Someone marked the task Done without running a gate.
+    Manual,
+}
+
 /// Domain invariant errors for Kanban tasks.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum TaskError {
@@ -60,6 +73,8 @@ pub struct Task {
     blocked_by: Option<String>,
     #[serde(default)]
     attachments: Vec<TaskAttachment>,
+    #[serde(default)]
+    completion: Option<TaskCompletion>,
 }
 
 /// Validated input payload to construct a new task.
@@ -102,7 +117,16 @@ impl Task {
             .filter(|d| !d.is_empty())
             .collect();
 
-        if depends_on.iter().any(|dep| dep == &id) {
+        let external_code = input
+            .external_code
+            .map(|c| c.trim().to_string())
+            .filter(|c| !c.is_empty());
+
+        // Dependencies may name either the internal id or the external code.
+        if depends_on
+            .iter()
+            .any(|dep| dep == &id || Some(dep) == external_code.as_ref())
+        {
             return Err(TaskError::SelfDependency { id });
         }
 
@@ -120,10 +144,7 @@ impl Task {
         Ok(Self {
             id,
             project_id,
-            external_code: input
-                .external_code
-                .map(|c| c.trim().to_string())
-                .filter(|c| !c.is_empty()),
+            external_code,
             title,
             description: input.description.trim().to_string(),
             status,
@@ -136,7 +157,29 @@ impl Task {
             depends_on,
             blocked_by,
             attachments: Vec::new(),
+            completion: None,
         })
+    }
+
+    pub fn completion(&self) -> Option<TaskCompletion> {
+        self.completion
+    }
+
+    /// Restores the persisted completion evidence of a finished task.
+    pub fn with_completion(mut self, completion: Option<TaskCompletion>) -> Self {
+        self.completion = completion.filter(|_| self.is_done());
+        self
+    }
+
+    /// Moves the task to Done recording how it was verified.
+    pub fn complete(
+        &mut self,
+        completion: TaskCompletion,
+        done_ids: &HashSet<String>,
+    ) -> Result<(), TaskError> {
+        self.move_to(KanbanStatus::Done, done_ids)?;
+        self.completion = Some(completion);
+        Ok(())
     }
 
     pub fn attachments(&self) -> &[TaskAttachment] {
@@ -231,10 +274,15 @@ impl Task {
                 });
             }
         }
-        self.status = next_status;
         if next_status == KanbanStatus::Done {
             self.blocked_by = None;
+            if !self.is_done() {
+                self.completion = Some(TaskCompletion::Manual);
+            }
+        } else {
+            self.completion = None;
         }
+        self.status = next_status;
         Ok(())
     }
 
@@ -245,6 +293,7 @@ impl Task {
         }
         self.blocked_by = Some(clean);
         self.status = KanbanStatus::AwaitingDecision;
+        self.completion = None;
         Ok(())
     }
 
@@ -300,6 +349,41 @@ impl EligibleTaskSelector {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_a_dependency_on_its_own_external_code() {
+        let mut input = base_input("demo-loop", "Loop");
+        input.external_code = Some(" loop ".into());
+        input.depends_on = vec!["loop".into()];
+        assert_eq!(
+            Task::new(input),
+            Err(TaskError::SelfDependency {
+                id: "demo-loop".into()
+            })
+        );
+    }
+
+    #[test]
+    fn remembers_how_a_task_was_completed() {
+        let none = HashSet::new();
+        let mut task = Task::new(base_input("t1", "Task")).unwrap();
+        assert_eq!(task.completion(), None);
+        task.move_to(KanbanStatus::Done, &none).unwrap();
+        assert_eq!(task.completion(), Some(TaskCompletion::Manual));
+
+        task.move_to(KanbanStatus::Todo, &none).unwrap();
+        assert_eq!(task.completion(), None);
+        task.complete(TaskCompletion::GatePassed, &none).unwrap();
+        task.move_to(KanbanStatus::Done, &none).unwrap();
+        assert_eq!(task.completion(), Some(TaskCompletion::GatePassed));
+        task.block("reopened").unwrap();
+        assert_eq!(task.completion(), None);
+
+        let open = Task::new(base_input("t2", "Open"))
+            .unwrap()
+            .with_completion(Some(TaskCompletion::NoGate));
+        assert_eq!(open.completion(), None, "only finished tasks have evidence");
+    }
 
     fn base_input(id: &str, title: &str) -> NewTaskInput {
         NewTaskInput {

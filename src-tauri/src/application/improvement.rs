@@ -50,6 +50,10 @@ pub fn record_session_telemetry(
 ) -> Result<TelemetryRecord, String> {
     let now = now_unix();
     let duration_secs = now.saturating_sub(session.started_at_unix);
+    let failed_before = repo
+        .list_telemetry()?
+        .iter()
+        .any(|r| r.task_id == session.task_id && r.gate_ran && !r.gate_passed_first_try);
     let record = TelemetryRecord {
         id: format!("tel-{}-{now}", session.id),
         project_id: session.project_id.clone(),
@@ -58,7 +62,8 @@ pub fn record_session_telemetry(
         provider_name: session.provider_name.clone(),
         model: session.model.clone(),
         complexity,
-        gate_passed_first_try: verdict != GateVerdict::Failed,
+        gate_ran: verdict != GateVerdict::NotConfigured,
+        gate_passed_first_try: verdict == GateVerdict::Passed && !failed_before,
         estimated_mcp_tokens_saved: session.estimated_mcp_tokens_saved,
         rtk_enabled: session.rtk_enabled,
         duration_secs,
@@ -80,7 +85,7 @@ pub fn get_telemetry_overview(repo: &dyn TelemetryRepository) -> Result<Telemetr
         ProposalStatus::Dismissed => 2,
     });
 
-    let total_runs = records.len() as u32;
+    let total_runs = records.iter().filter(|r| r.gate_ran).count() as u32;
     let passed_runs = records.iter().filter(|r| r.gate_passed_first_try).count() as u32;
     let pass_rate_pct = (passed_runs * 100)
         .checked_div(total_runs)
@@ -278,6 +283,34 @@ mod tests {
     }
 
     #[test]
+    fn only_a_first_gate_pass_counts_as_first_try() {
+        let repo = FakeTelemetryRepo {
+            records: Mutex::new(vec![]),
+            proposals: Mutex::new(vec![]),
+        };
+        let record = |task: &str, session: &str, verdict| {
+            let mut run = sample_session(session);
+            run.task_id = task.into();
+            record_session_telemetry(&repo, &run, TaskComplexity::Standard, verdict, None).unwrap()
+        };
+        assert!(!record("no-gate", "s0", GateVerdict::NotConfigured).gate_passed_first_try);
+        assert_eq!(get_telemetry_overview(&repo).unwrap().total_runs, 0);
+
+        assert!(!record("retried", "s1", GateVerdict::Failed).gate_passed_first_try);
+        assert!(!record("retried", "s2", GateVerdict::Passed).gate_passed_first_try);
+        assert!(record("clean", "s3", GateVerdict::Passed).gate_passed_first_try);
+
+        let overview = get_telemetry_overview(&repo).unwrap();
+        assert_eq!((overview.total_runs, overview.pass_rate_pct), (3, 33));
+        assert_eq!(overview.by_model[0].total_runs, 3);
+        assert_eq!(overview.total_mcp_tokens_saved, 4 * 38_000);
+        assert!(
+            overview.proposals.is_empty(),
+            "one task that needed a retry is not a pattern"
+        );
+    }
+
+    #[test]
     fn records_telemetry_generates_proposals_applies_memory_rule_and_syncs_skills() {
         let repo = FakeTelemetryRepo {
             records: Mutex::new(vec![]),
@@ -305,7 +338,10 @@ mod tests {
         .unwrap();
         record_session_telemetry(
             &repo,
-            &sample_session("s2"),
+            &SessionRecord {
+                task_id: "t2".into(),
+                ..sample_session("s2")
+            },
             TaskComplexity::Standard,
             GateVerdict::Failed,
             Some("clippy warning".into()),

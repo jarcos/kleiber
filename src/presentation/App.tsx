@@ -750,7 +750,7 @@ export function App({ system }: AppProps) {
       }
       setNotice(
         outcome.task_closed
-          ? `Gate passed: task closed${outcome.memory_updated ? " and MEMORY.md updated" : ""}.`
+          ? `${outcome.evaluation.verdict === "passed" ? "Gate passed: task closed" : "No gate configured: task closed without verification"}${outcome.memory_updated ? " and MEMORY.md updated" : ""}.`
           : "Gate failed: task stays open in Verification.",
       );
       await reloadAll();
@@ -1840,6 +1840,7 @@ export function App({ system }: AppProps) {
             onListFonts={listSystemFonts}
             quotas={quotas}
             readiness={readiness}
+            appVersion={health?.version ?? null}
             updateInfo={updateInfo}
             installingUpdate={installingUpdate}
             effectiveTheme={effectiveTheme}

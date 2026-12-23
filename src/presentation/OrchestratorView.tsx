@@ -72,7 +72,7 @@ export function OrchestratorView({
             <code className="kleiber-mono text-[var(--ink-secondary)]">
               .gate
             </code>{" "}
-            verification, 2-retry cap, human escalation, and optional{" "}
+            verification, two attempts per task, human escalation, and optional{" "}
             <code className="kleiber-mono text-[var(--ink-secondary)]">
               ntfy
             </code>{" "}
