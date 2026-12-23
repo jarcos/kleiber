@@ -14,41 +14,12 @@ use crate::infrastructure::agents::executor::{
     format_command_preview, ProcessExecutor, SystemProcessExecutor,
 };
 use crate::infrastructure::agents::launch::launch_spec;
+use crate::infrastructure::agents::mcp_stdio::{ephemeral_mcp_file_name, stdio_command};
 use crate::infrastructure::agents::process_registry::SESSION_ID_ENV;
 use crate::infrastructure::config::expand_user_path;
 
 /// Longest project folder name Claude Code writes verbatim.
 const MAX_PREDICTABLE_PROJECT_DIR: usize = 200;
-
-/// POSIX `sh` wrapper that loads `KEY=VALUE` lines from `$1` without shell-evaluating values
-/// and then `exec`s the MCP stdio command (`$@`). Keeping the env-file path here ensures secret
-/// values never enter generated temp JSON configs, Kleiber logs, or command previews.
-const ENV_FILE_EXEC_SH: &str = r#"set -e
-env_file="$1"; shift
-cr=$(printf '\r')
-while IFS= read -r line || [ -n "$line" ]; do
-  line="${line%$cr}"
-  trimmed="${line#"${line%%[![:space:]]*}"}"
-  case "$trimmed" in ""|'#'*) continue ;; esac
-  case "$trimmed" in export[[:space:]]*) trimmed="${trimmed#export}" ;; esac
-  case "$trimmed" in
-    *=*)
-      key="${trimmed%%=*}"
-      key="${key#"${key%%[![:space:]]*}"}"
-      key="${key%"${key##*[![:space:]]*}"}"
-      case "$key" in ""|[0-9]*|*[!A-Za-z0-9_]*) continue ;; esac
-      val="${trimmed#*=}"
-      val="${val#"${val%%[![:space:]]*}"}"
-      val="${val%"${val##*[![:space:]]*}"}"
-      case "$val" in
-        '"'*'"') val="${val#\"}"; val="${val%\"}" ;;
-        "'"*"'") val="${val#\'}"; val="${val%\'}" ;;
-      esac
-      export "$key=$val"
-      ;;
-  esac
-done < "$env_file"
-exec "$@""#;
 
 /// Reference adapter for Claude Code CLI with isolated `CLAUDE_CONFIG_DIR`
 /// and strict zero-bloat `--strict-mcp-config`.
@@ -96,45 +67,27 @@ impl ClaudeCliAdapter {
     }
 
     fn stdio_server_json(server: &McpServerSpec) -> Option<Value> {
-        let raw_command = server
-            .command
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())?;
-        let command = expand_user_path(raw_command).display().to_string();
-        let expanded_args: Vec<String> = server
-            .args
-            .iter()
-            .map(|arg| expand_user_path(arg).display().to_string())
-            .collect();
+        let (command, args) = stdio_command(server)?;
+        Some(json!({
+            "type": "stdio",
+            "command": command,
+            "args": args,
+        }))
+    }
 
-        if let Some(raw_env_file) = server
-            .env_file
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            let env_file = expand_user_path(raw_env_file).display().to_string();
-            let mut wrapper_args = vec![
-                "-c".to_string(),
-                ENV_FILE_EXEC_SH.to_string(),
-                "kleiber-mcp-env".to_string(),
-                env_file,
-                command,
-            ];
-            wrapper_args.extend(expanded_args);
-            Some(json!({
-                "type": "stdio",
-                "command": "/bin/sh",
-                "args": wrapper_args,
-            }))
-        } else {
-            Some(json!({
-                "type": "stdio",
-                "command": command,
-                "args": expanded_args,
-            }))
-        }
+    /// Runnable servers of the session's strict MCP config, or `None` when the session keeps the
+    /// global configuration (only metadata-only catalog entries were selected).
+    fn strict_mcp_servers(request: &SessionRequest) -> Option<Vec<&McpServerSpec>> {
+        let runnable: Vec<&McpServerSpec> = request
+            .mcp_servers
+            .iter()
+            .filter(|s| s.is_runnable())
+            .collect();
+        (request.allowed_mcps.is_empty() || !runnable.is_empty()).then_some(runnable)
+    }
+
+    fn mcp_config_path(&self, session_id: &str) -> PathBuf {
+        self.temp_dir.join(ephemeral_mcp_file_name(session_id))
     }
 
     fn write_ephemeral_mcp_config(
@@ -144,7 +97,7 @@ impl ClaudeCliAdapter {
     ) -> Result<PathBuf, String> {
         fs::create_dir_all(&self.temp_dir)
             .map_err(|e| format!("failed to prepare ephemeral mcp dir: {e}"))?;
-        let path = self.temp_dir.join(format!("mcp-{session_id}.json"));
+        let path = self.mcp_config_path(session_id);
 
         let mut ordered = BTreeMap::new();
         for server in servers {
@@ -206,13 +159,9 @@ impl AgentRunner for ClaudeCliAdapter {
 
         // Strict MCP isolation: empty config when 0 MCPs are selected, or ONLY the
         // selected runnable catalog definitions so unrelated global MCPs never load.
-        let runnable_mcps: Vec<&McpServerSpec> = request
-            .mcp_servers
-            .iter()
-            .filter(|s| s.is_runnable())
-            .collect();
-        if request.allowed_mcps.is_empty() || !runnable_mcps.is_empty() {
-            let mcp_path = self.write_ephemeral_mcp_config(&request.session_id, &runnable_mcps)?;
+        // The file itself is written at launch, so building a preview touches nothing.
+        if Self::strict_mcp_servers(request).is_some() {
+            let mcp_path = self.mcp_config_path(&request.session_id);
             args.push("--strict-mcp-config".to_string());
             args.push("--mcp-config".to_string());
             args.push(mcp_path.display().to_string());
@@ -293,6 +242,9 @@ impl AgentRunner for ClaudeCliAdapter {
     }
 
     fn launch_session(&self, request: &SessionRequest) -> Result<SessionOutcome, String> {
+        if let Some(servers) = Self::strict_mcp_servers(request) {
+            self.write_ephemeral_mcp_config(&request.session_id, &servers)?;
+        }
         let base_spec = self.build_command(request)?;
         launch_spec(self.executor.as_ref(), request, &base_spec)
     }
@@ -543,7 +495,14 @@ mod tests {
         ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        let adapter = ClaudeCliAdapter::new(dir.join("tmp-mcp"));
+        let adapter = ClaudeCliAdapter::with_executor(
+            Arc::new(StubExec {
+                exit_code: 0,
+                stdout: String::new(),
+                stderr: String::new(),
+            }),
+            dir.join("tmp-mcp"),
+        );
 
         // 1. Unselected: strict empty mcpServers object.
         let mut unselected_req = sample_request(ExecutionMode::Conductor);
@@ -552,6 +511,11 @@ mod tests {
         assert!(unselected_spec
             .args
             .contains(&"--strict-mcp-config".to_string()));
+        assert!(
+            !dir.join("tmp-mcp").exists(),
+            "building a command must not write files"
+        );
+        adapter.launch_session(&unselected_req).unwrap();
         let idx = unselected_spec
             .args
             .iter()
@@ -575,6 +539,7 @@ mod tests {
             env_file: None,
         }];
         let plain_spec = adapter.build_command(&plain_req).unwrap();
+        adapter.launch_session(&plain_req).unwrap();
         assert!(plain_spec.args.contains(&"--strict-mcp-config".to_string()));
         let plain_idx = plain_spec
             .args
@@ -620,6 +585,7 @@ mod tests {
             env_file: Some(env_file.display().to_string()),
         }];
         let env_spec = adapter.build_command(&env_req).unwrap();
+        adapter.launch_session(&env_req).unwrap();
         assert!(env_spec.args.contains(&"--strict-mcp-config".to_string()));
         assert!(!env_spec.command_preview.contains(secret_sentinel));
 

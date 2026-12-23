@@ -1,6 +1,9 @@
+use std::fs;
+use std::path::Path;
 use std::sync::Arc;
 
 use crate::application::ports::{AgentCommandSpec, AgentRunner, SessionOutcome, SessionRequest};
+use crate::domain::mcp::McpServerSpec;
 use crate::domain::permission::TerminalPermissionMode;
 use crate::domain::routing::{ModelEffort, ProviderKind};
 use crate::domain::session::ExecutionMode;
@@ -8,6 +11,7 @@ use crate::infrastructure::agents::executor::{
     format_command_preview, ProcessExecutor, SystemProcessExecutor,
 };
 use crate::infrastructure::agents::launch::launch_spec;
+use crate::infrastructure::agents::mcp_stdio::stdio_command;
 use crate::infrastructure::agents::process_registry::SESSION_ID_ENV;
 use crate::infrastructure::config::expand_user_path;
 
@@ -61,10 +65,14 @@ impl CodexCliAdapter {
                 Self::effort_value(request.recommendation.effort)
             ),
         ];
-        // Zero-bloat MCP: no globally configured MCP server loads when the task needs none.
-        if request.allowed_mcps.is_empty() {
+        if let Some(servers) = codex_mcp_override(
+            request.provider_config_dir.as_deref(),
+            &request.working_dir,
+            &request.allowed_mcps,
+            &request.mcp_servers,
+        ) {
             args.push("-c".to_string());
-            args.push("mcp_servers={}".to_string());
+            args.push(format!("mcp_servers={servers}"));
         }
         args
     }
@@ -77,6 +85,84 @@ impl CodexCliAdapter {
             .filter(|s| !s.is_empty())
             .map(str::to_string)
     }
+}
+
+/// MCP servers configured in one Codex `config.toml`.
+fn configured_mcp_servers(config: &Path) -> toml::Table {
+    fs::read_to_string(config)
+        .ok()
+        .and_then(|raw| raw.parse::<toml::Table>().ok())
+        .and_then(|mut table| match table.remove("mcp_servers") {
+            Some(toml::Value::Table(servers)) => Some(servers),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// Zero-bloat MCP: inline table that turns off every configured server the task did not select
+/// and adds the selected catalog servers.
+///
+/// Codex merges `-c` tables into its configuration, so an empty table would disable nothing.
+/// Each disabled entry repeats its transport because Codex rejects an entry without one, which
+/// is what a project-level server of an untrusted folder would otherwise become.
+pub fn codex_mcp_override(
+    config_dir: Option<&str>,
+    working_dir: &str,
+    allowed_mcps: &[String],
+    mcp_servers: &[McpServerSpec],
+) -> Option<String> {
+    let codex_home = match config_dir.filter(|s| !s.trim().is_empty()) {
+        Some(dir) => Some(expand_user_path(dir)),
+        None => dirs::home_dir().map(|home| home.join(".codex")),
+    };
+    let mut configured = codex_home
+        .map(|home| configured_mcp_servers(&home.join("config.toml")))
+        .unwrap_or_default();
+    configured.extend(configured_mcp_servers(
+        &expand_user_path(working_dir).join(".codex/config.toml"),
+    ));
+
+    let runnable: Vec<(&str, (String, Vec<String>))> = mcp_servers
+        .iter()
+        .filter_map(|server| Some((server.name.as_str(), stdio_command(server)?)))
+        .collect();
+    let mut servers = toml::Table::new();
+    for (name, server) in &configured {
+        let kept = allowed_mcps
+            .iter()
+            .any(|allowed| allowed.eq_ignore_ascii_case(name))
+            && !runnable
+                .iter()
+                .any(|(own, _)| own.eq_ignore_ascii_case(name));
+        let transport = ["command", "url"]
+            .into_iter()
+            .find_map(|key| Some((key, server.get(key)?.clone())));
+        if let (false, Some((key, value))) = (kept, transport) {
+            let mut entry = toml::Table::new();
+            entry.insert(key.to_string(), value);
+            entry.insert("enabled".to_string(), false.into());
+            servers.insert(name.clone(), entry.into());
+        }
+    }
+    for (name, (command, args)) in runnable {
+        let mut entry = toml::Table::new();
+        entry.insert("command".to_string(), command.into());
+        entry.insert("args".to_string(), args.into());
+        // Codex accepts only these characters in server names. A configured server of the same
+        // name stays off, so its settings never mix with the catalog's.
+        let mut own_name: String = name
+            .chars()
+            .map(|c| match c {
+                c if c.is_ascii_alphanumeric() || c == '-' || c == '_' => c,
+                _ => '-',
+            })
+            .collect();
+        while servers.contains_key(&own_name) || configured.contains_key(&own_name) {
+            own_name.push_str("-kleiber");
+        }
+        servers.insert(own_name, entry.into());
+    }
+    (!servers.is_empty()).then(|| toml::Value::Table(servers).to_string())
 }
 
 impl Default for CodexCliAdapter {
@@ -252,13 +338,87 @@ mod tests {
         assert!(spec
             .args
             .contains(&"model_reasoning_effort=\"medium\"".to_string()));
-        assert!(spec.args.contains(&"mcp_servers={}".to_string()));
         assert!(!spec.args.contains(&"exec".to_string()));
         assert_eq!(prompt_after_separator(&spec.args), Some("# Brief"));
 
         let outcome = adapter.launch_session(&request).unwrap();
         assert_eq!(outcome.status, SessionStatus::Running);
         assert!(outcome.tmux_session.is_some());
+    }
+
+    #[test]
+    fn disables_every_unselected_mcp_and_adds_the_selected_ones() {
+        let dir = std::env::temp_dir().join(format!("kleiber-codex-mcp-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (home, project) = (dir.join("home"), dir.join("project"));
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(project.join(".codex")).unwrap();
+        let mut request = sample_request(ExecutionMode::Conductor);
+        request.provider_config_dir = Some(home.display().to_string());
+        request.working_dir = project.display().to_string();
+        let mcp_override = |request: &SessionRequest| {
+            codex_mcp_override(
+                request.provider_config_dir.as_deref(),
+                &request.working_dir,
+                &request.allowed_mcps,
+                &request.mcp_servers,
+            )
+        };
+        assert_eq!(mcp_override(&request), None);
+
+        fs::write(
+            home.join("config.toml"),
+            "[mcp_servers.docs]\ncommand = \"npx\"\nargs = [\"docs\"]\n\
+             [mcp_servers.tracker]\nurl = \"https://example.test\"\n",
+        )
+        .unwrap();
+        fs::write(
+            project.join(".codex/config.toml"),
+            "[mcp_servers.local]\ncommand = \"local\"\n",
+        )
+        .unwrap();
+        let overrides = |request: &SessionRequest| {
+            let raw = format!("mcp_servers={}", mcp_override(request).unwrap());
+            assert!(args_of(request).contains(&raw));
+            raw.parse::<toml::Table>().unwrap()["mcp_servers"].clone()
+        };
+
+        let none = overrides(&request);
+        assert_eq!(none.as_table().unwrap().len(), 3);
+        for (name, key) in [
+            ("docs", "command"),
+            ("tracker", "url"),
+            ("local", "command"),
+        ] {
+            assert_eq!(none[name]["enabled"].as_bool(), Some(false));
+            assert!(none[name].get(key).is_some());
+        }
+
+        // Catalog metadata without a command refers to a server Codex already knows.
+        request.allowed_mcps = vec!["Docs".into()];
+        let kept = overrides(&request);
+        assert!(kept.get("docs").is_none());
+        assert_eq!(kept["tracker"]["enabled"].as_bool(), Some(false));
+
+        // A runnable catalog server never inherits a configured one with the same name.
+        request.allowed_mcps = vec!["tracker".into()];
+        request.mcp_servers = vec![McpServerSpec {
+            name: "tracker".into(),
+            capabilities: vec![],
+            estimated_schema_tokens: 0,
+            projects: vec![],
+            command: Some("uvx".into()),
+            args: vec!["mcp-tracker".into(), "say \"hi\"\nbye".into()],
+            env_file: None,
+        }];
+        let added = overrides(&request);
+        assert_eq!(added["tracker"]["enabled"].as_bool(), Some(false));
+        assert_eq!(added["tracker-kleiber"]["command"].as_str(), Some("uvx"));
+        assert_eq!(
+            added["tracker-kleiber"]["args"][1].as_str(),
+            Some("say \"hi\"\nbye")
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

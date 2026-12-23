@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use crate::application::ports::{AgentCommandSpec, TriageRunner};
 use crate::domain::routing::{ModelRecommendation, ProviderKind};
+use crate::infrastructure::agents::codex_cli::codex_mcp_override;
 use crate::infrastructure::agents::executor::{
     format_command_preview, ProcessExecutor, SystemProcessExecutor,
 };
@@ -102,7 +103,7 @@ impl CliTriageRunner {
                     ));
                 }
                 // Scoping only reads: read-only sandbox, no MCPs, nothing saved to resume.
-                let args = vec![
+                let mut args = vec![
                     "exec".to_string(),
                     "--sandbox".to_string(),
                     "read-only".to_string(),
@@ -112,11 +113,13 @@ impl CliTriageRunner {
                     recommendation.model.clone(),
                     "-c".to_string(),
                     "model_reasoning_effort=\"low\"".to_string(),
-                    "-c".to_string(),
-                    "mcp_servers={}".to_string(),
-                    "--".to_string(),
-                    prompt.to_string(),
                 ];
+                if let Some(servers) = codex_mcp_override(config_dir, working_dir, &[], &[]) {
+                    args.push("-c".to_string());
+                    args.push(format!("mcp_servers={servers}"));
+                }
+                args.push("--".to_string());
+                args.push(prompt.to_string());
                 let command_preview = format_command_preview(&env, &program, &args);
                 Ok(AgentCommandSpec {
                     program,

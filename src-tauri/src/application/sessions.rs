@@ -497,11 +497,8 @@ pub fn launch_with_handoff(
         resume_message,
         permission_mode: ctx.permission_mode,
     };
-    let command_preview = if resume_fell_back {
-        runner.build_command(&request)?.command_preview
-    } else {
-        plan.command_preview
-    };
+    // The plan's preview used a placeholder session and the main tree; record what really runs.
+    let command_preview = runner.build_command(&request)?.command_preview;
 
     let mut record = SessionRecord {
         id: session_id.clone(),

@@ -2086,6 +2086,7 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-plugin-updater",
  "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]

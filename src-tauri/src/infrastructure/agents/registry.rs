@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -7,12 +8,14 @@ use crate::infrastructure::agents::agy_cli::AgyCliAdapter;
 use crate::infrastructure::agents::claude_cli::ClaudeCliAdapter;
 use crate::infrastructure::agents::codex_cli::CodexCliAdapter;
 use crate::infrastructure::agents::executor::{ProcessExecutor, SystemProcessExecutor};
+use crate::infrastructure::agents::mcp_stdio::prune_ephemeral_mcp_configs;
 
 /// Extensible provider registry wiring concrete adapters behind `RunnerResolver`.
 /// Ships Claude Code, Antigravity and Codex CLI adapters; additional adapters
 /// (OpenRouter, OpenCode, ACP) plug in here without touching domain/application.
 pub struct AgentRunnerRegistry {
     runners: Vec<Box<dyn AgentRunner>>,
+    temp_mcp_dir: PathBuf,
 }
 
 impl AgentRunnerRegistry {
@@ -26,16 +29,21 @@ impl AgentRunnerRegistry {
             runners: vec![
                 Box::new(ClaudeCliAdapter::with_executor(
                     executor.clone(),
-                    temp_mcp_dir,
+                    temp_mcp_dir.clone(),
                 )),
                 Box::new(AgyCliAdapter::with_executor(executor.clone())),
                 Box::new(CodexCliAdapter::with_executor(executor)),
             ],
+            temp_mcp_dir,
         }
     }
 }
 
 impl RunnerResolver for AgentRunnerRegistry {
+    fn prune_finished_sessions(&self, live_session_ids: &HashSet<String>) {
+        prune_ephemeral_mcp_configs(&self.temp_mcp_dir, live_session_ids);
+    }
+
     fn resolve(&self, kind: &ProviderKind) -> Result<&dyn AgentRunner, String> {
         self.runners
             .iter()

@@ -41,7 +41,9 @@ Each entry in `"mcpCatalog"` is a JSON object with the following fields:
    - When 0 servers are selected, Kleiber writes `{"mcpServers":{}}` and passes `--strict-mcp-config --mcp-config <path>`.
    - When one or more runnable servers (`command` set) are selected, Kleiber writes only those selected server definitions into `"mcpServers"` and passes `--strict-mcp-config --mcp-config <path>`, preventing unrelated global MCP servers from loading.
    - If only metadata entries without a command are selected, the Claude adapter omits both strict flags. Use runnable definitions when isolation matters.
-4. **Other adapters**. Codex requests `mcp_servers={}` when nothing is selected. With selections it uses its own configuration. The agy adapter supplies no MCP flags. Neither adapter installs selected stdio definitions.
+4. **Codex**. Codex merges command-line tables into its own configuration, so an empty table disables nothing. Kleiber reads the server names in `$CODEX_HOME/config.toml` and the project's `.codex/config.toml`, turns off each unselected one with `enabled=false`, and adds the selected runnable definitions, all through `-c mcp_servers={…}`. A metadata-only selection keeps the Codex server of the same name on. Servers that Codex plugins provide are not covered.
+5. **Antigravity (agy)**. agy has no per-session switch for MCP servers, so its sessions load the servers enabled in agy's own configuration whatever the catalog selects. Manage them with `agy mcp enable|disable`.
+6. **Previews write nothing**. The Claude config file is written when a session launches. When Kleiber starts, it deletes the generated files of sessions that are no longer running.
 
 ---
 

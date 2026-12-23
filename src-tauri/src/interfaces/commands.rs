@@ -814,12 +814,24 @@ impl AppState {
 
     /// Closes autonomous sessions orphaned by a previous app run (God Mode itself stays off).
     pub fn reconcile_on_startup(&self) -> Result<Vec<String>, String> {
-        reconcile_interrupted_sessions(
+        let interrupted = reconcile_interrupted_sessions(
             self.sqlite.as_ref(),
             self.sqlite.as_ref(),
             self.logs.as_ref(),
             &SystemClock,
-        )
+        )?;
+        // Unknown session states must never cost a live terminal its MCP config.
+        if let Ok(sessions) =
+            reconcile_live_sessions(self.sqlite.as_ref(), self.liveness.as_ref(), None)
+        {
+            let live = sessions
+                .into_iter()
+                .filter(|s| s.status == SessionStatus::Running)
+                .map(|s| s.id)
+                .collect();
+            self.runners.prune_finished_sessions(&live);
+        }
+        Ok(interrupted)
     }
 
     pub fn god_mode_is_enabled(&self) -> bool {

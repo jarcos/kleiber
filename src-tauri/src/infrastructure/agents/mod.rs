@@ -3,6 +3,7 @@ pub mod claude_cli;
 pub mod codex_cli;
 pub mod executor;
 pub mod launch;
+pub mod mcp_stdio;
 pub mod process_registry;
 pub mod pty;
 pub mod quota_probe;

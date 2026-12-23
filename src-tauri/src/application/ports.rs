@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use crate::application::worktrees::WorktreeRelease;
 use crate::domain::appearance::FontFamily;
 use crate::domain::gate::GateEvaluation;
@@ -162,6 +164,11 @@ pub trait RunnerResolver: Send + Sync {
     /// Whether an adapter is registered for `kind`.
     fn supports(&self, kind: &ProviderKind) -> bool {
         self.resolve(kind).is_ok()
+    }
+
+    /// Deletes the launch files of sessions that are no longer live.
+    fn prune_finished_sessions(&self, live_session_ids: &HashSet<String>) {
+        let _ = live_session_ids;
     }
 }
 
