@@ -1,6 +1,6 @@
 # Kleiber user manual
 
-For the macOS desktop app in the **0.2.0 source tree**. Kleiber keeps projects, tasks, Project Lead threads and session records on your Mac. You can organize work without an agent. When you launch one, its CLI can send project content to its provider and change files with the permissions you give it.
+For the macOS desktop app in the **0.2.1 source tree**. Kleiber keeps projects, tasks, Project Lead threads and session records on your Mac. You can organize work without an agent. When you launch one, its CLI can send project content to its provider and change files with the permissions you give it.
 
 [First task](#first-task) · [Workspaces](#workspaces) · [Navigation](#navigation) · [Tasks](#tasks) · [Import and export](#import-and-export) · [Memory and skills](#memory-and-skills) · [Providers and quotas](#providers-and-quotas) · [Permissions](#permissions) · [Launch and context](#launch-and-context) · [Terminal](#terminal) · [Resume and failover](#resume-and-failover) · [Parallel work](#parallel-work) · [Verification](#verification) · [Batches](#batches) · [God Mode](#god-mode) · [Insights and alerts](#insights-and-alerts) · [Personalization and updates](#personalization-and-updates) · [Troubleshooting](#troubleshooting)
 

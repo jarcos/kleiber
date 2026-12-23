@@ -1,6 +1,6 @@
 # Manual de usuario de Kleiber
 
-Esta guía cubre la **versión 0.2.0** para macOS. Kleiber guarda los proyectos, las tareas, los hilos del Project Lead y los registros de sesión en tu Mac. Puedes organizar el trabajo sin usar un agente. Al iniciar uno, su herramienta de línea de comandos (CLI) puede enviar contenido del proyecto al proveedor y modificar archivos según los permisos que le concedas.
+Esta guía cubre la **versión 0.2.1** para macOS. Kleiber guarda los proyectos, las tareas, los hilos del Project Lead y los registros de sesión en tu Mac. Puedes organizar el trabajo sin usar un agente. Al iniciar uno, su herramienta de línea de comandos (CLI) puede enviar contenido del proyecto al proveedor y modificar archivos según los permisos que le concedas.
 
 ## Tu primera tarea
 
