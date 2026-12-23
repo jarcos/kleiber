@@ -373,6 +373,9 @@ fn run_lead_turn(
     prompt: &str,
     now: u64,
 ) -> Result<LeadTurnResponse, String> {
+    ctx.session
+        .memory
+        .ensure_workspace(project.relative_path())?;
     let live_profiles = profiles_with_live_quotas(ctx.quotas, ctx.session.providers)?;
     let preferred = request
         .provider_override

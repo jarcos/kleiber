@@ -2785,6 +2785,24 @@ describe("Global keyboard shortcuts", () => {
     ).toBeInTheDocument();
   });
 
+  it("drops the previous project's memory when the next one cannot be read", async () => {
+    const system = createInMemorySystem();
+    const read = system.readMemory;
+    system.readMemory = vi.fn().mockImplementation(async (id: string) => {
+      if (id === "p1") return { ...(await read(id)), total_lines: 77 };
+      throw new Error("unreadable");
+    });
+    const user = userEvent.setup();
+    render(<App system={system} />);
+    expect(
+      await screen.findByRole("button", { name: /MEMORY\.md · 77L/ }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /▸ .*parked/ }));
+    await user.click(await screen.findByRole("button", { name: /^UOC Studies/ }));
+    await screen.findByRole("heading", { level: 1, name: "UOC Studies" });
+    await waitFor(() => expect(screen.queryByText(/77L/)).not.toBeInTheDocument());
+  });
+
   it("shows the project that received a new task", async () => {
     const system = createInMemorySystem();
     const user = userEvent.setup();

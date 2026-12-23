@@ -336,6 +336,7 @@ For optional mobile alerts, subscribe your client to a topic on your chosen ntfy
 |---|---|
 | The launch preview never appears | Check provider status, installed binary, enabled profiles and quota. Clear an unsupported override. A failed plan can leave the preparation message visible. |
 | A task is missing | Select its destination project, expand parked workspaces and check both Now and Done. Look at import skip counts, task IDs and titles. |
+| “Project folder … does not exist” | The folder was moved, renamed or deleted. Move it back, or add the project again from its new location. Kleiber never recreates it or starts an agent without it. |
 | A queued task cannot start | Check dependencies in its own project, human decisions, running sessions and worktree availability. Autonomous eligibility resolves dependency codes and task IDs within the task’s own project. |
 | A terminal will not reconnect | Check the latest summary. If the pane exited, choose Resume or Start Agent. For garbled text, start a new pane so the UTF-8 fallback takes effect. |
 | A check passed but edits are missing | Inspect the actual command, branch, worktree and commit history. Check for retained branches or uncommitted changes before retrying. |

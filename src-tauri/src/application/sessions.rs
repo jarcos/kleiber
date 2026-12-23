@@ -158,6 +158,7 @@ pub fn prepare_task_launch(
         .projects
         .find_by_id(task.project_id())?
         .ok_or_else(|| format!("project '{}' does not exist", task.project_id()))?;
+    ctx.memory.ensure_workspace(project.relative_path())?;
 
     let picked = input
         .provider_override
@@ -1525,6 +1526,67 @@ mod tests {
             },
         );
         assert!(blocked_cond.unwrap_err().contains("Orchestrator"));
+    }
+
+    struct MissingFolder;
+    impl MemoryStore for MissingFolder {
+        fn read_memory(&self, _: &str) -> Result<Option<String>, String> {
+            Ok(None)
+        }
+        fn save_memory(&self, _: &str, _: &str) -> Result<(), String> {
+            unreachable!()
+        }
+        fn save_kanban_md(&self, _: &str, _: &str) -> Result<String, String> {
+            unreachable!()
+        }
+        fn workspace_exists(&self, _: &str) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn refuses_to_launch_when_the_project_folder_is_gone() {
+        let (projects, tasks, _memory, sessions, logs, _resolver, providers, mcps) =
+            setup_fixture(SessionOutcome {
+                status: SessionStatus::Running,
+                exit_code: None,
+                tmux_session: None,
+                output_summary: String::new(),
+                raw_lines: vec![],
+            });
+        let runner = SingleResolver(RecordingRunner(Mutex::new(vec![])));
+        let ctx = SessionUseCaseContext {
+            projects: &projects,
+            tasks: &tasks,
+            memory: &MissingFolder,
+            sessions: &sessions,
+            logs: &logs,
+            runners: &runner,
+            providers: &providers,
+            runtime_settings: &[],
+            mcp_catalog: &mcps,
+            rtk_enabled: false,
+            worktrees: None,
+            attachments: None,
+            permission_mode: Default::default(),
+        };
+        let input = LaunchTaskInput {
+            task_id: "t1".into(),
+            mode: ExecutionMode::Conductor,
+            required_capabilities: vec![],
+            provider_override: None,
+            initial_message: None,
+            resume: false,
+        };
+        let preview = prepare_task_launch(&ctx, &input).unwrap_err();
+        assert!(preview.contains("~/Projects/kleiber"));
+        assert!(preview.contains("does not exist"));
+        assert_eq!(launch_task_session(&ctx, &input).unwrap_err(), preview);
+        assert!(runner.0 .0.lock().unwrap().is_empty());
+        assert_ne!(
+            tasks.find_by_id("t1").unwrap().unwrap().status(),
+            KanbanStatus::InProgress
+        );
     }
 
     struct FakeWorktrees(Mutex<Vec<(String, String)>>);

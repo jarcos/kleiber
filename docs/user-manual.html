@@ -220,7 +220,7 @@ Kleiber</a>
     </svg>
   </div>
   <noscript>Activa JavaScript para navegar en ambos idiomas. Enable JavaScript for bilingual navigation.</noscript>
-<article lang="es" data-source-sha256="79de18c1b92a0d90cb697be6fba0e48800937835f31ea8388076f3019efaab02">
+<article lang="es" data-source-sha256="28d1cab7f5f88d143cd2cd7ad82b23f4211069a16b10dcbf8c3647220171e79a">
 <section data-slug="first-task"><h2>Tu primera tarea</h2>
 <div class="intro"><p>Esta guía cubre la <strong>versión 0.2.0</strong> para macOS. Kleiber guarda los proyectos, las tareas, los hilos del Project Lead y los registros de sesión en tu Mac. Puedes organizar el trabajo sin usar un agente. Al iniciar uno, su herramienta de línea de comandos (CLI) puede enviar contenido del proyecto al proveedor y modificar archivos según los permisos que le concedas.</p></div>
 <div class="tracker"><strong>Guía paso a paso</strong><span></span><progress max="5" value="0"></progress></div><ol class="steps">
@@ -726,6 +726,10 @@ pnpm run build</code></pre>
 <td>Abre el proyecto de destino, expande los espacios aparcados y revisa Now y Done. Comprueba el número de tareas omitidas al importar, los ID y los títulos.</td>
 </tr>
 <tr>
+<td>«Project folder … does not exist»</td>
+<td>La carpeta se movió, cambió de nombre o se borró. Devuélvela a su sitio o añade de nuevo el proyecto desde su ubicación actual. Kleiber nunca la vuelve a crear ni inicia un agente sin ella.</td>
+</tr>
+<tr>
 <td>Una tarea en cola no se inicia</td>
 <td>Revisa las dependencias de su propio proyecto, decisiones pendientes, sesiones activas y disponibilidad de árboles de trabajo. La selección autónoma resuelve los códigos de dependencia y los ID de tareas dentro del propio proyecto.</td>
 </tr>
@@ -780,7 +784,7 @@ pnpm run build</code></pre>
 <p>Este manual describe los <a target="_blank" rel="noopener" href="../src/presentation/App.tsx">controles de escritorio</a>, el <a target="_blank" rel="noopener" href="../src/presentation/ProjectWorkspace.tsx">espacio de trabajo conversacional</a>, las <a target="_blank" rel="noopener" href="../src/domain/conductorStage.ts">vistas de tareas</a>, los <a target="_blank" rel="noopener" href="../src-tauri/src/infrastructure/importers">importadores</a>, los <a target="_blank" rel="noopener" href="../src-tauri/src/infrastructure/agents">adaptadores de CLI</a>, la <a target="_blank" rel="noopener" href="../src-tauri/src/application/lead.rs">orquestación del Project Lead</a>, el <a target="_blank" rel="noopener" href="../src-tauri/src/application/sessions.rs">flujo de sesiones</a>, la <a target="_blank" rel="noopener" href="../src-tauri/src/application/verification.rs">verificación</a>, la <a target="_blank" rel="noopener" href="../src-tauri/src/application/orchestrator.rs">ejecución por lotes</a> y <a target="_blank" rel="noopener" href="../src-tauri/src/application/god_mode.rs">God Mode</a>. El <a target="_blank" rel="noopener" href="./review-bugs.json">archivo de incidencias</a> distingue los casos reproducidos con datos de prueba de los confirmados al inspeccionar el código. El portapapeles nativo, el arrastre de archivos, el acceso a terceros, las notificaciones y la instalación firmada dependen de la configuración local. En esta revisión no se probaron en la aplicación empaquetada.</p>
 </section>
 </article>
-<article lang="en" data-source-sha256="9bedfcae5af0b1013e5844323ef24acf98732eef3274032b549e4bba0ae602fa">
+<article lang="en" data-source-sha256="30559d0de83ec0036bd7212771a9cf046b1f74064fc105e4a2e1328dbb7bd888">
 <section data-slug="first-task"><h2>First task</h2>
 <div class="intro"><p>For the macOS desktop app in the <strong>0.2.0 source tree</strong>. Kleiber keeps projects, tasks, Project Lead threads and session records on your Mac. You can organize work without an agent. When you launch one, its CLI can send project content to its provider and change files with the permissions you give it.</p></div>
 <div class="tracker"><strong>Step-by-step guide</strong><span></span><progress max="5" value="0"></progress></div><ol class="steps">
@@ -1284,6 +1288,10 @@ pnpm run build</code></pre>
 <tr>
 <td>A task is missing</td>
 <td>Select its destination project, expand parked workspaces and check both Now and Done. Look at import skip counts, task IDs and titles.</td>
+</tr>
+<tr>
+<td>“Project folder … does not exist”</td>
+<td>The folder was moved, renamed or deleted. Move it back, or add the project again from its new location. Kleiber never recreates it or starts an agent without it.</td>
 </tr>
 <tr>
 <td>A queued task cannot start</td>

@@ -54,8 +54,23 @@ pub trait TaskOrderRepository: Send + Sync {
     fn reorder(&self, project_id: &str, ordered_ids: &[String]) -> Result<(), String>;
 }
 
+pub fn missing_workspace_error(project_path: &str) -> String {
+    format!(
+        "Project folder '{project_path}' does not exist. Move it back there, or add the project \
+         again from its new location."
+    )
+}
+
 /// Narrow port for reading/writing MEMORY.md, detecting AGENTS.md, handoffs, and kanban.md.
 pub trait MemoryStore: Send + Sync {
+    /// Fails with an operator-facing message when the project folder is gone.
+    fn ensure_workspace(&self, project_path: &str) -> Result<(), String> {
+        if self.workspace_exists(project_path) {
+            Ok(())
+        } else {
+            Err(missing_workspace_error(project_path))
+        }
+    }
     fn read_memory(&self, project_path: &str) -> Result<Option<String>, String>;
     fn save_memory(&self, project_path: &str, content: &str) -> Result<(), String>;
     fn save_kanban_md(&self, project_path: &str, content: &str) -> Result<String, String>;
@@ -88,6 +103,11 @@ pub trait MemoryStore: Send + Sync {
     ) -> Result<usize, String> {
         let _ = (project_id, project_path);
         Ok(0)
+    }
+    /// Whether the project folder is still where it was registered.
+    fn workspace_exists(&self, project_path: &str) -> bool {
+        let _ = project_path;
+        true
     }
     fn has_agents_md(&self, project_path: &str) -> bool {
         let _ = project_path;

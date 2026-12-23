@@ -524,6 +524,8 @@ pub enum AttemptSignal {
     },
     /// The provider hit a rate/usage limit.
     RateLimited,
+    /// The planned provider ran out of quota before the session could start.
+    NoQuota,
     /// The session could not be launched or crashed before verification.
     LaunchFailed { error: String },
     /// The verification gate ran (or was missing) after the session finished.
@@ -567,7 +569,7 @@ impl GodModeOutcomePolicy {
                 reason: format!("{} by the agent.", kind.label()),
                 question: question.clone(),
             },
-            AttemptSignal::RateLimited => AttemptDecision::SwitchProvider,
+            AttemptSignal::RateLimited | AttemptSignal::NoQuota => AttemptDecision::SwitchProvider,
             AttemptSignal::LaunchFailed { error } => {
                 Self::retry_or_escalate(attempt, &format!("Session failed: {error}"))
             }

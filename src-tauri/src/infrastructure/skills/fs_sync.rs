@@ -1,7 +1,7 @@
 use std::fs;
 
 use crate::application::ports::SkillSyncStore;
-use crate::infrastructure::config::expand_user_path;
+use crate::infrastructure::memory::fs_store::existing_workspace;
 
 /// Filesystem adapter syncing Kleiber's portable `SKILL.md` files into a workspace.
 pub struct FsSkillSyncStore;
@@ -13,7 +13,7 @@ impl SkillSyncStore for FsSkillSyncStore {
         relative_path: &str,
         content: &str,
     ) -> Result<String, String> {
-        let target = expand_user_path(project_path).join(relative_path);
+        let target = existing_workspace(project_path)?.join(relative_path);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("failed to prepare '{}': {e}", parent.display()))?;
@@ -34,6 +34,11 @@ mod tests {
             std::env::temp_dir().join(format!("kleiber-skills-fs-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let store = FsSkillSyncStore;
+        assert!(store
+            .write_skill_file(dir.to_str().unwrap(), "SKILL.md", "x")
+            .is_err());
+        assert!(!dir.exists());
+        fs::create_dir_all(&dir).unwrap();
 
         let path = store
             .write_skill_file(

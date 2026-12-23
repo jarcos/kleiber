@@ -334,6 +334,7 @@ Para recibir avisos en el móvil, suscribe tu cliente a un tema del servidor ntf
 |---|---|
 | No aparece la vista previa de inicio | Revisa el proveedor, el ejecutable, los perfiles activos y la cuota. Quita cualquier selección incompatible. Si el plan falla, puede quedar visible el mensaje de preparación. |
 | No encuentras una tarea | Abre el proyecto de destino, expande los espacios aparcados y revisa Now y Done. Comprueba el número de tareas omitidas al importar, los ID y los títulos. |
+| «Project folder … does not exist» | La carpeta se movió, cambió de nombre o se borró. Devuélvela a su sitio o añade de nuevo el proyecto desde su ubicación actual. Kleiber nunca la vuelve a crear ni inicia un agente sin ella. |
 | Una tarea en cola no se inicia | Revisa las dependencias de su propio proyecto, decisiones pendientes, sesiones activas y disponibilidad de árboles de trabajo. La selección autónoma resuelve los códigos de dependencia y los ID de tareas dentro del propio proyecto. |
 | Una terminal no reconecta | Lee el último resumen. Si el panel terminó, elige Resume o Start Agent. Si ves caracteres incorrectos, inicia un panel nuevo para que se aplique el ajuste de UTF-8. |
 | La verificación se superó pero faltan cambios | Revisa el comando ejecutado, la rama, el árbol de trabajo y el historial de commits. Antes de repetir, busca ramas conservadas y cambios sin confirmar. |

@@ -3,6 +3,7 @@ import {
   buildProjectLiveSessionTabs,
   buildSharedWorkspaceNotice,
   buildTaskRowPresentation,
+  classifyInputRequest,
   classifyTaskBlocker,
   describeSessionWorktree,
   filterTasksForScope,
@@ -407,5 +408,29 @@ describe("conductorStage pure domain helpers", () => {
       { ...sessions[0]!, provider_kind: "codex_cli" },
     ]);
     expect(codexRow.modelTag).toBe("CODEX / STD");
+  });
+
+  it("tells failed launches and missing quota apart from failed gates", () => {
+    const retryCap = (question: string) =>
+      classifyInputRequest({
+        id: "r1",
+        task_id: "t1",
+        project_id: "kona",
+        kind: "retry_cap_reached",
+        reason: "God Mode reached 2 failed attempt(s).",
+        question,
+        answer: null,
+        created_at_unix: 1,
+        answered_at_unix: null,
+      });
+    expect(retryCap("Verification gate failed:\n1 test failed")).toBe(
+      "gate_failed",
+    );
+    expect(
+      retryCap("Session failed: no enabled provider has remaining quota available"),
+    ).toBe("quota");
+    expect(retryCap("Session failed: project folder does not exist")).toBe(
+      "decision",
+    );
   });
 });

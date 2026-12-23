@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::application::ports::MemoryStore;
+use crate::application::ports::{missing_workspace_error, MemoryStore};
 use crate::domain::handoff::{latest_handoff_file, StoredHandoff};
 use crate::infrastructure::config::expand_user_path;
 
@@ -37,6 +37,17 @@ fn newest_handoff_in(dir: &Path, task_id: &str) -> Result<Option<StoredHandoff>,
     }))
 }
 
+/// The project folder on disk. A missing one was moved or deleted: recreating it empty would
+/// hide that and let an agent start in the wrong place.
+pub fn existing_workspace(project_path: &str) -> Result<PathBuf, String> {
+    let base = expand_user_path(project_path);
+    if base.is_dir() {
+        Ok(base)
+    } else {
+        Err(missing_workspace_error(project_path))
+    }
+}
+
 impl MemoryStore for FsMemoryStore {
     fn read_memory(&self, project_path: &str) -> Result<Option<String>, String> {
         let path = expand_user_path(project_path).join("MEMORY.md");
@@ -49,17 +60,13 @@ impl MemoryStore for FsMemoryStore {
     }
 
     fn save_memory(&self, project_path: &str, content: &str) -> Result<(), String> {
-        let base = expand_user_path(project_path);
-        fs::create_dir_all(&base)
-            .map_err(|e| format!("failed to prepare '{}': {e}", base.display()))?;
+        let base = existing_workspace(project_path)?;
         let path = base.join("MEMORY.md");
         fs::write(&path, content).map_err(|e| format!("failed to write '{}': {e}", path.display()))
     }
 
     fn save_kanban_md(&self, project_path: &str, content: &str) -> Result<String, String> {
-        let base = expand_user_path(project_path);
-        fs::create_dir_all(&base)
-            .map_err(|e| format!("failed to prepare '{}': {e}", base.display()))?;
+        let base = existing_workspace(project_path)?;
         let path = base.join("kanban.md");
         fs::write(&path, content)
             .map_err(|e| format!("failed to export '{}': {e}", path.display()))?;
@@ -126,6 +133,10 @@ impl MemoryStore for FsMemoryStore {
         Ok(moved)
     }
 
+    fn workspace_exists(&self, project_path: &str) -> bool {
+        expand_user_path(project_path).is_dir()
+    }
+
     fn has_agents_md(&self, project_path: &str) -> bool {
         expand_user_path(project_path).join("AGENTS.md").exists()
     }
@@ -144,6 +155,18 @@ mod tests {
 
         let store = FsMemoryStore::new(dir.join("state/handoffs"));
         assert!(store.read_memory(dir_str).unwrap().is_none());
+
+        // A moved or deleted project folder is reported, never recreated empty.
+        assert!(!store.workspace_exists(dir_str));
+        assert!(store
+            .save_memory(dir_str, "x")
+            .unwrap_err()
+            .contains("does not exist"));
+        assert!(store.save_kanban_md(dir_str, "x").is_err());
+        assert!(!dir.exists());
+
+        fs::create_dir_all(&dir).unwrap();
+        assert!(store.workspace_exists(dir_str));
 
         store
             .save_memory(dir_str, "# MEMORY.md\n- Decision 1\n")

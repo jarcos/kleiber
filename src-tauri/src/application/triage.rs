@@ -123,6 +123,7 @@ pub fn run_triage_turn(
         None => None,
     };
 
+    ctx.memory.ensure_workspace(project.relative_path())?;
     // A bad image fails here, before the agent is asked anything.
     check_attachable_sources(
         ctx.tasks,

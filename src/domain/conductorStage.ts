@@ -49,7 +49,14 @@ export function describeSessionWorktree(
 }
 
 export function classifyInputRequest(request: InputRequest): BlockerCategory {
-  if (request.kind === "retry_cap_reached") return "gate_failed";
+  if (request.kind === "retry_cap_reached") {
+    const question = request.question.toLowerCase();
+    if (question.includes("no enabled provider has remaining quota")) {
+      return "quota";
+    }
+    // The session never got as far as running the gate.
+    return question.startsWith("session failed:") ? "decision" : "gate_failed";
+  }
   if (request.kind === "providers_exhausted") return "quota";
   return "decision";
 }

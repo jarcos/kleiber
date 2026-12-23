@@ -1065,7 +1065,8 @@ export function App({ system }: AppProps) {
       ]);
       if (activeProjectIdRef.current !== projectId) return;
       setLeadThread(thread);
-      if (mem) setMemory(mem);
+      // Never leave another project's memory on screen, where Save would misplace it.
+      setMemory(mem);
     },
     [system],
   );

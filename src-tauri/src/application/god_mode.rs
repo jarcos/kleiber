@@ -31,7 +31,7 @@ use crate::domain::god_mode::{
     GodModeState, InFlightTask, InputRequest, LaunchDecision, ManualPaneAssessment,
     ManualSessionActivity, ManualSessionRow, NeedsInputKind, RunningSlot,
 };
-use crate::domain::routing::{ProviderProfile, RoutingPolicy};
+use crate::domain::routing::{ProviderProfile, RoutingError, RoutingPolicy};
 use crate::domain::session::{
     strip_ansi_and_osc, ExecutionMode, SessionLogEntry, SessionRecord, SessionStatus,
 };
@@ -733,7 +733,9 @@ fn run_task_attempts(
             }
             AttemptDecision::SwitchProvider => {
                 tried_providers.insert(provider_id.clone());
-                set_provider_quota(ctx.quotas, ctx.session.providers, &provider_id, 0, None)?;
+                if signal == AttemptSignal::RateLimited {
+                    set_provider_quota(ctx.quotas, ctx.session.providers, &provider_id, 0, None)?;
+                }
                 let pool: Vec<ProviderProfile> = launchable_live_profiles(ctx)?
                     .into_iter()
                     .filter(|p| !tried_providers.contains(&p.id))
@@ -751,7 +753,7 @@ fn run_task_attempts(
                                     task.id(),
                                     task.project_id(),
                                     &format!(
-                                        "Rate limit on '{provider_id}'; failing over to {} ({}).",
+                                        "No quota left on '{provider_id}'; failing over to {} ({}).",
                                         next.provider_name, next.model
                                     ),
                                     ctx.clock.now_unix(),
@@ -825,7 +827,13 @@ fn attempt_once(
             if is_cancelled(state, task.id())? {
                 return Ok(None);
             }
-            return Ok(Some(AttemptSignal::LaunchFailed { error }));
+            return Ok(Some(
+                if error == RoutingError::NoQuotaAvailable.to_string() {
+                    AttemptSignal::NoQuota
+                } else {
+                    AttemptSignal::LaunchFailed { error }
+                },
+            ));
         }
         Ok(session) => session,
     };
@@ -2185,6 +2193,44 @@ mod tests {
         assert_eq!(
             state.lock().unwrap().snapshot().status,
             GodModeStatus::PausedForQuota
+        );
+    }
+
+    #[test]
+    fn quota_lost_before_launch_fails_over_and_then_escalates_as_exhausted() {
+        let world = World::new(
+            vec![
+                new_task("a1", "pa", TaskPriority::High),
+                new_task("b1", "pb", TaskPriority::Low),
+            ],
+            vec![completed(&["done"])],
+            FakeGate::scripted(vec![Some(GateVerdict::Passed)]),
+        );
+        let ctx = world.ctx();
+        let state = Mutex::new({
+            let mut s = GodModeState::new(2);
+            s.turn_on();
+            s
+        });
+        let drain = |id: &str| {
+            set_provider_quota(ctx.quotas, ctx.session.providers, id, 0, None).unwrap();
+        };
+        let launches = plan_god_mode_tick(&ctx, &state).unwrap();
+        assert_eq!(launches.len(), 2);
+
+        // The planned provider ran out between planning and launching.
+        drain(&launches[0].recommendation.provider_id);
+        let report = run_god_mode_task(&ctx, &state, &launches[0]).unwrap();
+        assert_eq!(report.outcome, GodModeTaskOutcome::Done);
+
+        for provider in ctx.session.providers {
+            drain(&provider.id);
+        }
+        let report = run_god_mode_task(&ctx, &state, &launches[1]).unwrap();
+        assert_eq!(report.outcome, GodModeTaskOutcome::NeedsInput);
+        assert_eq!(
+            world.inputs.list_input_requests().unwrap()[0].kind,
+            NeedsInputKind::ProvidersExhausted
         );
     }
 

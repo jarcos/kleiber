@@ -240,7 +240,10 @@ pub fn bootstrap_project_memory(
     let tasks = task_repo.list_by_project(project_id)?;
     let snapshot = inspector.inspect(project.relative_path(), project.kind());
     let doc = MemoryDocument::bootstrap_template(&project, &tasks, &snapshot);
-    store.save_memory(project.relative_path(), &doc.content)?;
+    // Opening a project whose folder is gone only shows the template; asking to write it fails.
+    if overwrite || store.workspace_exists(project.relative_path()) {
+        store.save_memory(project.relative_path(), &doc.content)?;
+    }
     Ok(doc)
 }
 
@@ -376,6 +379,9 @@ mod tests {
                 .unwrap()
                 .insert(project_path.to_string(), content.to_string());
             Ok(format!("{project_path}/kanban.md"))
+        }
+        fn workspace_exists(&self, project_path: &str) -> bool {
+            !project_path.contains("moved-away")
         }
         fn migrate_legacy_handoffs(&self, project_id: &str, path: &str) -> Result<usize, String> {
             assert_eq!(project_id, "p1");
@@ -718,6 +724,31 @@ mod tests {
             false
         )
         .is_err());
+
+        // Opening a project whose folder is gone shows the template without writing it.
+        project_repo
+            .save(
+                &Project::new(
+                    "gone",
+                    "Gone",
+                    "~/moved-away",
+                    ProjectKind::GitRepository,
+                    ProjectPhase::Active,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let shown = bootstrap_project_memory(
+            &project_repo,
+            &task_repo,
+            &store,
+            &StubInspector,
+            "gone",
+            false,
+        )
+        .unwrap();
+        assert!(shown.content.contains("Gone"));
+        assert_eq!(store.read_memory("~/moved-away").unwrap(), None);
     }
     struct FakeOrder {
         calls: Mutex<Vec<(String, Vec<String>)>>,
