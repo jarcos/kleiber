@@ -1065,8 +1065,7 @@ export function App({ system }: AppProps) {
       ]);
       if (activeProjectIdRef.current !== projectId) return;
       setLeadThread(thread);
-      // Never leave another project's memory on screen, where Save would misplace it.
-      setMemory(mem);
+      if (mem) setMemory(mem);
     },
     [system],
   );
@@ -1999,7 +1998,7 @@ export function App({ system }: AppProps) {
         {drawerProject && (
           <WorkspaceDrawer
             project={drawerProject}
-            memory={memory}
+            memory={memory?.project_id === drawerProject.id ? memory : null}
             onChangePhase={changePhase}
             onBootstrapMemory={bootstrapMemory}
             onSaveMemory={saveMemory}
