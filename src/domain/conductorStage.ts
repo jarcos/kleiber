@@ -10,9 +10,14 @@ export type SidebarScope =
   | { kind: "insights" }
   | { kind: "god_mode" };
 
-/** Full-width scopes that replace the task list and stage with a dedicated view. */
+/** Full-width scopes that replace the legacy 3-column task list + stage layout. */
 export function isWideScope(scope: SidebarScope): boolean {
-  return scope.kind === "insights" || scope.kind === "god_mode";
+  return (
+    scope.kind === "project" ||
+    scope.kind === "decisions" ||
+    scope.kind === "insights" ||
+    scope.kind === "god_mode"
+  );
 }
 
 export type TaskListTab = "now" | "done";

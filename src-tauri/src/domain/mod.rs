@@ -6,6 +6,7 @@ pub mod gate;
 pub mod god_mode;
 pub mod handoff;
 pub mod layout;
+pub mod lead;
 pub mod mcp;
 pub mod memory;
 pub mod onboarding;

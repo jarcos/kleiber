@@ -286,6 +286,11 @@ describe("TauriSystemAdapter", () => {
     await adapter.suspendGodModeSession("sess-1");
     await adapter.answerInputRequest("input-t1-1", "Use SQLite");
     await adapter.setProjectGodModeExcluded("p1", true);
+    await adapter.readLeadThread("p1");
+    await adapter.saveLeadThread("p1", "# Thread");
+    await adapter.sendLeadMessage({ project_id: "p1", message: "Start now" });
+    await adapter.failoverLead("p1", "antigravity");
+    await adapter.reportSubagentToLead("p1", "t1", "s1", "Gate green");
     expect(call.mock.calls).toEqual([
       ["cmd_god_mode_overview"],
       ["cmd_set_god_mode_enabled", { enabled: true }],
@@ -294,6 +299,14 @@ describe("TauriSystemAdapter", () => {
       ["cmd_god_mode_suspend_session", { sessionId: "sess-1" }],
       ["cmd_answer_input_request", { requestId: "input-t1-1", answer: "Use SQLite" }],
       ["cmd_set_project_god_mode_excluded", { projectId: "p1", excluded: true }],
+      ["cmd_read_lead_thread", { projectId: "p1" }],
+      ["cmd_save_lead_thread", { projectId: "p1", markdown: "# Thread" }],
+      ["cmd_send_lead_message", { request: { project_id: "p1", message: "Start now" } }],
+      ["cmd_failover_lead", { projectId: "p1", targetProviderId: "antigravity" }],
+      [
+        "cmd_report_subagent_to_lead",
+        { projectId: "p1", taskId: "t1", sessionId: "s1", message: "Gate green" },
+      ],
     ]);
 
     const handler = vi.fn();

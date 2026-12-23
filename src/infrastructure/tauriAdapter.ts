@@ -20,6 +20,12 @@ import type {
   StopAllReport,
 } from "../domain/godMode";
 import type {
+  LeadFailoverResult,
+  LeadMessageRequest,
+  LeadThread,
+  LeadTurnResponse,
+} from "../domain/lead";
+import type {
   OnboardingProgressEvent,
   OnboardingReport,
   OnboardingRequest,
@@ -517,5 +523,44 @@ export class TauriSystemAdapter implements SystemPort {
 
   syncProjectSkills(projectId: string): Promise<SkillSyncReport> {
     return this.call<SkillSyncReport>("cmd_sync_project_skills", { projectId });
+  }
+
+  readLeadThread(projectId: string): Promise<LeadThread> {
+    return this.call<LeadThread>("cmd_read_lead_thread", { projectId });
+  }
+
+  saveLeadThread(projectId: string, markdown: string): Promise<LeadThread> {
+    return this.call<LeadThread>("cmd_save_lead_thread", {
+      projectId,
+      markdown,
+    });
+  }
+
+  sendLeadMessage(request: LeadMessageRequest): Promise<LeadTurnResponse> {
+    return this.call<LeadTurnResponse>("cmd_send_lead_message", { request });
+  }
+
+  failoverLead(
+    projectId: string,
+    targetProviderId?: string | null,
+  ): Promise<LeadFailoverResult> {
+    return this.call<LeadFailoverResult>("cmd_failover_lead", {
+      projectId,
+      targetProviderId: targetProviderId ?? null,
+    });
+  }
+
+  reportSubagentToLead(
+    projectId: string,
+    taskId: string,
+    sessionId: string | null,
+    message: string,
+  ): Promise<LeadThread> {
+    return this.call<LeadThread>("cmd_report_subagent_to_lead", {
+      projectId,
+      taskId,
+      sessionId,
+      message,
+    });
   }
 }

@@ -61,6 +61,12 @@ import type {
   InputRequest,
   StopAllReport,
 } from "../domain/godMode";
+import type {
+  LeadFailoverResult,
+  LeadMessageRequest,
+  LeadThread,
+  LeadTurnResponse,
+} from "../domain/lead";
 
 /** Narrow application port bridging the UI to Kleiber's Rust core. */
 export interface SystemPort {
@@ -180,4 +186,17 @@ export interface SystemPort {
   onGodModeChanged(
     handler: (snapshot: GodModeSnapshot) => void,
   ): Promise<() => void>;
+  readLeadThread(projectId: string): Promise<LeadThread>;
+  saveLeadThread(projectId: string, markdown: string): Promise<LeadThread>;
+  sendLeadMessage(request: LeadMessageRequest): Promise<LeadTurnResponse>;
+  failoverLead(
+    projectId: string,
+    targetProviderId?: string | null,
+  ): Promise<LeadFailoverResult>;
+  reportSubagentToLead(
+    projectId: string,
+    taskId: string,
+    sessionId: string | null,
+    message: string,
+  ): Promise<LeadThread>;
 }

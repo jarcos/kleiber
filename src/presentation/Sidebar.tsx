@@ -276,10 +276,10 @@ export function Sidebar({
             >
               <span className="flex items-center gap-2">
                 <span className="h-[7px] w-[7px] rounded-full bg-[var(--amber)]" />
-                Decisions
+                Inbox
               </span>
               <span
-                title="All blocked tasks across projects (manual and God Mode)"
+                title="Unified Inbox: every decision, failed .gate, and subagent question across projects"
                 className="kleiber-mono text-ui-10h text-[var(--amber)]"
               >
                 {decisionCount}
@@ -333,10 +333,10 @@ export function Sidebar({
             >
               <span className="flex items-center gap-2">
                 <span className="h-[7px] w-[7px] rounded-full bg-[var(--green)]" />
-                God Mode
+                Autopilot
               </span>
               <span
-                title="Open God Mode input requests waiting for your answer"
+                title="Open Autopilot (God Mode) input requests waiting for your answer"
                 className="kleiber-mono text-ui-10h text-[var(--amber)]"
               >
                 {godModeWaitingCount}

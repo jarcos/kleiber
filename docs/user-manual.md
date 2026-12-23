@@ -1,6 +1,6 @@
 # Kleiber user manual
 
-For the macOS desktop app in the **0.1.32 source tree**. Kleiber keeps projects, tasks and session records on your Mac. You can organize work without an agent. When you launch one, its CLI can send project content to its provider and change files with the permissions you give it.
+For the macOS desktop app in the **0.2.0 source tree**. Kleiber keeps projects, tasks, Project Lead threads and session records on your Mac. You can organize work without an agent. When you launch one, its CLI can send project content to its provider and change files with the permissions you give it.
 
 [First task](#first-task) · [Workspaces](#workspaces) · [Navigation](#navigation) · [Tasks](#tasks) · [Import and export](#import-and-export) · [Memory and skills](#memory-and-skills) · [Providers and quotas](#providers-and-quotas) · [Permissions](#permissions) · [Launch and context](#launch-and-context) · [Terminal](#terminal) · [Resume and failover](#resume-and-failover) · [Parallel work](#parallel-work) · [Verification](#verification) · [Batches](#batches) · [God Mode](#god-mode) · [Insights and alerts](#insights-and-alerts) · [Personalization and updates](#personalization-and-updates) · [Troubleshooting](#troubleshooting)
 
@@ -9,10 +9,10 @@ For the macOS desktop app in the **0.1.32 source tree**. Kleiber keeps projects,
 1. On Apple Silicon, open the signed `Kleiber_*_aarch64.dmg` from [Releases](https://github.com/jarcos/kleiber/releases) and drag Kleiber into Applications. For a source build, see the [development quick start](../README.md#quick-start). Install Git for repository work, your chosen agent CLI for AI work and `tmux` for interactive sessions.
 2. Open **Settings & Subscriptions** with **⌘,**. In **Providers**, leave only installed, usable providers connected. Save, reopen and check sign-in. Keep **General → Default terminal permission mode** on **Ask** while learning the CLI's own defaults.
 3. Click **+** beside **Focus**. Choose **Local Folder**, browse to a trusted practice repository with a working `.gate`, choose **Prioritized**, review the workflow, connect and select **Open Workspace**. Onboarding can write files, as described below.
-4. Click the **+** in the middle pane. Choose **Manual**, confirm the destination project, enter “Fix the setup example” and add “Correct the sample command in README.md. Leave code unchanged. Run the existing gate.” Choose **Medium** and **Light**, then **Create task**.
-5. Select the task in **Now**. Choose **Conductor**, check the provider and model, then **Start Agent**. Read the terminal and review the diff before closing. When the agent is finished, click **Run .gate**. A pass closes the session and moves the task to **Done**. A failure leaves it open for corrections.
+4. Ask the **Project Lead** directly in the center chat (for example, “Fix the setup example in README.md and run the existing gate”) to create and launch an isolated subagent terminal immediately. Or open the right inspector's **Tasks** tab, click **+ Task**, choose **Manual**, enter “Fix the setup example” with **Medium** and **Light**, and click **Create task**.
+5. Click any subagent card or open the right inspector's **Terminal** tab to watch and chat inside its live tmux terminal, or post updates back with **Sync to Lead**. Review the diff before closing, then click **Run .gate**. A pass closes the session, records the result in the Lead thread and moves the task to **Done**. A failure leaves it open for corrections.
 
-For a first run without a CLI, create a **New Local → Non-Code Workspace**, add “Proofread course outline” manually and try **Workspace → Export kanban.md**. After checking the outline yourself, use **Mark Done**.
+For a first run without a CLI, create a **New Local → Non-Code Workspace**, add “Proofread course outline” manually via **+ Task** and try **Workspace tools → Export kanban.md**. After checking the outline yourself, use **Mark Done**.
 
 ## Workspaces
 
@@ -38,16 +38,16 @@ Edit the **Project profile** between its markers in [KLEIBER.md](./conventions/K
 
 ## Navigation
 
-The left sidebar selects a project or a portfolio view. The middle pane lists tasks. The right pane shows the selected task, launch plan, terminal or latest session. The app initially prefers a prioritized project. Each project's count covers open tasks. An amber dot indicates a pending decision, blue indicates running work, green indicates other open work and a muted dot indicates no open work. Decisions take precedence.
+The left sidebar selects a project or a portfolio view. Inside a project, the center stage hosts a single live **Project Lead** conversation that spawns isolated subagent terminals directly and renders live subagent status cards inline. A collapsible right **Inspector** switches between **Tasks** (Active and Done), **Terminal** (live embedded tmux session with bidirectional **Sync to Lead**), and **Memory** (`MEMORY.md` and `lead-thread.md`). The cross-project **Ready Queue** retains the classic three-pane task list and stage. The app initially prefers a prioritized project. Each project's count covers open tasks. An amber dot indicates a pending decision, blue indicates running work, green indicates other open work and a muted dot indicates no open work. Decisions take precedence.
 
 | View | Use it to |
 |---|---|
-| Now | Review one project's Awaiting Decision, In Progress, Verification, To Do and Backlog groups in that order. |
+| Active | Review one project's Awaiting Decision, In Progress, Verification, To Do and Backlog tasks inside the right inspector's **Tasks** tab. |
 | Done | Find completed work in the selected project. Six statuses appear as groups and export headings. There is no six-column drag board. |
-| Decisions | Find Awaiting Decision tasks across projects. Answer God Mode questions in the God Mode view. |
-| Ready Queue | Find To Do and In Progress tasks across projects. Check dependencies before launching. This list also includes tasks that cannot yet run. |
+| Inbox | Triage every blocked decision, failed verification gate, quota pause and Autopilot question across all projects in one unified queue. |
+| Ready Queue | Find To Do and In Progress tasks across projects in the three-pane queue. Check dependencies before launching. This list also includes tasks that cannot yet run. |
 | Orchestrator & Insights | Run a finite batch, review statistics or decide on proposals. |
-| God Mode | Manage continuous scheduling, questions and project exclusions. The sidebar status indicator opens this view too. |
+| Autopilot | Manage continuous God Mode scheduling, manual session supervision, questions and project exclusions. The sidebar status indicator opens this view too. |
 
 **⌘K** searches titles, subtitles and badges. Type part of a path, task title, model or session summary, then click a result. Up to 12 results appear. **Start** results select an open task for inspection. Use the stage to launch. Session results navigate by task and can show its latest attempt even if you selected an older one. Use the corresponding JSONL file for an exact historical record.
 
@@ -157,7 +157,7 @@ Both importers skip matches by internal ID, external code or case-insensitive ti
 
 ## Memory and skills
 
-Open **Workspace** from a project or click **MEMORY.md** on the stage. Edit the shared Markdown and click **Save MEMORY.md**. The counter warns beyond 80 lines. The brief includes the text even when over that target. Keep durable facts near the top, for example “Exports use UTF-8. Run sh .gate. Schema decisions live in docs/export.md.”
+Open the right inspector's **Memory** tab (or click **MEMORY.md** in the project header or **Workspace tools**). Edit `MEMORY.md` and click **Save**, or edit the Project Lead's portable conversation log (`lead-thread.md`) and click **Save thread**. Every project's durable memory and Lead thread live in plain local Markdown files rather than inside a provider's cloud history, so switching or failing over providers never loses project context. The counter warns beyond 80 lines for `MEMORY.md`. The brief includes the text even when over that target. Keep durable facts near the top, for example “Exports use UTF-8. Run sh .gate. Schema decisions live in docs/export.md.”
 
 **Auto-fill from repo writes a replacement immediately**, using repository metadata and current tasks. Save a copy of custom text before using it. This differs from the wizard's preserve-existing behavior. A missing file can appear as an initial template until saved.
 
@@ -231,7 +231,7 @@ A nonempty project list matches a project name or ID automatically, ignoring cas
 
 ## Terminal
 
-Conductor runs a real CLI in a persistent tmux session. Switching tasks detaches the embedded view. Return to the task to reconnect while tmux is alive, including after an app restart. Tabs show task, provider and model. **Input** flags an inferred prompt, with details on hover. **Exited** marks an ended session. Background prompts can trigger desktop notifications. Check the terminal itself to see what the CLI needs.
+Conductor runs a real CLI in a persistent tmux session inside the right inspector's **Terminal** tab (use **Expand** / **Narrow** to adjust its width). Switching tasks detaches the embedded view. Return to the task to reconnect while tmux is alive, including after an app restart. You can chat directly inside any subagent terminal and send progress notes back to the Project Lead thread with **Sync to Lead**; `.gate` outcomes and **Mark Done** actions also report back automatically. Tabs show task, provider and model. **Input** flags an inferred prompt, with details on hover. **Exited** marks an ended session. Background prompts can trigger desktop notifications. Check the terminal itself to see what the CLI needs.
 
 | Action | How |
 |---|---|
@@ -250,7 +250,7 @@ If an agent exits, Kleiber reconciles missing or dead tmux panes and can show th
 | Start clean | Use **Start Agent**. A new brief can still contain the latest saved handoff. |
 | Continue after exit | On an open task with an ended session, select Conductor, optionally type “Continue with the tests” without submitting, then click **Resume**. With Auto, Kleiber pins the previous enabled provider even at zero quota. Claude and agy request continuation, Codex requests the last conversation. |
 | Change provider after exit | Choose another enabled provider and click **Resume**. Switching starts fresh and uses normal quota checks. |
-| Transfer live work | Click **Failover** while a session is running. Kleiber seeks another provider, saves a handoff, sets the former provider's local five-hour balance to zero and launches a fresh session in the same mode. Review the notice for the file path. |
+| Transfer live work | Click **Failover** while a session is running, or **↻ Failover Lead** in the Project Lead header. For tasks, Kleiber seeks another provider, saves a handoff, zeroes the former provider's local five-hour balance and launches a fresh session. For the Project Lead, Kleiber switches the active provider seamlessly using local `MEMORY.md` and `lead-thread.md` (and also fails over automatically if the Lead hits a quota or rate limit). |
 
 Continuation depends on the CLI's saved workspace conversation. If Claude has no saved transcript, Kleiber logs a fresh-start fallback. Check context carefully when several tasks used the same directory. With no eligible alternative, restore capacity or connect another runnable provider. Selection checks quota and runner support before changing the old session, saving a handoff or persisting quota changes. If a replacement launch fails after selection, check the handoff and quota before retrying.
 
@@ -349,6 +349,7 @@ By default, `~/.kleiber/config.json` holds local preferences and provider settin
 | `~/.kleiber/kleiber.db` | SQLite projects, tasks, order, session records, quotas, telemetry, proposals, exclusions and input requests |
 | `~/.kleiber/logs/` | Append-only session JSONL files and `god-mode.jsonl` scheduling decisions |
 | `~/.kleiber/attachments/`, `~/.kleiber/handoffs/` | Task image copies and Markdown transfers |
+| `~/.kleiber/projects/<id>/lead-thread.md` | Provider-agnostic local Markdown Project Lead conversation thread and summary |
 | `~/.kleiber/worktrees/`, `~/.kleiber/tmp-mcp/` | Isolated Git checkouts and generated MCP configuration |
 | Workspace root | Project conventions, shared memory, optional exported board and synced skill directories |
 
@@ -356,4 +357,4 @@ Keep private paths, session logs and local configuration out of Git. Before shar
 
 ### Implementation references
 
-This manual describes the [desktop controls](../src/presentation/App.tsx), [task views](../src/domain/conductorStage.ts), [importers](../src-tauri/src/infrastructure/importers), [CLI adapters](../src-tauri/src/infrastructure/agents), [session flow](../src-tauri/src/application/sessions.rs), [verification](../src-tauri/src/application/verification.rs), [batch execution](../src-tauri/src/application/orchestrator.rs) and [God Mode](../src-tauri/src/application/god_mode.rs). The [review import](./review-bugs.json) identifies findings reproduced with test fixtures and those confirmed by code inspection. Native clipboard, file drop, third-party sign-in, notifications and signed installation depend on the local setup. They were not tested in a packaged app for this review.
+This manual describes the [desktop controls](../src/presentation/App.tsx), [conversational project workspace](../src/presentation/ProjectWorkspace.tsx), [task views](../src/domain/conductorStage.ts), [importers](../src-tauri/src/infrastructure/importers), [CLI adapters](../src-tauri/src/infrastructure/agents), [Project Lead orchestration](../src-tauri/src/application/lead.rs), [session flow](../src-tauri/src/application/sessions.rs), [verification](../src-tauri/src/application/verification.rs), [batch execution](../src-tauri/src/application/orchestrator.rs) and [God Mode](../src-tauri/src/application/god_mode.rs). The [review import](./review-bugs.json) identifies findings reproduced with test fixtures and those confirmed by code inspection. Native clipboard, file drop, third-party sign-in, notifications and signed installation depend on the local setup. They were not tested in a packaged app for this review.

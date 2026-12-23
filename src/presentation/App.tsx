@@ -84,10 +84,16 @@ import { moveWithinGroup } from "../domain/taskOrder";
 import { TaskListPane } from "./TaskListPane";
 import { NewTaskModal, WorkspaceDrawer } from "./WorkspaceModals";
 import { GodModeView } from "./GodModeView";
+import { InboxView } from "./InboxView";
+import { ProjectWorkspace, type InspectorTab } from "./ProjectWorkspace";
 import {
   buildGodModeIndicator,
   type GodModeOverview,
 } from "../domain/godMode";
+import {
+  buildUnifiedInbox,
+  type LeadThread,
+} from "../domain/lead";
 import { useAppearance } from "./useAppearance";
 import { useLayout } from "./useLayout";
 
@@ -132,6 +138,11 @@ export function App({ system }: AppProps) {
   const [newTaskModalOpen, setNewTaskModalOpen] = useState(false);
   const [drawerProjectId, setDrawerProjectId] = useState<string | null>(null);
   const [memory, setMemory] = useState<MemoryDocument | null>(null);
+  const [leadThread, setLeadThread] = useState<LeadThread | null>(null);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("tasks");
+  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [sendingLead, setSendingLead] = useState(false);
+  const [failingOverLead, setFailingOverLead] = useState(false);
 
   const [notice, setNotice] = useState<string | null>(null);
   const [worktreeNotice, setWorktreeNotice] = useState<string[]>([]);
@@ -420,7 +431,8 @@ export function App({ system }: AppProps) {
   );
 
   useEffect(() => {
-    if (!selectedTaskId || isWideScope(scope)) {
+    const hasStage = scope.kind === "project" || scope.kind === "ready";
+    if (!selectedTaskId || !hasStage) {
       setLaunchPlan(null);
       return;
     }
@@ -991,6 +1003,110 @@ export function App({ system }: AppProps) {
     });
   }
 
+  const activeProjectId =
+    scope.kind === "project" ? scope.projectId : null;
+
+  const reloadLeadContext = useCallback(
+    async (projectId: string) => {
+      const [thread, mem] = await Promise.all([
+        system.readLeadThread(projectId).catch(() => null),
+        system.readMemory(projectId).catch(() => null),
+      ]);
+      setLeadThread(thread);
+      if (mem) setMemory(mem);
+    },
+    [system],
+  );
+
+  useEffect(() => {
+    if (!activeProjectId) return;
+    void reloadLeadContext(activeProjectId);
+  }, [activeProjectId, reloadLeadContext]);
+
+  async function sendLeadMessage(
+    message: string,
+    leadProviderOverride?: string | null,
+    attachmentPaths: string[] = [],
+  ) {
+    if (!activeProjectId) return;
+    setSendingLead(true);
+    setError(null);
+    try {
+      const response = await system.sendLeadMessage({
+        project_id: activeProjectId,
+        message,
+        provider_override: leadProviderOverride ?? null,
+        attachment_paths: attachmentPaths,
+      });
+      setLeadThread(response.thread);
+      await reloadAll();
+      await reloadGodMode();
+      if (response.spawned_sessions.length > 0) {
+        const first = response.spawned_sessions[0]!;
+        setActiveTaskId(first.task_id);
+        setNotice(
+          `Project Lead spawned ${response.spawned_sessions.length} isolated subagent terminal(s).`,
+        );
+      } else if (response.failover_notice) {
+        setNotice(response.failover_notice);
+      }
+      if (response.spawn_errors.length > 0) {
+        setError(response.spawn_errors.join(" · "));
+      }
+    } catch (err: unknown) {
+      setError(extractErrorMessage(err, "Project Lead turn failed"));
+    } finally {
+      setSendingLead(false);
+    }
+  }
+
+  async function failoverProjectLead(targetProviderId?: string | null) {
+    if (!activeProjectId) return;
+    setFailingOverLead(true);
+    setError(null);
+    try {
+      const result = await system.failoverLead(
+        activeProjectId,
+        targetProviderId ?? null,
+      );
+      setLeadThread(result.thread);
+      setNotice(
+        `Project Lead switched to ${result.provider_name} (${result.model}) using local Markdown memory.`,
+      );
+    } catch (err: unknown) {
+      setError(extractErrorMessage(err, "Project Lead failover failed"));
+    } finally {
+      setFailingOverLead(false);
+    }
+  }
+
+  async function saveProjectLeadThread(markdown: string) {
+    if (!activeProjectId) return;
+    await runAction(async () => {
+      const saved = await system.saveLeadThread(activeProjectId, markdown);
+      setLeadThread(saved);
+      setNotice("lead-thread.md saved.");
+    });
+  }
+
+  async function reportSubagentToLead(
+    taskId: string,
+    sessionId: string | null,
+    message: string,
+  ) {
+    if (!activeProjectId) return;
+    await runAction(async () => {
+      const updated = await system.reportSubagentToLead(
+        activeProjectId,
+        taskId,
+        sessionId,
+        message,
+      );
+      setLeadThread(updated);
+      setNotice("Subagent update posted to the Project Lead thread.");
+    });
+  }
+
   const reloadGodMode = useCallback(async () => {
     setGodMode(await system.getGodModeOverview());
   }, [system]);
@@ -1320,6 +1436,8 @@ export function App({ system }: AppProps) {
         return;
       case "new_tab":
         if (resolveNewTabIntent(activeRow, stageProjectId) === "launch") {
+          setInspectorTab("terminal");
+          setInspectorOpen(true);
           void launchSession();
         } else {
           releaseFocus();
@@ -1336,15 +1454,21 @@ export function App({ system }: AppProps) {
   const drawerProject =
     projects.find((p) => p.id === drawerProjectId) ?? null;
 
-  const decisionCount = tasks.filter(
-    (t) => t.status === "awaiting_decision",
-  ).length;
+  const unifiedInboxItems = useMemo(
+    () => buildUnifiedInbox(tasks, projects, sessions, openInputRequests),
+    [openInputRequests, projects, sessions, tasks],
+  );
+  const decisionCount = unifiedInboxItems.length;
   const readyCount = tasks.filter(
     (t) => t.status === "todo" || t.status === "in_progress",
   ).length;
   const pendingProposalCount = (telemetry?.proposals ?? []).filter(
     (p) => p.status === "pending",
   ).length;
+  const currentProject =
+    scope.kind === "project"
+      ? (projects.find((p) => p.id === scope.projectId) ?? null)
+      : null;
 
   const showSidebar = !sidebarHidden;
   const showAgents = !isWideScope(scope);
@@ -1421,6 +1545,23 @@ export function App({ system }: AppProps) {
               setScope({ kind: "project", projectId });
               setListTab("now");
               setActiveTaskId(taskId);
+              setInspectorTab("terminal");
+              setInspectorOpen(true);
+            }}
+          />
+        ) : scope.kind === "decisions" ? (
+          <InboxView
+            items={unifiedInboxItems}
+            onAnswerInput={answerGodModeInput}
+            onUnblockTask={unblockTask}
+            onMarkDone={markTaskDoneFromGodMode}
+            onRequeueExhausted={requeueExhaustedGodModeInputs}
+            onOpenInProject={(projectId, taskId) => {
+              setScope({ kind: "project", projectId });
+              setListTab("now");
+              setActiveTaskId(taskId);
+              setInspectorTab("terminal");
+              setInspectorOpen(true);
             }}
           />
         ) : scope.kind === "insights" ? (
@@ -1432,6 +1573,97 @@ export function App({ system }: AppProps) {
             onRunBatch={runBatch}
             onAnalyzeProposals={analyzeProposals}
             onDecideProposal={decideProposal}
+          />
+        ) : currentProject ? (
+          <ProjectWorkspace
+            project={currentProject}
+            leadThread={
+              leadThread?.project_id === currentProject.id ? leadThread : null
+            }
+            memory={memory?.project_id === currentProject.id ? memory : null}
+            tasks={tasks}
+            nowRows={nowRows}
+            doneRows={doneRows}
+            activeRow={activeRow}
+            sessions={sessions}
+            openInputRequests={openInputRequests}
+            providers={health?.configured_providers ?? []}
+            godMode={buildGodModeIndicator(godMode?.snapshot ?? null)}
+            inspectorTab={inspectorTab}
+            inspectorOpen={inspectorOpen}
+            sendingLead={sendingLead}
+            failingOverLead={failingOverLead}
+            launchPlan={launchPlan}
+            preferredTerminal={settings?.preferredTerminal ?? "auto"}
+            effectiveTheme={effectiveTheme}
+            rhythm={rhythm}
+            providerOverride={providerOverride}
+            capabilitiesText={capabilitiesText}
+            launching={launching}
+            busyKey={busyState?.key ?? null}
+            busyLabel={busyState?.label ?? null}
+            sessionLogs={sessionLogs}
+            liveSessionTabs={liveSessionTabs}
+            sharedWorkspaceNotice={sharedWorkspaceNotice}
+            waitingForInputReason={
+              activeRow?.latestSession?.tmux_session
+                ? (waitingBySession[activeRow.latestSession.tmux_session] ??
+                  null)
+                : null
+            }
+            lastVerification={lastVerification}
+            onChangeInspectorTab={setInspectorTab}
+            onToggleInspectorOpen={() => setInspectorOpen((v) => !v)}
+            onSelectTask={(taskId, openTerminal) => {
+              setActiveTaskId(taskId);
+              if (openTerminal) {
+                setInspectorTab("terminal");
+                setInspectorOpen(true);
+              }
+            }}
+            onSendLeadMessage={sendLeadMessage}
+            onFailoverLead={failoverProjectLead}
+            onSaveLeadThread={saveProjectLeadThread}
+            onPickLeadImages={() => system.pickImageFiles()}
+            onReportSubagentToLead={reportSubagentToLead}
+            onAnswerInputRequest={answerGodModeInput}
+            onOpenNewTask={() => setNewTaskModalOpen(true)}
+            onOpenAutopilot={() => setScope({ kind: "god_mode" })}
+            onBootstrapMemory={bootstrapMemory}
+            onSaveMemory={saveMemory}
+            onChangePhase={changePhase}
+            onOpenWorkspaceDrawer={() =>
+              void openWorkspaceDrawer(currentProject.id)
+            }
+            onSelectLiveTab={selectLiveTab}
+            onChangeProviderOverride={setProviderOverride}
+            onChangeCapabilities={setCapabilitiesText}
+            onLaunchSession={launchSession}
+            onResumeSession={resumeSession}
+            onUnblockTask={unblockTask}
+            onBlockTask={blockTask}
+            onMarkDone={async (taskId) => {
+              await markDone(taskId);
+              await reloadLeadContext(currentProject.id);
+            }}
+            onVerifyGate={async (sessionId) => {
+              await verifySessionGate(sessionId);
+              await reloadLeadContext(currentProject.id);
+            }}
+            onFailoverSession={failoverSession}
+            onOpenTmuxTerminal={openTmuxTerminal}
+            onPtyAttach={ptyAttach}
+            onPtyWrite={ptyWrite}
+            onPtyResize={ptyResize}
+            onPtyDetach={ptyDetach}
+            onOpenUrl={openExternalUrl}
+            onCopyText={writeClipboardText}
+            onPtySubscribeData={ptySubscribeData}
+            onPtySubscribeExit={ptySubscribeExit}
+            onSubscribeFileDrop={subscribeFileDrop}
+            onLoadAttachmentPreview={loadAttachmentPreview}
+            onRemoveAttachment={removeAttachment}
+            onDeleteTask={deleteTask}
           />
         ) : (
           <>

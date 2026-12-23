@@ -1,16 +1,16 @@
 # Manual de usuario de Kleiber
 
-Esta guía cubre la **versión 0.1.32** para macOS. Kleiber guarda los proyectos, las tareas y los registros de sesión en tu Mac. Puedes organizar el trabajo sin usar un agente. Al iniciar uno, su herramienta de línea de comandos (CLI) puede enviar contenido del proyecto al proveedor y modificar archivos según los permisos que le concedas.
+Esta guía cubre la **versión 0.2.0** para macOS. Kleiber guarda los proyectos, las tareas, los hilos del Project Lead y los registros de sesión en tu Mac. Puedes organizar el trabajo sin usar un agente. Al iniciar uno, su herramienta de línea de comandos (CLI) puede enviar contenido del proyecto al proveedor y modificar archivos según los permisos que le concedas.
 
 ## Tu primera tarea
 
 1. Si tu Mac tiene un chip de Apple, abre el archivo firmado `Kleiber_*_aarch64.dmg` de [Releases](https://github.com/jarcos/kleiber/releases) y arrastra Kleiber a Aplicaciones. Para compilarlo desde el código fuente, consulta la [guía de desarrollo](../README.md#quick-start). Instala Git para trabajar con repositorios, la CLI del agente que elijas para usar IA y `tmux` para las sesiones interactivas.
 2. Abre **Settings & Subscriptions** con **⌘,**. En **Providers**, deja conectados solo los proveedores instalados y disponibles. Guarda los cambios, vuelve a abrir los ajustes y comprueba el inicio de sesión. Mantén **General → Default terminal permission mode** en **Ask** mientras te familiarizas con los valores predeterminados de la CLI.
 3. Pulsa **+** junto a **Focus**. Elige **Local Folder**, busca un repositorio de prácticas de confianza con un archivo `.gate` que funcione, elige **Prioritized**, revisa el flujo de trabajo y conecta la carpeta. Pulsa **Open Workspace**. El asistente puede escribir archivos, como se explica en el capítulo siguiente.
-4. Pulsa **+** en el panel central. Elige **Manual**, confirma el proyecto de destino y escribe «Corregir el ejemplo de instalación». Añade «Corrige el comando de ejemplo en README.md. Deja el código intacto. Ejecuta la verificación existente». Selecciona **Medium** y **Light** y pulsa **Create task**.
-5. Selecciona la tarea en **Now**. Elige **Conductor**, comprueba el proveedor y el modelo y pulsa **Start Agent**. Lee la terminal y revisa los cambios antes de cerrar. Cuando el agente termine, pulsa **Run .gate**. Si la verificación se supera, la sesión se cierra y la tarea pasa a **Done**. Si falla, queda abierta para corregirla.
+4. Pídele trabajo directamente al **Project Lead** en el chat central (por ejemplo, «Corrige el ejemplo de instalación en README.md y ejecuta la verificación existente») para crear y lanzar al instante una terminal de subagente aislada. También puedes abrir la pestaña **Tasks** del inspector derecho, pulsar **+ Task**, elegir **Manual**, escribir «Corregir el ejemplo de instalación» con **Medium** y **Light** y pulsar **Create task**.
+5. Pulsa cualquier tarjeta de subagente o abre la pestaña **Terminal** del inspector derecho para seguir y conversar directamente en su terminal tmux activa, o envía actualizaciones al hilo principal con **Sync to Lead**. Revisa los cambios antes de cerrar y pulsa **Run .gate**. Si la verificación se supera, la sesión se cierra, el resultado se registra en el hilo del Lead y la tarea pasa a **Done**. Si falla, queda abierta para corregirla.
 
-Para probar Kleiber sin una CLI, crea un espacio desde **New Local → Non-Code Workspace**, añade a mano «Revisar el programa del curso» y prueba **Workspace → Export kanban.md**. Tras revisar el programa, pulsa **Mark Done**.
+Para probar Kleiber sin una CLI, crea un espacio desde **New Local → Non-Code Workspace**, añade a mano «Revisar el programa del curso» desde **+ Task** y prueba **Workspace tools → Export kanban.md**. Tras revisar el programa, pulsa **Mark Done**.
 
 ## Espacios de trabajo
 
@@ -36,16 +36,16 @@ Edita **Project profile** entre los marcadores de [KLEIBER.md](./conventions/KLE
 
 ## Navegación
 
-En la barra izquierda eliges el proyecto o una vista global. El panel central muestra las tareas y el derecho presenta la tarea seleccionada, el plan de inicio, la terminal o la última sesión. Al abrir la aplicación, Kleiber da preferencia a un proyecto prioritario. La cifra de cada proyecto indica sus tareas abiertas. El punto ámbar señala una decisión pendiente, el azul indica actividad, el verde indica otras tareas abiertas y el gris indica que no hay tareas abiertas. Las decisiones tienen preferencia.
+En la barra izquierda eliges el proyecto o una vista global. Dentro de un proyecto, la vista central aloja un único hilo vivo del **Project Lead** que lanza terminales de subagente aisladas directamente y muestra sus tarjetas de estado en línea. Un **Inspector** derecho plegable alterna entre **Tasks** (Active y Done), **Terminal** (sesión tmux integrada con envío bidireccional **Sync to Lead**) y **Memory** (`MEMORY.md` y `lead-thread.md`). La vista global **Ready Queue** conserva la lista clásica de tareas y el panel en tres columnas. Al abrir la aplicación, Kleiber da preferencia a un proyecto prioritario. La cifra de cada proyecto indica sus tareas abiertas. El punto ámbar señala una decisión pendiente, el azul indica actividad, el verde indica otras tareas abiertas y el gris indica que no hay tareas abiertas. Las decisiones tienen preferencia.
 
 | Vista | Para qué sirve |
 |---|---|
-| Now | Agrupa las tareas del proyecto en Awaiting Decision, In Progress, Verification, To Do y Backlog, por ese orden. |
+| Active | Revisa las tareas del proyecto en Awaiting Decision, In Progress, Verification, To Do y Backlog dentro de la pestaña **Tasks** del inspector derecho. |
 | Done | Reúne las tareas terminadas del proyecto. Los seis estados aparecen como grupos y encabezados al exportar. No hay un tablero de seis columnas para arrastrar tarjetas. |
-| Decisions | Reúne las tareas en Awaiting Decision de todos los proyectos. Responde a las preguntas de God Mode desde su propia vista. |
-| Ready Queue | Muestra To Do e In Progress de todos los proyectos. Comprueba las dependencias, ya que también aparecen tareas que aún no se pueden iniciar. |
+| Inbox | Centraliza en una sola bandeja las decisiones bloqueadas, verificaciones fallidas, pausas por cuota y preguntas de Autopilot de todos los proyectos. |
+| Ready Queue | Muestra To Do e In Progress de todos los proyectos en la cola de tres paneles. Comprueba las dependencias, ya que también aparecen tareas que aún no se pueden iniciar. |
 | Orchestrator & Insights | Permite ejecutar un lote limitado, revisar estadísticas y valorar propuestas. |
-| God Mode | Gestiona la programación continua, las preguntas y los proyectos excluidos. El indicador de la barra lateral también abre esta vista. |
+| Autopilot | Gestiona la programación continua de God Mode, la supervisión de sesiones manuales, las preguntas y los proyectos excluidos. El indicador de la barra lateral también abre esta vista. |
 
 Con **⌘K** puedes buscar en títulos, subtítulos y etiquetas. Escribe parte de una ruta, un título, un modelo o un resumen de sesión y pulsa un resultado. Aparecen hasta 12. Los resultados **Start** seleccionan una tarea abierta para revisarla. Inicia el trabajo en el panel derecho. Los resultados de sesiones llevan a la tarea y pueden mostrar el intento más reciente aunque elijas otro anterior. Para ver un registro histórico exacto, consulta su archivo JSONL.
 
@@ -155,7 +155,7 @@ Ambos formatos omiten coincidencias por identificador interno, código externo o
 
 ## Memoria y habilidades
 
-Abre **Workspace** desde un proyecto o pulsa **MEMORY.md** en el panel derecho. Edita el Markdown compartido y pulsa **Save MEMORY.md**. El contador avisa al superar las 80 líneas. El contexto incluye el texto incluso si rebasa esa cifra. Pon al principio los datos duraderos, por ejemplo «Las exportaciones usan UTF-8. Ejecutar sh .gate. Las decisiones sobre el esquema están en docs/export.md».
+Abre la pestaña **Memory** del inspector derecho (o pulsa **MEMORY.md** en la cabecera del proyecto o **Workspace tools**). Edita `MEMORY.md` y pulsa **Save**, o edita el hilo portable del Project Lead (`lead-thread.md`) y pulsa **Save thread**. Toda la memoria duradera y el hilo del Lead se guardan en archivos Markdown locales en lugar de quedar atrapados en el historial de un proveedor, de modo que cambiar de proveedor o hacer failover nunca pierde contexto. El contador avisa al superar las 80 líneas en `MEMORY.md`. El contexto incluye el texto incluso si rebasa esa cifra. Pon al principio los datos duraderos, por ejemplo «Las exportaciones usan UTF-8. Ejecutar sh .gate. Las decisiones sobre el esquema están en docs/export.md».
 
 **Auto-fill from repo sustituye el contenido de inmediato** con datos del repositorio y las tareas actuales. Guarda antes una copia del texto personalizado. El asistente de alta sí conserva el archivo existente. Si falta, puedes ver una plantilla inicial hasta que la guardes.
 
@@ -229,7 +229,7 @@ Una lista de proyectos con contenido selecciona el servidor automáticamente por
 
 ## Terminal
 
-Conductor ejecuta una CLI real en una sesión persistente de tmux. Al cambiar de tarea, se desconecta la vista integrada. Vuelve a la tarea para reconectar mientras tmux siga activo, incluso después de reiniciar la aplicación. Las pestañas muestran tarea, proveedor y modelo. **Input** indica que se ha detectado una posible petición de respuesta. Pasa el puntero para ver detalles. **Exited** identifica una sesión finalizada. Las consultas en segundo plano pueden generar notificaciones de escritorio. Comprueba la terminal para saber qué necesita la CLI.
+Conductor ejecuta una CLI real en una sesión persistente de tmux dentro de la pestaña **Terminal** del inspector derecho (usa **Expand** / **Narrow** para ajustar su anchura). Al cambiar de tarea, se desconecta la vista integrada. Vuelve a la tarea para reconectar mientras tmux siga activo, incluso después de reiniciar la aplicación. Puedes conversar directamente en cualquier terminal de subagente y enviar notas de progreso al hilo principal con **Sync to Lead**; los resultados de `.gate` y **Mark Done** también se comunican automáticamente. Las pestañas muestran tarea, proveedor y modelo. **Input** indica que se ha detectado una posible petición de respuesta. Pasa el puntero para ver detalles. **Exited** identifica una sesión finalizada. Las consultas en segundo plano pueden generar notificaciones de escritorio. Comprueba la terminal para saber qué necesita la CLI.
 
 | Acción | Cómo hacerlo |
 |---|---|
@@ -248,7 +248,7 @@ Cuando un agente sale, Kleiber comprueba si la sesión tmux ha desaparecido o su
 | Empezar de cero | Usa **Start Agent**. El nuevo contexto puede incluir el último informe de relevo guardado. |
 | Continuar tras salir | En una tarea abierta con una sesión terminada, elige Conductor. Si quieres, escribe «Continúa con las pruebas» sin enviarlo y pulsa **Resume**. Con Auto se mantiene el proveedor anterior si sigue habilitado, incluso con cuota cero. Claude y agy solicitan continuar y Codex pide la última conversación. |
 | Cambiar de proveedor tras salir | Elige otro proveedor habilitado y pulsa **Resume**. El cambio inicia una sesión nueva con las comprobaciones normales de cuota. |
-| Transferir trabajo en curso | Pulsa **Failover** durante la sesión. Kleiber busca otro proveedor, guarda un informe de relevo, pone a cero la cuota local de cinco horas del proveedor anterior e inicia una sesión nueva en el mismo modo. El aviso muestra la ruta del archivo. |
+| Transferir trabajo en curso | Pulsa **Failover** durante una sesión activa, o **↻ Failover Lead** en la cabecera del Project Lead. En tareas, Kleiber busca otro proveedor, guarda un informe de relevo, pone a cero la cuota local de cinco horas del anterior e inicia una sesión nueva. En el Project Lead, cambia de proveedor al instante apoyándose en `MEMORY.md` y `lead-thread.md` locales (y también hace failover automático si el Lead alcanza un límite de cuota). |
 
 La continuación depende de la conversación guardada por la CLI en ese directorio. Si Claude no tiene una transcripción guardada, Kleiber registra que empieza de cero. Revisa el contexto si varias tareas usaron la misma carpeta. Si no hay alternativa válida, recupera capacidad o conecta otro proveedor ejecutable. La selección comprueba la cuota y la disponibilidad de un adaptador antes de modificar la sesión anterior, guardar el informe o persistir cambios de cuota. Si el relevo falla al arrancar después de seleccionar un proveedor, revisa el informe y la cuota antes de repetirlo.
 
@@ -347,6 +347,7 @@ Por defecto, `~/.kleiber/config.json` contiene las preferencias y los ajustes de
 | `~/.kleiber/kleiber.db` | Base SQLite con proyectos, tareas, orden, sesiones, cuotas, telemetría, propuestas, exclusiones y consultas |
 | `~/.kleiber/logs/` | Registros JSONL de sesión a los que se añaden entradas y decisiones del programador en `god-mode.jsonl` |
 | `~/.kleiber/attachments/`, `~/.kleiber/handoffs/` | Copias de imágenes de las tareas e informes de relevo en Markdown |
+| `~/.kleiber/projects/<id>/lead-thread.md` | Hilo de conversación y resumen del Project Lead en Markdown local independiente del proveedor |
 | `~/.kleiber/worktrees/`, `~/.kleiber/tmp-mcp/` | Árboles Git aislados y configuración MCP generada |
 | Raíz del espacio de trabajo | Convenciones del proyecto, memoria compartida, tablero exportado opcional y directorios de habilidades sincronizados |
 
@@ -354,4 +355,4 @@ Mantén fuera de Git las rutas privadas, los registros de sesión y la configura
 
 ### Referencias de implementación
 
-Este manual describe los [controles de escritorio](../src/presentation/App.tsx), las [vistas de tareas](../src/domain/conductorStage.ts), los [importadores](../src-tauri/src/infrastructure/importers), los [adaptadores de CLI](../src-tauri/src/infrastructure/agents), el [flujo de sesiones](../src-tauri/src/application/sessions.rs), la [verificación](../src-tauri/src/application/verification.rs), la [ejecución por lotes](../src-tauri/src/application/orchestrator.rs) y [God Mode](../src-tauri/src/application/god_mode.rs). El [archivo de incidencias](./review-bugs.json) distingue los casos reproducidos con datos de prueba de los confirmados al inspeccionar el código. El portapapeles nativo, el arrastre de archivos, el acceso a terceros, las notificaciones y la instalación firmada dependen de la configuración local. En esta revisión no se probaron en la aplicación empaquetada.
+Este manual describe los [controles de escritorio](../src/presentation/App.tsx), el [espacio de trabajo conversacional](../src/presentation/ProjectWorkspace.tsx), las [vistas de tareas](../src/domain/conductorStage.ts), los [importadores](../src-tauri/src/infrastructure/importers), los [adaptadores de CLI](../src-tauri/src/infrastructure/agents), la [orquestación del Project Lead](../src-tauri/src/application/lead.rs), el [flujo de sesiones](../src-tauri/src/application/sessions.rs), la [verificación](../src-tauri/src/application/verification.rs), la [ejecución por lotes](../src-tauri/src/application/orchestrator.rs) y [God Mode](../src-tauri/src/application/god_mode.rs). El [archivo de incidencias](./review-bugs.json) distingue los casos reproducidos con datos de prueba de los confirmados al inspeccionar el código. El portapapeles nativo, el arrastre de archivos, el acceso a terceros, las notificaciones y la instalación firmada dependen de la configuración local. En esta revisión no se probaron en la aplicación empaquetada.

@@ -801,15 +801,189 @@ function createInMemorySystem(
       ],
     }),
     ...godMode.port,
+    readLeadThread: vi.fn().mockImplementation(async (projectId: string) => ({
+      project_id: projectId,
+      thread_path: `~/.kleiber/projects/${projectId}/lead-thread.md`,
+      active_provider_id: "claude-personal",
+      summary: "Core architecture ready.",
+      messages: [],
+      raw_markdown: "# Project Lead Thread\n\n## Summary\nCore architecture ready.\n\n## Thread\n",
+    })),
+    saveLeadThread: vi
+      .fn()
+      .mockImplementation(async (projectId: string, markdown: string) => ({
+        project_id: projectId,
+        thread_path: `~/.kleiber/projects/${projectId}/lead-thread.md`,
+        active_provider_id: "claude-personal",
+        summary: "Saved summary",
+        messages: [],
+        raw_markdown: markdown,
+      })),
+    sendLeadMessage: vi.fn().mockImplementation(async (req) => ({
+      thread: {
+        project_id: req.project_id,
+        thread_path: `~/.kleiber/projects/${req.project_id}/lead-thread.md`,
+        active_provider_id: "claude-personal",
+        summary: "Working on Lead request.",
+        messages: [
+          {
+            id: "u1",
+            role: "user",
+            timestamp_unix: 100,
+            provider_name: null,
+            model: null,
+            text: req.message,
+            spawned_task_ids: [],
+            task_id: null,
+            session_id: null,
+          },
+          {
+            id: "l1",
+            role: "lead",
+            timestamp_unix: 101,
+            provider_name: "Claude Code (Claude Pro)",
+            model: "sonnet",
+            text: "Spawned subagent terminal in isolated worktree.",
+            spawned_task_ids: ["t1"],
+            task_id: null,
+            session_id: null,
+          },
+        ],
+        raw_markdown: "# Project Lead Thread\n",
+      },
+      provider_id: "claude-personal",
+      provider_name: "Claude Code (Claude Pro)",
+      model: "sonnet",
+      failover_notice: null,
+      spawned_sessions: [],
+      spawn_errors: [],
+    })),
+    failoverLead: vi.fn().mockImplementation(async (projectId: string) => ({
+      thread: {
+        project_id: projectId,
+        thread_path: `~/.kleiber/projects/${projectId}/lead-thread.md`,
+        active_provider_id: "antigravity",
+        summary: "Core architecture ready.",
+        messages: [
+          {
+            id: "sys-fo",
+            role: "system",
+            timestamp_unix: 102,
+            provider_name: "Antigravity (Google AI Pro)",
+            model: "gemini-4-carbon-medium",
+            text: "Lead switched from Claude Code to Antigravity using local Markdown memory.",
+            spawned_task_ids: [],
+            task_id: null,
+            session_id: null,
+          },
+        ],
+        raw_markdown: "# Project Lead Thread\n",
+      },
+      previous_provider_name: "Claude Code (Claude Pro)",
+      provider_id: "antigravity",
+      provider_name: "Antigravity (Google AI Pro)",
+      model: "gemini-4-carbon-medium",
+    })),
+    reportSubagentToLead: vi
+      .fn()
+      .mockImplementation(
+        async (
+          projectId: string,
+          taskId: string,
+          sessionId: string | null,
+          message: string,
+        ) => ({
+          project_id: projectId,
+          thread_path: `~/.kleiber/projects/${projectId}/lead-thread.md`,
+          active_provider_id: "claude-personal",
+          summary: "Core architecture ready.",
+          messages: [
+            {
+              id: "sub-1",
+              role: "subagent_event",
+              timestamp_unix: 103,
+              provider_name: "Claude Code",
+              model: "sonnet",
+              text: message,
+              spawned_task_ids: [],
+              task_id: taskId,
+              session_id: sessionId,
+            },
+          ],
+          raw_markdown: "# Project Lead Thread\n",
+        }),
+      ),
   };
 }
 
+async function openTerminalTab(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("tab", { name: "Terminal" }));
+}
+
+async function openReadyQueue(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: /Ready Queue/ }));
+}
+
 describe("Kleiber 3-Pane Conductor App", () => {
+  it("runs the v0.2.0 conversational Project Lead workspace, failover, terminal sync, local Markdown memory, and unified Inbox", async () => {
+    const system = createInMemorySystem();
+    const user = userEvent.setup();
+
+    render(<App system={system} />);
+
+    const composer = await screen.findByRole("textbox", {
+      name: "Message Project Lead",
+    });
+    await user.type(composer, "Audit the audio session leak in parallel");
+    await user.click(screen.getByRole("button", { name: "Send ↵" }));
+    expect(system.sendLeadMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        project_id: "p1",
+        message: "Audit the audio session leak in parallel",
+      }),
+    );
+    expect(
+      await screen.findByText(/Spawned subagent terminal in isolated worktree/),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Failover Lead/ }));
+    expect(system.failoverLead).toHaveBeenCalledWith("p1", null);
+    expect(
+      await screen.findByText(/Lead switched from Claude Code to Antigravity/),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "Memory" }));
+    await user.click(screen.getByRole("button", { name: "Save thread" }));
+    expect(system.saveLeadThread).toHaveBeenCalled();
+
+    await openTerminalTab(user);
+    await user.type(
+      screen.getByRole("textbox", { name: "Report subagent note to Project Lead" }),
+      "Fix verified locally",
+    );
+    await user.click(screen.getByRole("button", { name: "Sync to Lead" }));
+    expect(system.reportSubagentToLead).toHaveBeenCalledWith(
+      "p1",
+      "t1",
+      null,
+      "Fix verified locally",
+    );
+
+    await user.click(screen.getByRole("button", { name: /Inbox/ }));
+    expect(
+      await screen.findByRole("heading", { name: "Inbox" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Choose weak ref or teardown/),
+    ).toBeInTheDocument();
+  });
+
   it("resolves decisions, launches Conductor tmux, guides via composer, verifies .gate, and runs failover", async () => {
     const system = createInMemorySystem();
     const user = userEvent.setup();
 
     render(<App system={system} />);
+    await openTerminalTab(user);
 
     expect(
       await screen.findByText("Choose weak ref or teardown"),
@@ -901,7 +1075,7 @@ describe("Kleiber 3-Pane Conductor App", () => {
       }],
     });
     render(<App system={system} />);
-    await screen.findByRole("button", { name: /Fix audio session memory leak/ });
+    await openTerminalTab(user);
     await user.click(screen.getByRole("button", { name: "Start Agent" }));
     await user.click(await screen.findByRole("button", { name: "Run .gate" }));
     expect(await screen.findByText(/kleiber\/t1 kept for a human merge/)).toBeInTheDocument();
@@ -916,17 +1090,17 @@ describe("Kleiber 3-Pane Conductor App", () => {
     const user = userEvent.setup();
 
     render(<App system={system} />);
-    await screen.findByText("Choose weak ref or teardown");
+    await screen.findByRole("textbox", { name: "Message Project Lead" });
 
     await user.click(screen.getByRole("button", { name: /parked workspaces/ }));
     await user.click(screen.getByRole("button", { name: /UOC Studies/ }));
     await user.click(screen.getByRole("button", { name: /Kona Coach/ }));
-    await user.click(screen.getByRole("button", { name: /Decisions/ }));
+    await user.click(screen.getByRole("button", { name: /Inbox/ }));
     await user.click(screen.getByRole("button", { name: /Ready Queue/ }));
-    await user.click(screen.getByRole("button", { name: /Kona Coach/ }));
 
     await user.click(screen.getByRole("button", { name: "Orchestrator" }));
     await user.click(screen.getByRole("button", { name: "Conductor" }));
+    await user.click(screen.getByRole("button", { name: /Kona Coach/ }));
 
     await user.click(
       screen.getByRole("button", { name: "New project / workspace" }),
@@ -945,7 +1119,7 @@ describe("Kleiber 3-Pane Conductor App", () => {
     expect(await screen.findByText("Workspace Ready")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Open Workspace" }));
 
-    await user.click(screen.getByRole("button", { name: "New Task" }));
+    await user.click(screen.getByRole("button", { name: "+ Task" }));
     await user.type(
       screen.getByLabelText("Semantic task prompt"),
       "Prepare a signed macOS DMG release on GitHub",
@@ -969,7 +1143,7 @@ describe("Kleiber 3-Pane Conductor App", () => {
 
     await user.click(screen.getByRole("button", { name: "Close Session" }));
 
-    await user.click(screen.getByRole("button", { name: "New Task" }));
+    await user.click(screen.getByRole("button", { name: "+ Task" }));
     await user.click(screen.getByRole("button", { name: "Manual" }));
     await user.selectOptions(screen.getByLabelText("Task project"), "p1");
     await user.selectOptions(screen.getByLabelText("Task priority"), "high");
@@ -1008,13 +1182,17 @@ describe("Kleiber 3-Pane Conductor App", () => {
       }),
     );
 
+    await user.click(screen.getByRole("tab", { name: /Tasks/ }));
     await user.click(
-      screen.getByRole("button", { name: /Fix audio session memory leak/ }),
+      within(screen.getByLabelText("Project Inspector")).getByRole("button", {
+        name: /Fix audio session memory leak/,
+      }),
     );
     await user.click(screen.getByRole("button", { name: "Mark Done" }));
     expect(system.moveTask).toHaveBeenCalled();
 
-    await user.click(screen.getByRole("button", { name: "Workspace" }));
+    await user.click(screen.getByRole("tab", { name: /Tasks/ }));
+    await user.click(screen.getByRole("button", { name: "Workspace tools" }));
     await user.selectOptions(
       screen.getByLabelText("Phase of Kona Coach"),
       "active",
@@ -1063,7 +1241,7 @@ describe("Kleiber 3-Pane Conductor App", () => {
     const user = userEvent.setup();
 
     render(<App system={system} />);
-    await screen.findByText("Choose weak ref or teardown");
+    await screen.findByRole("textbox", { name: "Message Project Lead" });
 
     await user.click(
       screen.getByRole("button", { name: "Sync live quotas" }),
@@ -1086,7 +1264,7 @@ describe("Kleiber 3-Pane Conductor App", () => {
     await user.click(screen.getByRole("button", { name: /Done \(1\)/ }));
     expect(
       (await screen.findAllByText("Ship telemetry metrics")).length,
-    ).toBeGreaterThanOrEqual(2);
+    ).toBeGreaterThanOrEqual(1);
 
     await user.keyboard("{Meta>}k{/Meta}");
     expect(
@@ -1304,7 +1482,9 @@ describe("Kleiber 3-Pane Conductor App", () => {
       },
     ]);
 
+    const user = userEvent.setup();
     render(<App system={system} />);
+    await openTerminalTab(user);
     expect(
       await screen.findByText(/Previous tmux session ended/),
     ).toBeInTheDocument();
@@ -1320,7 +1500,6 @@ describe("Kleiber 3-Pane Conductor App", () => {
     ).toBeInTheDocument();
     expect(system.ptyAttach).not.toHaveBeenCalled();
 
-    const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Resume" }));
     expect(system.launchTaskSession).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1358,7 +1537,9 @@ describe("Kleiber 3-Pane Conductor App", () => {
       }))!.find((t) => t.id === taskId)!;
     });
 
+    const user = userEvent.setup();
     render(<App system={system} />);
+    await openTerminalTab(user);
     expect(await screen.findByAltText("bug.png")).toHaveAttribute(
       "src",
       "data:image/png;base64,AA==",
@@ -1368,7 +1549,6 @@ describe("Kleiber 3-Pane Conductor App", () => {
       "t1/01-bug.png",
     );
 
-    const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Remove bug.png" }));
     expect(system.removeTaskAttachment).toHaveBeenCalledWith(
       "t1",
@@ -1392,6 +1572,7 @@ describe("Kleiber 3-Pane Conductor App", () => {
 
     render(<App system={system} />);
     const user = userEvent.setup();
+    await openTerminalTab(user);
     await user.click(await screen.findByRole("button", { name: "Delete task" }));
     expect(system.deleteTask).not.toHaveBeenCalled();
 
@@ -1425,6 +1606,7 @@ describe("Kleiber 3-Pane Conductor App", () => {
 
     render(<App system={system} />);
     const user = userEvent.setup();
+    await openTerminalTab(user);
     await user.click(await screen.findByRole("button", { name: "Delete task" }));
     expect(screen.getByText(/and its images/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Confirm delete" }));
@@ -1475,6 +1657,7 @@ describe("Kleiber 3-Pane Conductor App", () => {
 
     render(<App system={system} />);
     const user = userEvent.setup();
+    await openTerminalTab(user);
     await user.click(await screen.findByRole("button", { name: "Resume" }));
 
     expect(
@@ -1506,6 +1689,7 @@ describe("Kleiber 3-Pane Conductor App", () => {
 
     const user = userEvent.setup();
     render(<App system={system} />);
+    await openTerminalTab(user);
     await screen.findByText("Choose weak ref or teardown");
 
     await user.click(screen.getByRole("button", { name: "Start Agent" }));
@@ -1667,6 +1851,7 @@ describe("Kleiber 3-Pane Conductor App", () => {
 
     const user = userEvent.setup();
     render(<App system={system} />);
+    await openTerminalTab(user);
 
     // Launch first Conductor session on t1.
     expect(await screen.findByText("Fix leak in player")).toBeInTheDocument();
@@ -1685,6 +1870,7 @@ describe("Kleiber 3-Pane Conductor App", () => {
 
     // Switch to t2 in the same project: non-blocking shared working-tree notice appears before launch,
     // and t1's PTY view detaches without killing tmux.
+    await user.click(screen.getByRole("tab", { name: /Tasks/ }));
     await user.click(screen.getByRole("button", { name: /Wire CoreML model/ }));
     expect(
       await screen.findByTestId("shared-working-tree-notice"),
@@ -1765,6 +1951,7 @@ describe("Kleiber 3-Pane Conductor App", () => {
       expect(system.ptyDetach).toHaveBeenCalledWith("kleiber-sess-1");
     });
     await user.click(screen.getByRole("button", { name: /Kona Coach/ }));
+    await openTerminalTab(user);
     await waitFor(() => {
       expect(system.ptyAttach).toHaveBeenLastCalledWith(
         "kleiber-sess-1",
@@ -2077,6 +2264,7 @@ describe("Kleiber 3-Pane Conductor App", () => {
 
     const user = userEvent.setup();
     render(<App system={system} />);
+    await openTerminalTab(user);
 
     // Worktree badge and formatted Orchestrator log + token usage pill appear on t1.
     expect(await screen.findByTestId("worktree-badge")).toHaveTextContent(
@@ -2263,7 +2451,8 @@ describe("Global keyboard shortcuts", () => {
     shiftKey: true,
   });
   const dialog = (name: string) => screen.queryByRole("dialog", { name });
-  const heading = (name: string) => screen.queryByRole("heading", { name });
+  const heading = (name: string) =>
+    screen.queryByRole("heading", { level: 1, name });
 
   const task = (id: string, projectId: string, title: string): Task => ({
     id,
@@ -2312,7 +2501,9 @@ describe("Global keyboard shortcuts", () => {
       exitHandlers.push(cb);
       return () => {};
     });
+    const user = userEvent.setup();
     render(<App system={system} />);
+    await openTerminalTab(user);
     await screen.findByRole("tablist", { name: "Live terminal sessions" });
     const activeTab = () =>
       within(
@@ -2334,6 +2525,7 @@ describe("Global keyboard shortcuts", () => {
         .map((b) => b.textContent!.match(/Alpha|Beta|Gamma/)![0]);
 
     async function renderThree() {
+      const user = userEvent.setup();
       const system = createInMemorySystem();
       const saved = [
         task("t1", "p1", "Alpha"),
@@ -2342,6 +2534,7 @@ describe("Global keyboard shortcuts", () => {
       ];
       system.listTasks = vi.fn().mockImplementation(async () => [...saved]);
       render(<App system={system} />);
+      await openReadyQueue(user);
       await screen.findByRole("button", { name: /^Alpha/ });
       return system;
     }
@@ -2391,7 +2584,7 @@ describe("Global keyboard shortcuts", () => {
   it("switches project from the command palette", async () => {
     const user = userEvent.setup();
     render(<App system={createInMemorySystem()} />);
-    await screen.findByText("Choose weak ref or teardown");
+    await screen.findByRole("textbox", { name: "Message Project Lead" });
 
     press({ key: "k" });
     await user.type(screen.getByLabelText("Command Palette search"), "UOC");
@@ -2418,18 +2611,22 @@ describe("Global keyboard shortcuts", () => {
 
   it("never closes a running session with Cmd+W, and dismisses an exited tab", async () => {
     const { system, exit } = await renderWithTabs();
+    const sessionTabs = () =>
+      within(
+        screen.getByRole("tablist", { name: "Live terminal sessions" }),
+      ).getAllByRole("tab");
 
     expect(press({ key: "w" })).toBe(true);
     expect(
       await screen.findByText(/Session is still running/),
     ).toBeInTheDocument();
     expect(system.moveTask).not.toHaveBeenCalled();
-    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    expect(sessionTabs()).toHaveLength(2);
 
     await exit(1);
-    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    expect(sessionTabs()).toHaveLength(2);
     press({ key: "w" });
-    expect(screen.getAllByRole("tab")).toHaveLength(1);
+    expect(sessionTabs()).toHaveLength(1);
   });
 
   it("starts the selected idle task with Cmd+T and otherwise opens the new task dialog", async () => {
@@ -2466,7 +2663,7 @@ describe("Global keyboard shortcuts", () => {
 
   it("toggles the sidebar with Cmd+B", async () => {
     render(<App system={createInMemorySystem()} />);
-    await screen.findByText("Choose weak ref or teardown");
+    await screen.findByRole("textbox", { name: "Message Project Lead" });
     const settingsButton = () =>
       screen.queryByRole("button", { name: /Settings & Subscriptions/ });
 
@@ -2479,7 +2676,7 @@ describe("Global keyboard shortcuts", () => {
   it("opens Settings, the palette and the shortcut reference, one dialog closing at a time", async () => {
     const user = userEvent.setup();
     render(<App system={createInMemorySystem()} />);
-    await screen.findByText("Choose weak ref or teardown");
+    await screen.findByRole("textbox", { name: "Message Project Lead" });
 
     press({ key: "," });
     expect(await screen.findByRole("dialog", { name: "Settings" })).toBeVisible();
@@ -2524,7 +2721,7 @@ describe("Global keyboard shortcuts", () => {
 
   it("intercepts Command chords before a focused terminal and leaves Control chords to it", async () => {
     render(<App system={createInMemorySystem()} />);
-    await screen.findByText("Choose weak ref or teardown");
+    await screen.findByRole("textbox", { name: "Message Project Lead" });
 
     // Behaves like xterm's textarea, which consumes the keys it sees.
     const terminal = document.createElement("textarea");
@@ -2565,7 +2762,8 @@ describe("Collapsible and resizable layout", () => {
     const user = userEvent.setup();
     const system = createInMemorySystem();
     render(<App system={system} />);
-    await screen.findByText("Choose weak ref or teardown");
+    await openReadyQueue(user);
+    await screen.findByRole("button", { name: "Collapse agents column" });
 
     await user.click(
       screen.getByRole("button", { name: "Collapse projects sidebar" }),
@@ -2613,19 +2811,30 @@ describe("Collapsible and resizable layout", () => {
       agentsColumn: collapsedAgents.agentsColumn,
     });
     render(<App system={system} />);
-    await screen.findByRole("button", { name: "Expand agents column" });
+    await screen.findByRole("button", { name: "Expand projects sidebar" });
     await user.click(
       await screen.findByRole("button", { name: /^Kona Coach$/ }),
     );
     expect(
       screen.getByRole("button", { name: /^Kona Coach$/ }),
     ).toHaveAttribute("aria-current", "true");
+    await user.keyboard("{Meta>}k{/Meta}");
+    await user.type(
+      await screen.findByLabelText("Command Palette search"),
+      "Ready Queue",
+    );
+    await user.click(screen.getByRole("button", { name: /Go to Ready Queue/ }));
+    expect(
+      await screen.findByRole("button", { name: "Expand agents column" }),
+    ).toBeInTheDocument();
   });
 
   it("resizes both columns by dragging, saving once per drag, and resets on double click", async () => {
+    const user = userEvent.setup();
     const system = createInMemorySystem();
     render(<App system={system} />);
-    await screen.findByText("Choose weak ref or teardown");
+    await openReadyQueue(user);
+    await screen.findByRole("separator", { name: "Resize agents column" });
     const sidebar = screen.getByRole("separator", {
       name: "Resize projects sidebar",
     });
@@ -2656,7 +2865,8 @@ describe("Collapsible and resizable layout", () => {
     const user = userEvent.setup();
     const system = createInMemorySystem();
     render(<App system={system} />);
-    await screen.findByText("Choose weak ref or teardown");
+    await openReadyQueue(user);
+    await screen.findByRole("button", { name: "Collapse agents column" });
 
     async function runPaletteAction(query: string, name: RegExp) {
       await user.keyboard("{Meta>}k{/Meta}");

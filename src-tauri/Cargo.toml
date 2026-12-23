@@ -1,6 +1,6 @@
 [package]
 name = "kleiber"
-version = "0.1.32"
+version = "0.2.0"
 description = "Kleiber: local-first, provider-agnostic multi-agent project manager and orchestrator built with Tauri v2"
 authors = ["José Arcos"]
 license = "MIT"

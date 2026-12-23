@@ -411,3 +411,10 @@ pub trait ManualSessionController: Send + Sync {
     /// Detaches any attached PTY and terminates the manual `tmux` session cleanly.
     fn close_session(&self, tmux_session: &str) -> Result<(), String>;
 }
+
+/// Narrow local Markdown persistence port for each project's single live Project Lead thread.
+pub trait LeadThreadStore: Send + Sync {
+    fn thread_path_for(&self, project_id: &str) -> String;
+    fn read_thread(&self, project_id: &str) -> Result<Option<String>, String>;
+    fn write_thread(&self, project_id: &str, markdown: &str) -> Result<String, String>;
+}

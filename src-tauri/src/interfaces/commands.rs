@@ -29,6 +29,11 @@ use crate::application::kanban::{
     list_tasks, migrate_project_handoffs, move_task, reorder_task, save_project_memory,
     unblock_task, ImportSummary, KanbanFilter,
 };
+use crate::application::lead::{
+    append_subagent_event, failover_lead, read_lead_thread, save_lead_thread_markdown,
+    send_lead_message, LeadFailoverResult, LeadMessageRequest, LeadTurnResponse,
+    LeadUseCaseContext,
+};
 use crate::application::onboarding::{
     onboard_workspace_with_progress, pick_workspace_directory, OnboardingUseCaseContext,
 };
@@ -38,7 +43,7 @@ use crate::application::portfolio::{
 };
 use crate::application::ports::{
     AttachmentStore, ClipboardWriter, ConventionsStore, DirectoryPicker, GateRunner,
-    GitHostIdentity, ImagePicker, ManualSessionController, MemoryStore, Notifier,
+    GitHostIdentity, ImagePicker, LeadThreadStore, ManualSessionController, MemoryStore, Notifier,
     ProviderReadinessProbe, QuotaProbe, RunnerResolver, SessionLivenessProbe, SessionLogStore,
     SessionRepository, SkillSyncStore, SystemClock, SystemFontCatalog, TaskImporter,
     TaskRepository, TriageRunner, WorkspaceInspector, WorkspaceProvisioner, WorktreeManager,
@@ -69,6 +74,7 @@ use crate::domain::god_mode::{
     LaunchDecision,
 };
 use crate::domain::layout::LayoutSettings;
+use crate::domain::lead::LeadThread;
 use crate::domain::mcp::{McpServerSpec, ZeroBloatMcpSelector};
 use crate::domain::memory::MemoryDocument;
 use crate::domain::onboarding::{OnboardingProgressEvent, OnboardingReport, OnboardingRequest};
@@ -117,6 +123,7 @@ use crate::infrastructure::memory::conventions_store::{
 };
 use crate::infrastructure::memory::fs_store::FsMemoryStore;
 use crate::infrastructure::memory::inspector::FsWorkspaceInspector;
+use crate::infrastructure::memory::lead_store::FsLeadThreadStore;
 use crate::infrastructure::notifications::fanout::FanoutNotifier;
 use crate::infrastructure::notifications::ntfy::NtfyNotifier;
 use crate::infrastructure::persistence::sqlite::SqliteRepository;
@@ -155,6 +162,7 @@ pub struct MoveTaskOutcome {
 pub struct AppState {
     pub sqlite: Arc<SqliteRepository>,
     pub memory: Arc<dyn MemoryStore>,
+    pub lead_store: Arc<dyn LeadThreadStore>,
     pub inspector: Arc<dyn WorkspaceInspector>,
     pub provisioner: Arc<dyn WorkspaceProvisioner>,
     pub conventions: Arc<dyn ConventionsStore>,
@@ -195,6 +203,7 @@ impl AppState {
         Ok(Self {
             sqlite,
             memory: Arc::new(FsMemoryStore::new(cfg.handoffs_dir())),
+            lead_store: Arc::new(FsLeadThreadStore::new(cfg.projects_dir())),
             inspector: Arc::new(FsWorkspaceInspector::system()),
             provisioner: Arc::new(FsGitWorkspaceProvisioner::system()),
             conventions: Arc::new(FsConventionsStore),
@@ -235,6 +244,7 @@ impl AppState {
         Self {
             sqlite: Arc::new(SqliteRepository::in_memory().unwrap()),
             memory: Arc::new(FsMemoryStore::new(temp.join("handoffs"))),
+            lead_store: Arc::new(FsLeadThreadStore::new(temp.join("projects"))),
             inspector: Arc::new(FsWorkspaceInspector::system()),
             provisioner: Arc::new(FsGitWorkspaceProvisioner::system()),
             conventions: Arc::new(FsConventionsStore),
@@ -647,6 +657,16 @@ impl AppState {
                 "Task marked Done.",
                 now,
             );
+            let _ = append_subagent_event(
+                self.lead_store.as_ref(),
+                task.project_id(),
+                task.id(),
+                None,
+                None,
+                None,
+                &format!("Task **{}** marked Done.", task.title()),
+                now,
+            );
             released
         } else {
             vec![]
@@ -684,6 +704,41 @@ impl AppState {
                     now,
                 );
             }
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let task_title = TaskRepository::find_by_id(self.sqlite.as_ref(), &session.task_id)?
+                .map(|t| t.title().to_string())
+                .unwrap_or_else(|| session.task_id.clone());
+            let gate_report = if outcome.task_closed {
+                format!(
+                    "Subagent **{}** passed `.gate` and was marked Done.",
+                    task_title
+                )
+            } else {
+                format!(
+                    "Subagent **{}** ran `.gate` ({:?}): {}",
+                    task_title,
+                    outcome.evaluation.verdict,
+                    outcome
+                        .evaluation
+                        .tail_output
+                        .lines()
+                        .last()
+                        .unwrap_or("needs attention")
+                )
+            };
+            let _ = append_subagent_event(
+                self.lead_store.as_ref(),
+                &session.project_id,
+                &session.task_id,
+                Some(&session.id),
+                Some(&session.provider_name),
+                Some(&session.model),
+                &gate_report,
+                now,
+            );
             let complexity = TaskRepository::find_by_id(self.sqlite.as_ref(), &session.task_id)?
                 .map(|t| t.complexity())
                 .unwrap_or(TaskComplexity::Standard);
@@ -846,6 +901,94 @@ impl AppState {
         excluded: bool,
     ) -> Result<Vec<String>, String> {
         self.with_god_mode(|ctx| set_project_god_mode_excluded(ctx, project_id, excluded))
+    }
+
+    fn with_lead<T>(
+        &self,
+        run: impl FnOnce(&LeadUseCaseContext<'_>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        struct LeadManualBridge<'a> {
+            liveness: &'a dyn SessionLivenessProbe,
+            pty: &'a PtySessionManager,
+        }
+        impl ManualSessionController for LeadManualBridge<'_> {
+            fn capture_pane(&self, tmux_session: &str) -> Result<String, String> {
+                self.liveness.capture_tmux_pane(tmux_session)
+            }
+            fn send_input(&self, tmux_session: &str, input: &str) -> Result<(), String> {
+                send_tmux_keys(&SystemProcessExecutor, tmux_session, input)
+            }
+            fn close_session(&self, tmux_session: &str) -> Result<(), String> {
+                self.pty.detach(tmux_session);
+                kill_tmux_session(&SystemProcessExecutor, tmux_session)
+            }
+        }
+        let cfg = self.current_config();
+        let manual = LeadManualBridge {
+            liveness: self.liveness.as_ref(),
+            pty: &self.pty,
+        };
+        let ctx = LeadUseCaseContext {
+            session: self.session_context(&cfg, &cfg.providers),
+            quotas: self.sqlite.as_ref(),
+            triage_runner: self.triage_runner.as_ref(),
+            lead_store: self.lead_store.as_ref(),
+            manual: &manual,
+            attachments: self.attachments.as_ref(),
+            clock: &SystemClock,
+        };
+        run(&ctx)
+    }
+
+    pub fn read_lead_thread(&self, project_id: &str) -> Result<LeadThread, String> {
+        read_lead_thread(self.lead_store.as_ref(), project_id)
+    }
+
+    pub fn save_lead_thread(&self, project_id: &str, markdown: &str) -> Result<LeadThread, String> {
+        save_lead_thread_markdown(self.lead_store.as_ref(), project_id, markdown)
+    }
+
+    pub fn send_lead_message(
+        &self,
+        request: &LeadMessageRequest,
+    ) -> Result<LeadTurnResponse, String> {
+        let _ = reconcile_live_sessions(self.sqlite.as_ref(), self.liveness.as_ref(), None);
+        self.with_lead(|ctx| send_lead_message(ctx, request))
+    }
+
+    pub fn failover_lead(
+        &self,
+        project_id: &str,
+        target_provider_id: Option<&str>,
+    ) -> Result<LeadFailoverResult, String> {
+        self.with_lead(|ctx| failover_lead(ctx, project_id, target_provider_id))
+    }
+
+    pub fn report_subagent_to_lead(
+        &self,
+        project_id: &str,
+        task_id: &str,
+        session_id: Option<&str>,
+        message: &str,
+    ) -> Result<LeadThread, String> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let session = match session_id {
+            Some(id) => SessionRepository::find_by_id(self.sqlite.as_ref(), id)?,
+            None => None,
+        };
+        append_subagent_event(
+            self.lead_store.as_ref(),
+            project_id,
+            task_id,
+            session_id,
+            session.as_ref().map(|s| s.provider_name.as_str()),
+            session.as_ref().map(|s| s.model.as_str()),
+            message,
+            now,
+        )
     }
 
     pub fn run_batch(&self, request: &BatchRunRequest) -> Result<BatchRunReport, String> {
@@ -1641,6 +1784,51 @@ pub fn cmd_set_project_god_mode_excluded(
     excluded: bool,
 ) -> Result<Vec<String>, String> {
     state.set_project_god_mode_excluded(&project_id, excluded)
+}
+
+#[tauri::command]
+pub fn cmd_read_lead_thread(
+    state: State<'_, AppState>,
+    project_id: String,
+) -> Result<LeadThread, String> {
+    state.read_lead_thread(&project_id)
+}
+
+#[tauri::command]
+pub fn cmd_save_lead_thread(
+    state: State<'_, AppState>,
+    project_id: String,
+    markdown: String,
+) -> Result<LeadThread, String> {
+    state.save_lead_thread(&project_id, &markdown)
+}
+
+#[tauri::command]
+pub async fn cmd_send_lead_message(
+    state: State<'_, AppState>,
+    request: LeadMessageRequest,
+) -> Result<LeadTurnResponse, String> {
+    state.send_lead_message(&request)
+}
+
+#[tauri::command]
+pub async fn cmd_failover_lead(
+    state: State<'_, AppState>,
+    project_id: String,
+    target_provider_id: Option<String>,
+) -> Result<LeadFailoverResult, String> {
+    state.failover_lead(&project_id, target_provider_id.as_deref())
+}
+
+#[tauri::command]
+pub fn cmd_report_subagent_to_lead(
+    state: State<'_, AppState>,
+    project_id: String,
+    task_id: String,
+    session_id: Option<String>,
+    message: String,
+) -> Result<LeadThread, String> {
+    state.report_subagent_to_lead(&project_id, &task_id, session_id.as_deref(), &message)
 }
 
 #[cfg(test)]
@@ -2842,5 +3030,33 @@ mod tests {
         .filter(InputRequest::is_open)
         .count();
         assert_eq!(open, 0);
+
+        // Project Lead thread roundtrip, subagent event sync, and provider failover.
+        let initial = state.read_lead_thread("p-gm-manual").unwrap();
+        assert!(initial.messages.iter().any(|m| m.text.contains("Done")));
+
+        let reported = state
+            .report_subagent_to_lead(
+                "p-gm-manual",
+                "t-sup",
+                Some("sess-manual-sup"),
+                "Subagent finished all checks.",
+            )
+            .unwrap();
+        assert!(reported
+            .messages
+            .iter()
+            .any(|m| m.text.contains("Subagent finished all checks.")));
+
+        let switched = state.failover_lead("p-gm-manual", None).unwrap();
+        assert!(!switched.provider_id.is_empty());
+
+        let saved = state
+            .save_lead_thread(
+                "p-gm-manual",
+                "# Project Lead Thread\n\n## Summary\nUpdated summary\n\n## Thread\n",
+            )
+            .unwrap();
+        assert_eq!(saved.summary, "Updated summary");
     }
 }

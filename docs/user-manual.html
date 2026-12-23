@@ -208,7 +208,7 @@ Kleiber</a>
   <div id="trail"><svg><use href="#i-book"/></svg><span></span><button id="link"><svg><use href="#i-link"/></svg></button></div>
   <div id="cover">
     <div class="eyebrow"></div><h1 tabindex="-1"></h1>
-    <div class="version">Kleiber &nbsp; / &nbsp; macOS &nbsp; · &nbsp; v0.1.32</div>
+    <div class="version">Kleiber &nbsp; / &nbsp; macOS &nbsp; · &nbsp; v0.2.0</div>
     <svg aria-hidden="true" viewBox="0 0 450 210" preserveAspectRatio="xMaxYMid slice">
       <defs>
         <linearGradient id="gold"><stop stop-color="#f8a22a" stop-opacity="0"/><stop offset=".46" stop-color="#ffb243"/><stop offset="1" stop-color="#ffe4ab"/></linearGradient>
@@ -220,17 +220,17 @@ Kleiber</a>
     </svg>
   </div>
   <noscript>Activa JavaScript para navegar en ambos idiomas. Enable JavaScript for bilingual navigation.</noscript>
-<article lang="es" data-source-sha256="ae1bd9e436c381ed341b6c84218a2b5f25b9ed1807fc768b9c751177a06d74b6">
+<article lang="es" data-source-sha256="65df6f7e47c3509a3d4c9b12b709054b908af2fc0008228e8dc6752f4d8b9743">
 <section data-slug="first-task"><h2>Tu primera tarea</h2>
-<div class="intro"><p>Esta guía cubre la <strong>versión 0.1.32</strong> para macOS. Kleiber guarda los proyectos, las tareas y los registros de sesión en tu Mac. Puedes organizar el trabajo sin usar un agente. Al iniciar uno, su herramienta de línea de comandos (CLI) puede enviar contenido del proyecto al proveedor y modificar archivos según los permisos que le concedas.</p></div>
+<div class="intro"><p>Esta guía cubre la <strong>versión 0.2.0</strong> para macOS. Kleiber guarda los proyectos, las tareas, los hilos del Project Lead y los registros de sesión en tu Mac. Puedes organizar el trabajo sin usar un agente. Al iniciar uno, su herramienta de línea de comandos (CLI) puede enviar contenido del proyecto al proveedor y modificar archivos según los permisos que le concedas.</p></div>
 <div class="tracker"><strong>Guía paso a paso</strong><span></span><progress max="5" value="0"></progress></div><ol class="steps">
 <li class="step"><label><input type="checkbox" value="0"><span>Instala Kleiber</span></label>Si tu Mac tiene un chip de Apple, abre el archivo firmado <code>Kleiber_*_aarch64.dmg</code> de <a target="_blank" rel="noopener" href="https://github.com/jarcos/kleiber/releases">Releases</a> y arrastra Kleiber a Aplicaciones. Para compilarlo desde el código fuente, consulta la <a target="_blank" rel="noopener" href="../README.md#quick-start">guía de desarrollo</a>. Instala Git para trabajar con repositorios, la CLI del agente que elijas para usar IA y <code>tmux</code> para las sesiones interactivas.</li>
 <li class="step"><label><input type="checkbox" value="1"><span>Configura tus proveedores</span></label>Abre <strong>Settings &amp; Subscriptions</strong> con <strong>⌘,</strong>. En <strong>Providers</strong>, deja conectados solo los proveedores instalados y disponibles. Guarda los cambios, vuelve a abrir los ajustes y comprueba el inicio de sesión. Mantén <strong>General → Default terminal permission mode</strong> en <strong>Ask</strong> mientras te familiarizas con los valores predeterminados de la CLI.</li>
 <li class="step"><label><input type="checkbox" value="2"><span>Conecta un proyecto</span></label>Pulsa <strong>+</strong> junto a <strong>Focus</strong>. Elige <strong>Local Folder</strong>, busca un repositorio de prácticas de confianza con un archivo <code>.gate</code> que funcione, elige <strong>Prioritized</strong>, revisa el flujo de trabajo y conecta la carpeta. Pulsa <strong>Open Workspace</strong>. El asistente puede escribir archivos, como se explica en el capítulo siguiente.</li>
-<li class="step"><label><input type="checkbox" value="3"><span>Crea una tarea</span></label>Pulsa <strong>+</strong> en el panel central. Elige <strong>Manual</strong>, confirma el proyecto de destino y escribe «Corregir el ejemplo de instalación». Añade «Corrige el comando de ejemplo en README.md. Deja el código intacto. Ejecuta la verificación existente». Selecciona <strong>Medium</strong> y <strong>Light</strong> y pulsa <strong>Create task</strong>.</li>
-<li class="step"><label><input type="checkbox" value="4"><span>Ejecuta y verifica</span></label>Selecciona la tarea en <strong>Now</strong>. Elige <strong>Conductor</strong>, comprueba el proveedor y el modelo y pulsa <strong>Start Agent</strong>. Lee la terminal y revisa los cambios antes de cerrar. Cuando el agente termine, pulsa <strong>Run .gate</strong>. Si la verificación se supera, la sesión se cierra y la tarea pasa a <strong>Done</strong>. Si falla, queda abierta para corregirla.</li>
+<li class="step"><label><input type="checkbox" value="3"><span>Crea una tarea</span></label>Pídele trabajo directamente al <strong>Project Lead</strong> en el chat central (por ejemplo, «Corrige el ejemplo de instalación en README.md y ejecuta la verificación existente») para crear y lanzar al instante una terminal de subagente aislada. También puedes abrir la pestaña <strong>Tasks</strong> del inspector derecho, pulsar <strong>+ Task</strong>, elegir <strong>Manual</strong>, escribir «Corregir el ejemplo de instalación» con <strong>Medium</strong> y <strong>Light</strong> y pulsar <strong>Create task</strong>.</li>
+<li class="step"><label><input type="checkbox" value="4"><span>Ejecuta y verifica</span></label>Pulsa cualquier tarjeta de subagente o abre la pestaña <strong>Terminal</strong> del inspector derecho para seguir y conversar directamente en su terminal tmux activa, o envía actualizaciones al hilo principal con <strong>Sync to Lead</strong>. Revisa los cambios antes de cerrar y pulsa <strong>Run .gate</strong>. Si la verificación se supera, la sesión se cierra, el resultado se registra en el hilo del Lead y la tarea pasa a <strong>Done</strong>. Si falla, queda abierta para corregirla.</li>
 </ol>
-<p>Para probar Kleiber sin una CLI, crea un espacio desde <strong>New Local → Non-Code Workspace</strong>, añade a mano «Revisar el programa del curso» y prueba <strong>Workspace → Export kanban.md</strong>. Tras revisar el programa, pulsa <strong>Mark Done</strong>.</p>
+<p>Para probar Kleiber sin una CLI, crea un espacio desde <strong>New Local → Non-Code Workspace</strong>, añade a mano «Revisar el programa del curso» desde <strong>+ Task</strong> y prueba <strong>Workspace tools → Export kanban.md</strong>. Tras revisar el programa, pulsa <strong>Mark Done</strong>.</p>
 </section>
 <section data-slug="workspaces"><h2>Espacios de trabajo</h2>
 <p>Abre <strong>New Project / Workspace</strong> desde Focus o con <strong>⌘K</strong>. Elige el origen antes de editar el nombre y la ruta local sugeridos.</p>
@@ -268,7 +268,7 @@ Kleiber</a>
 <p>Edita <strong>Project profile</strong> entre los marcadores de <a target="_blank" rel="noopener" href="./conventions/KLEIBER.md">KLEIBER.md</a> para especificar el despliegue, el idioma y los archivos que los agentes deben dejar intactos. Para actualizar convenciones antiguas, abre <strong>Settings → Conventions → Preview refresh</strong>. Revisa cada resultado y usa <strong>Refresh</strong> para un proyecto o <strong>Refresh all</strong> para todos los desactualizados. La acción vuelve a leer los archivos, conserva el perfil y escribe los cambios de inmediato. Guarda una copia de las modificaciones fuera del perfil porque la plantilla sustituye ese texto. Kleiber omite los archivos que faltan, las versiones inválidas y los marcadores ambiguos. Respeta las versiones más recientes.</p>
 </section>
 <section data-slug="navigation"><h2>Navegación</h2>
-<p>En la barra izquierda eliges el proyecto o una vista global. El panel central muestra las tareas y el derecho presenta la tarea seleccionada, el plan de inicio, la terminal o la última sesión. Al abrir la aplicación, Kleiber da preferencia a un proyecto prioritario. La cifra de cada proyecto indica sus tareas abiertas. El punto ámbar señala una decisión pendiente, el azul indica actividad, el verde indica otras tareas abiertas y el gris indica que no hay tareas abiertas. Las decisiones tienen preferencia.</p>
+<p>En la barra izquierda eliges el proyecto o una vista global. Dentro de un proyecto, la vista central aloja un único hilo vivo del <strong>Project Lead</strong> que lanza terminales de subagente aisladas directamente y muestra sus tarjetas de estado en línea. Un <strong>Inspector</strong> derecho plegable alterna entre <strong>Tasks</strong> (Active y Done), <strong>Terminal</strong> (sesión tmux integrada con envío bidireccional <strong>Sync to Lead</strong>) y <strong>Memory</strong> (<code>MEMORY.md</code> y <code>lead-thread.md</code>). La vista global <strong>Ready Queue</strong> conserva la lista clásica de tareas y el panel en tres columnas. Al abrir la aplicación, Kleiber da preferencia a un proyecto prioritario. La cifra de cada proyecto indica sus tareas abiertas. El punto ámbar señala una decisión pendiente, el azul indica actividad, el verde indica otras tareas abiertas y el gris indica que no hay tareas abiertas. Las decisiones tienen preferencia.</p>
 <div class="table" tabindex="0"><table>
 <thead>
 <tr>
@@ -278,28 +278,28 @@ Kleiber</a>
 </thead>
 <tbody>
 <tr>
-<td>Now</td>
-<td>Agrupa las tareas del proyecto en Awaiting Decision, In Progress, Verification, To Do y Backlog, por ese orden.</td>
+<td>Active</td>
+<td>Revisa las tareas del proyecto en Awaiting Decision, In Progress, Verification, To Do y Backlog dentro de la pestaña <strong>Tasks</strong> del inspector derecho.</td>
 </tr>
 <tr>
 <td>Done</td>
 <td>Reúne las tareas terminadas del proyecto. Los seis estados aparecen como grupos y encabezados al exportar. No hay un tablero de seis columnas para arrastrar tarjetas.</td>
 </tr>
 <tr>
-<td>Decisions</td>
-<td>Reúne las tareas en Awaiting Decision de todos los proyectos. Responde a las preguntas de God Mode desde su propia vista.</td>
+<td>Inbox</td>
+<td>Centraliza en una sola bandeja las decisiones bloqueadas, verificaciones fallidas, pausas por cuota y preguntas de Autopilot de todos los proyectos.</td>
 </tr>
 <tr>
 <td>Ready Queue</td>
-<td>Muestra To Do e In Progress de todos los proyectos. Comprueba las dependencias, ya que también aparecen tareas que aún no se pueden iniciar.</td>
+<td>Muestra To Do e In Progress de todos los proyectos en la cola de tres paneles. Comprueba las dependencias, ya que también aparecen tareas que aún no se pueden iniciar.</td>
 </tr>
 <tr>
 <td>Orchestrator &amp; Insights</td>
 <td>Permite ejecutar un lote limitado, revisar estadísticas y valorar propuestas.</td>
 </tr>
 <tr>
-<td>God Mode</td>
-<td>Gestiona la programación continua, las preguntas y los proyectos excluidos. El indicador de la barra lateral también abre esta vista.</td>
+<td>Autopilot</td>
+<td>Gestiona la programación continua de God Mode, la supervisión de sesiones manuales, las preguntas y los proyectos excluidos. El indicador de la barra lateral también abre esta vista.</td>
 </tr>
 </tbody>
 </table></div>
@@ -443,7 +443,7 @@ Kleiber</a>
 <p><strong>Export kanban.md</strong> escribe en la raíz una instantánea de seis secciones con recuentos, casillas de estado, códigos, bloqueos y nombres de imágenes. SQLite sigue siendo la fuente de datos. Editar el archivo no actualiza las tareas y volver a importarlo no recupera todos los campos.</p>
 </section>
 <section data-slug="memory-and-skills"><h2>Memoria y habilidades</h2>
-<p>Abre <strong>Workspace</strong> desde un proyecto o pulsa <strong>MEMORY.md</strong> en el panel derecho. Edita el Markdown compartido y pulsa <strong>Save MEMORY.md</strong>. El contador avisa al superar las 80 líneas. El contexto incluye el texto incluso si rebasa esa cifra. Pon al principio los datos duraderos, por ejemplo «Las exportaciones usan UTF-8. Ejecutar sh .gate. Las decisiones sobre el esquema están en docs/export.md».</p>
+<p>Abre la pestaña <strong>Memory</strong> del inspector derecho (o pulsa <strong>MEMORY.md</strong> en la cabecera del proyecto o <strong>Workspace tools</strong>). Edita <code>MEMORY.md</code> y pulsa <strong>Save</strong>, o edita el hilo portable del Project Lead (<code>lead-thread.md</code>) y pulsa <strong>Save thread</strong>. Toda la memoria duradera y el hilo del Lead se guardan en archivos Markdown locales en lugar de quedar atrapados en el historial de un proveedor, de modo que cambiar de proveedor o hacer failover nunca pierde contexto. El contador avisa al superar las 80 líneas en <code>MEMORY.md</code>. El contexto incluye el texto incluso si rebasa esa cifra. Pon al principio los datos duraderos, por ejemplo «Las exportaciones usan UTF-8. Ejecutar sh .gate. Las decisiones sobre el esquema están en docs/export.md».</p>
 <p class="notice"><strong>Auto-fill from repo sustituye el contenido de inmediato</strong> con datos del repositorio y las tareas actuales. Guarda antes una copia del texto personalizado. El asistente de alta sí conserva el archivo existente. Si falta, puedes ver una plantilla inicial hasta que la guardes.</p>
 <p><strong>Sync SKILL.md</strong> escribe cuatro guías en <code>.claude/skills/</code> y <code>.agent/skills/</code>, cada una en su carpeta. Revisa antes los cambios locales. Usa <code>kleiber-triage</code> para dividir el trabajo, <code>kleiber-start-task</code> para empezar, <code>kleiber-handoff</code> para resumir el avance y <code>kleiber-verify</code> para comprobar el resultado. Por ejemplo, revisa <code>.agent/skills/kleiber-verify/SKILL.md</code> antes de publicar una versión. <strong>Migrate handoffs</strong> traslada los informes de relevo antiguos al almacenamiento local, como se explica <a href="#resume-and-failover">más adelante</a>.</p>
 </section>
@@ -563,7 +563,7 @@ Kleiber</a>
 <p><strong>Cada CLI aplica la selección de forma distinta.</strong> Claude recibe una configuración estricta vacía si no se selecciona nada, o definiciones estrictas de las entradas ejecutables elegidas. Si la selección solo contiene metadatos sin comandos, no se activa la configuración estricta. Codex pide un mapa vacío si no hay selección. Si la hay, usa su propia configuración. agy no recibe opciones para el catálogo. Comprueba las herramientas reales de la CLI antes de confiar en su aislamiento. Guarda los secretos en un archivo de entorno con permisos restringidos fuera de Git. La <a target="_blank" rel="noopener" href="./mcp-catalog.md">guía del catálogo MCP</a> explica los alias, la validación, la carga del entorno y los comandos de registro.</p>
 </section>
 <section data-slug="terminal"><h2>Terminal</h2>
-<p>Conductor ejecuta una CLI real en una sesión persistente de tmux. Al cambiar de tarea, se desconecta la vista integrada. Vuelve a la tarea para reconectar mientras tmux siga activo, incluso después de reiniciar la aplicación. Las pestañas muestran tarea, proveedor y modelo. <strong>Input</strong> indica que se ha detectado una posible petición de respuesta. Pasa el puntero para ver detalles. <strong>Exited</strong> identifica una sesión finalizada. Las consultas en segundo plano pueden generar notificaciones de escritorio. Comprueba la terminal para saber qué necesita la CLI.</p>
+<p>Conductor ejecuta una CLI real en una sesión persistente de tmux dentro de la pestaña <strong>Terminal</strong> del inspector derecho (usa <strong>Expand</strong> / <strong>Narrow</strong> para ajustar su anchura). Al cambiar de tarea, se desconecta la vista integrada. Vuelve a la tarea para reconectar mientras tmux siga activo, incluso después de reiniciar la aplicación. Puedes conversar directamente en cualquier terminal de subagente y enviar notas de progreso al hilo principal con <strong>Sync to Lead</strong>; los resultados de <code>.gate</code> y <strong>Mark Done</strong> también se comunican automáticamente. Las pestañas muestran tarea, proveedor y modelo. <strong>Input</strong> indica que se ha detectado una posible petición de respuesta. Pasa el puntero para ver detalles. <strong>Exited</strong> identifica una sesión finalizada. Las consultas en segundo plano pueden generar notificaciones de escritorio. Comprueba la terminal para saber qué necesita la CLI.</p>
 <div class="table" tabindex="0"><table>
 <thead>
 <tr>
@@ -619,7 +619,7 @@ Kleiber</a>
 </tr>
 <tr>
 <td>Transferir trabajo en curso</td>
-<td>Pulsa <strong>Failover</strong> durante la sesión. Kleiber busca otro proveedor, guarda un informe de relevo, pone a cero la cuota local de cinco horas del proveedor anterior e inicia una sesión nueva en el mismo modo. El aviso muestra la ruta del archivo.</td>
+<td>Pulsa <strong>Failover</strong> durante una sesión activa, o <strong>↻ Failover Lead</strong> en la cabecera del Project Lead. En tareas, Kleiber busca otro proveedor, guarda un informe de relevo, pone a cero la cuota local de cinco horas del anterior e inicia una sesión nueva. En el Project Lead, cambia de proveedor al instante apoyándose en <code>MEMORY.md</code> y <code>lead-thread.md</code> locales (y también hace failover automático si el Lead alcanza un límite de cuota).</td>
 </tr>
 </tbody>
 </table></div>
@@ -762,6 +762,10 @@ pnpm run build</code></pre>
 <td>Copias de imágenes de las tareas e informes de relevo en Markdown</td>
 </tr>
 <tr>
+<td><code>~/.kleiber/projects/&lt;id&gt;/lead-thread.md</code></td>
+<td>Hilo de conversación y resumen del Project Lead en Markdown local independiente del proveedor</td>
+</tr>
+<tr>
 <td><code>~/.kleiber/worktrees/</code>, <code>~/.kleiber/tmp-mcp/</code></td>
 <td>Árboles Git aislados y configuración MCP generada</td>
 </tr>
@@ -773,20 +777,20 @@ pnpm run build</code></pre>
 </table></div>
 <p>Mantén fuera de Git las rutas privadas, los registros de sesión y la configuración local. Antes de compartir una exportación o registro, revisa el texto de las tareas, nombres de archivo, salida de herramientas y notas del operador. Las llamadas a proveedores, clonaciones remotas, consultas de actualizaciones, herramientas configuradas y avisos opcionales de ntfy pueden usar servicios externos.</p>
 <h3>Referencias de implementación</h3>
-<p>Este manual describe los <a target="_blank" rel="noopener" href="../src/presentation/App.tsx">controles de escritorio</a>, las <a target="_blank" rel="noopener" href="../src/domain/conductorStage.ts">vistas de tareas</a>, los <a target="_blank" rel="noopener" href="../src-tauri/src/infrastructure/importers">importadores</a>, los <a target="_blank" rel="noopener" href="../src-tauri/src/infrastructure/agents">adaptadores de CLI</a>, el <a target="_blank" rel="noopener" href="../src-tauri/src/application/sessions.rs">flujo de sesiones</a>, la <a target="_blank" rel="noopener" href="../src-tauri/src/application/verification.rs">verificación</a>, la <a target="_blank" rel="noopener" href="../src-tauri/src/application/orchestrator.rs">ejecución por lotes</a> y <a target="_blank" rel="noopener" href="../src-tauri/src/application/god_mode.rs">God Mode</a>. El <a target="_blank" rel="noopener" href="./review-bugs.json">archivo de incidencias</a> distingue los casos reproducidos con datos de prueba de los confirmados al inspeccionar el código. El portapapeles nativo, el arrastre de archivos, el acceso a terceros, las notificaciones y la instalación firmada dependen de la configuración local. En esta revisión no se probaron en la aplicación empaquetada.</p>
+<p>Este manual describe los <a target="_blank" rel="noopener" href="../src/presentation/App.tsx">controles de escritorio</a>, el <a target="_blank" rel="noopener" href="../src/presentation/ProjectWorkspace.tsx">espacio de trabajo conversacional</a>, las <a target="_blank" rel="noopener" href="../src/domain/conductorStage.ts">vistas de tareas</a>, los <a target="_blank" rel="noopener" href="../src-tauri/src/infrastructure/importers">importadores</a>, los <a target="_blank" rel="noopener" href="../src-tauri/src/infrastructure/agents">adaptadores de CLI</a>, la <a target="_blank" rel="noopener" href="../src-tauri/src/application/lead.rs">orquestación del Project Lead</a>, el <a target="_blank" rel="noopener" href="../src-tauri/src/application/sessions.rs">flujo de sesiones</a>, la <a target="_blank" rel="noopener" href="../src-tauri/src/application/verification.rs">verificación</a>, la <a target="_blank" rel="noopener" href="../src-tauri/src/application/orchestrator.rs">ejecución por lotes</a> y <a target="_blank" rel="noopener" href="../src-tauri/src/application/god_mode.rs">God Mode</a>. El <a target="_blank" rel="noopener" href="./review-bugs.json">archivo de incidencias</a> distingue los casos reproducidos con datos de prueba de los confirmados al inspeccionar el código. El portapapeles nativo, el arrastre de archivos, el acceso a terceros, las notificaciones y la instalación firmada dependen de la configuración local. En esta revisión no se probaron en la aplicación empaquetada.</p>
 </section>
 </article>
-<article lang="en" data-source-sha256="8863d769d4dbd59cd05e344724b8df154b84e4d5a12bca424e155afe866daa66">
+<article lang="en" data-source-sha256="7110ba8336f5592fa3675de001015140b3c6d159ef836bbfb19e7c2a22281377">
 <section data-slug="first-task"><h2>First task</h2>
-<div class="intro"><p>For the macOS desktop app in the <strong>0.1.32 source tree</strong>. Kleiber keeps projects, tasks and session records on your Mac. You can organize work without an agent. When you launch one, its CLI can send project content to its provider and change files with the permissions you give it.</p></div>
+<div class="intro"><p>For the macOS desktop app in the <strong>0.2.0 source tree</strong>. Kleiber keeps projects, tasks, Project Lead threads and session records on your Mac. You can organize work without an agent. When you launch one, its CLI can send project content to its provider and change files with the permissions you give it.</p></div>
 <div class="tracker"><strong>Step-by-step guide</strong><span></span><progress max="5" value="0"></progress></div><ol class="steps">
 <li class="step"><label><input type="checkbox" value="0"><span>Install Kleiber</span></label>On Apple Silicon, open the signed <code>Kleiber_*_aarch64.dmg</code> from <a target="_blank" rel="noopener" href="https://github.com/jarcos/kleiber/releases">Releases</a> and drag Kleiber into Applications. For a source build, see the <a target="_blank" rel="noopener" href="../README.md#quick-start">development quick start</a>. Install Git for repository work, your chosen agent CLI for AI work and <code>tmux</code> for interactive sessions.</li>
 <li class="step"><label><input type="checkbox" value="1"><span>Set up your providers</span></label>Open <strong>Settings &amp; Subscriptions</strong> with <strong>⌘,</strong>. In <strong>Providers</strong>, leave only installed, usable providers connected. Save, reopen and check sign-in. Keep <strong>General → Default terminal permission mode</strong> on <strong>Ask</strong> while learning the CLI's own defaults.</li>
 <li class="step"><label><input type="checkbox" value="2"><span>Connect a project</span></label>Click <strong>+</strong> beside <strong>Focus</strong>. Choose <strong>Local Folder</strong>, browse to a trusted practice repository with a working <code>.gate</code>, choose <strong>Prioritized</strong>, review the workflow, connect and select <strong>Open Workspace</strong>. Onboarding can write files, as described below.</li>
-<li class="step"><label><input type="checkbox" value="3"><span>Create a task</span></label>Click the <strong>+</strong> in the middle pane. Choose <strong>Manual</strong>, confirm the destination project, enter “Fix the setup example” and add “Correct the sample command in README.md. Leave code unchanged. Run the existing gate.” Choose <strong>Medium</strong> and <strong>Light</strong>, then <strong>Create task</strong>.</li>
-<li class="step"><label><input type="checkbox" value="4"><span>Run and verify</span></label>Select the task in <strong>Now</strong>. Choose <strong>Conductor</strong>, check the provider and model, then <strong>Start Agent</strong>. Read the terminal and review the diff before closing. When the agent is finished, click <strong>Run .gate</strong>. A pass closes the session and moves the task to <strong>Done</strong>. A failure leaves it open for corrections.</li>
+<li class="step"><label><input type="checkbox" value="3"><span>Create a task</span></label>Ask the <strong>Project Lead</strong> directly in the center chat (for example, “Fix the setup example in README.md and run the existing gate”) to create and launch an isolated subagent terminal immediately. Or open the right inspector's <strong>Tasks</strong> tab, click <strong>+ Task</strong>, choose <strong>Manual</strong>, enter “Fix the setup example” with <strong>Medium</strong> and <strong>Light</strong>, and click <strong>Create task</strong>.</li>
+<li class="step"><label><input type="checkbox" value="4"><span>Run and verify</span></label>Click any subagent card or open the right inspector's <strong>Terminal</strong> tab to watch and chat inside its live tmux terminal, or post updates back with <strong>Sync to Lead</strong>. Review the diff before closing, then click <strong>Run .gate</strong>. A pass closes the session, records the result in the Lead thread and moves the task to <strong>Done</strong>. A failure leaves it open for corrections.</li>
 </ol>
-<p>For a first run without a CLI, create a <strong>New Local → Non-Code Workspace</strong>, add “Proofread course outline” manually and try <strong>Workspace → Export kanban.md</strong>. After checking the outline yourself, use <strong>Mark Done</strong>.</p>
+<p>For a first run without a CLI, create a <strong>New Local → Non-Code Workspace</strong>, add “Proofread course outline” manually via <strong>+ Task</strong> and try <strong>Workspace tools → Export kanban.md</strong>. After checking the outline yourself, use <strong>Mark Done</strong>.</p>
 </section>
 <section data-slug="workspaces"><h2>Workspaces</h2>
 <p>Open <strong>New Project / Workspace</strong> from Focus or <strong>⌘K</strong>. Choose the source before editing the suggested name and local path.</p>
@@ -824,7 +828,7 @@ pnpm run build</code></pre>
 <p>Edit the <strong>Project profile</strong> between its markers in <a target="_blank" rel="noopener" href="./conventions/KLEIBER.md">KLEIBER.md</a> to record deployment, language and files agents should leave alone. To update older conventions, open <strong>Settings → Conventions → Preview refresh</strong>. Inspect each result, then use <strong>Refresh</strong> for one project or <strong>Refresh all</strong> for outdated copies. This writes immediately, rechecking files and preserving profile text. Back up edits outside the markers because the template replaces that text. Missing files, invalid versions and ambiguous markers do not receive a blind replacement. Newer versions stay intact.</p>
 </section>
 <section data-slug="navigation"><h2>Navigation</h2>
-<p>The left sidebar selects a project or a portfolio view. The middle pane lists tasks. The right pane shows the selected task, launch plan, terminal or latest session. The app initially prefers a prioritized project. Each project's count covers open tasks. An amber dot indicates a pending decision, blue indicates running work, green indicates other open work and a muted dot indicates no open work. Decisions take precedence.</p>
+<p>The left sidebar selects a project or a portfolio view. Inside a project, the center stage hosts a single live <strong>Project Lead</strong> conversation that spawns isolated subagent terminals directly and renders live subagent status cards inline. A collapsible right <strong>Inspector</strong> switches between <strong>Tasks</strong> (Active and Done), <strong>Terminal</strong> (live embedded tmux session with bidirectional <strong>Sync to Lead</strong>), and <strong>Memory</strong> (<code>MEMORY.md</code> and <code>lead-thread.md</code>). The cross-project <strong>Ready Queue</strong> retains the classic three-pane task list and stage. The app initially prefers a prioritized project. Each project's count covers open tasks. An amber dot indicates a pending decision, blue indicates running work, green indicates other open work and a muted dot indicates no open work. Decisions take precedence.</p>
 <div class="table" tabindex="0"><table>
 <thead>
 <tr>
@@ -834,28 +838,28 @@ pnpm run build</code></pre>
 </thead>
 <tbody>
 <tr>
-<td>Now</td>
-<td>Review one project's Awaiting Decision, In Progress, Verification, To Do and Backlog groups in that order.</td>
+<td>Active</td>
+<td>Review one project's Awaiting Decision, In Progress, Verification, To Do and Backlog tasks inside the right inspector's <strong>Tasks</strong> tab.</td>
 </tr>
 <tr>
 <td>Done</td>
 <td>Find completed work in the selected project. Six statuses appear as groups and export headings. There is no six-column drag board.</td>
 </tr>
 <tr>
-<td>Decisions</td>
-<td>Find Awaiting Decision tasks across projects. Answer God Mode questions in the God Mode view.</td>
+<td>Inbox</td>
+<td>Triage every blocked decision, failed verification gate, quota pause and Autopilot question across all projects in one unified queue.</td>
 </tr>
 <tr>
 <td>Ready Queue</td>
-<td>Find To Do and In Progress tasks across projects. Check dependencies before launching. This list also includes tasks that cannot yet run.</td>
+<td>Find To Do and In Progress tasks across projects in the three-pane queue. Check dependencies before launching. This list also includes tasks that cannot yet run.</td>
 </tr>
 <tr>
 <td>Orchestrator &amp; Insights</td>
 <td>Run a finite batch, review statistics or decide on proposals.</td>
 </tr>
 <tr>
-<td>God Mode</td>
-<td>Manage continuous scheduling, questions and project exclusions. The sidebar status indicator opens this view too.</td>
+<td>Autopilot</td>
+<td>Manage continuous God Mode scheduling, manual session supervision, questions and project exclusions. The sidebar status indicator opens this view too.</td>
 </tr>
 </tbody>
 </table></div>
@@ -999,7 +1003,7 @@ pnpm run build</code></pre>
 <p><strong>Export kanban.md</strong> writes a fresh six-section snapshot to the workspace root with counts, status checkboxes, codes, blocker text and image names. SQLite remains authoritative. Edits to the snapshot do not update tasks, and reimporting it cannot restore every field.</p>
 </section>
 <section data-slug="memory-and-skills"><h2>Memory and skills</h2>
-<p>Open <strong>Workspace</strong> from a project or click <strong>MEMORY.md</strong> on the stage. Edit the shared Markdown and click <strong>Save MEMORY.md</strong>. The counter warns beyond 80 lines. The brief includes the text even when over that target. Keep durable facts near the top, for example “Exports use UTF-8. Run sh .gate. Schema decisions live in docs/export.md.”</p>
+<p>Open the right inspector's <strong>Memory</strong> tab (or click <strong>MEMORY.md</strong> in the project header or <strong>Workspace tools</strong>). Edit <code>MEMORY.md</code> and click <strong>Save</strong>, or edit the Project Lead's portable conversation log (<code>lead-thread.md</code>) and click <strong>Save thread</strong>. Every project's durable memory and Lead thread live in plain local Markdown files rather than inside a provider's cloud history, so switching or failing over providers never loses project context. The counter warns beyond 80 lines for <code>MEMORY.md</code>. The brief includes the text even when over that target. Keep durable facts near the top, for example “Exports use UTF-8. Run sh .gate. Schema decisions live in docs/export.md.”</p>
 <p class="notice"><strong>Auto-fill from repo writes a replacement immediately</strong>, using repository metadata and current tasks. Save a copy of custom text before using it. This differs from the wizard's preserve-existing behavior. A missing file can appear as an initial template until saved.</p>
 <p><strong>Sync SKILL.md</strong> writes four built-in instructions into both <code>.claude/skills/</code> and <code>.agent/skills/</code>, each under its own folder. Review local edits first. Use <code>kleiber-triage</code> to break down work, <code>kleiber-start-task</code> to begin, <code>kleiber-handoff</code> to summarize progress and <code>kleiber-verify</code> to audit completion. For example, inspect <code>.agent/skills/kleiber-verify/SKILL.md</code> before a release. <strong>Migrate handoffs</strong> moves legacy handoff files into local state as described <a href="#resume-and-failover">below</a>.</p>
 </section>
@@ -1119,7 +1123,7 @@ pnpm run build</code></pre>
 <p><strong>Selection and execution differ by CLI.</strong> Claude receives strict empty configuration for zero selections or strict definitions for selected runnable entries. A selection made entirely of metadata without commands does not activate that strict configuration. Codex requests an empty server map when none are selected. With selections it relies on its own configuration. agy receives no catalog configuration flags. Check the CLI's actual tools before relying on isolation. Keep secrets in a restricted environment file outside Git. See the <a target="_blank" rel="noopener" href="./mcp-catalog.md">MCP catalog guide</a> for aliases, validation, the environment loader and registration commands.</p>
 </section>
 <section data-slug="terminal"><h2>Terminal</h2>
-<p>Conductor runs a real CLI in a persistent tmux session. Switching tasks detaches the embedded view. Return to the task to reconnect while tmux is alive, including after an app restart. Tabs show task, provider and model. <strong>Input</strong> flags an inferred prompt, with details on hover. <strong>Exited</strong> marks an ended session. Background prompts can trigger desktop notifications. Check the terminal itself to see what the CLI needs.</p>
+<p>Conductor runs a real CLI in a persistent tmux session inside the right inspector's <strong>Terminal</strong> tab (use <strong>Expand</strong> / <strong>Narrow</strong> to adjust its width). Switching tasks detaches the embedded view. Return to the task to reconnect while tmux is alive, including after an app restart. You can chat directly inside any subagent terminal and send progress notes back to the Project Lead thread with <strong>Sync to Lead</strong>; <code>.gate</code> outcomes and <strong>Mark Done</strong> actions also report back automatically. Tabs show task, provider and model. <strong>Input</strong> flags an inferred prompt, with details on hover. <strong>Exited</strong> marks an ended session. Background prompts can trigger desktop notifications. Check the terminal itself to see what the CLI needs.</p>
 <div class="table" tabindex="0"><table>
 <thead>
 <tr>
@@ -1175,7 +1179,7 @@ pnpm run build</code></pre>
 </tr>
 <tr>
 <td>Transfer live work</td>
-<td>Click <strong>Failover</strong> while a session is running. Kleiber seeks another provider, saves a handoff, sets the former provider's local five-hour balance to zero and launches a fresh session in the same mode. Review the notice for the file path.</td>
+<td>Click <strong>Failover</strong> while a session is running, or <strong>↻ Failover Lead</strong> in the Project Lead header. For tasks, Kleiber seeks another provider, saves a handoff, zeroes the former provider's local five-hour balance and launches a fresh session. For the Project Lead, Kleiber switches the active provider seamlessly using local <code>MEMORY.md</code> and <code>lead-thread.md</code> (and also fails over automatically if the Lead hits a quota or rate limit).</td>
 </tr>
 </tbody>
 </table></div>
@@ -1318,6 +1322,10 @@ pnpm run build</code></pre>
 <td>Task image copies and Markdown transfers</td>
 </tr>
 <tr>
+<td><code>~/.kleiber/projects/&lt;id&gt;/lead-thread.md</code></td>
+<td>Provider-agnostic local Markdown Project Lead conversation thread and summary</td>
+</tr>
+<tr>
 <td><code>~/.kleiber/worktrees/</code>, <code>~/.kleiber/tmp-mcp/</code></td>
 <td>Isolated Git checkouts and generated MCP configuration</td>
 </tr>
@@ -1329,7 +1337,7 @@ pnpm run build</code></pre>
 </table></div>
 <p>Keep private paths, session logs and local configuration out of Git. Before sharing an export or log, inspect task text, filenames, tool output and any operator notes. Provider calls, remote clones, update checks, configured tools and optional ntfy alerts can involve external services.</p>
 <h3>Implementation references</h3>
-<p>This manual describes the <a target="_blank" rel="noopener" href="../src/presentation/App.tsx">desktop controls</a>, <a target="_blank" rel="noopener" href="../src/domain/conductorStage.ts">task views</a>, <a target="_blank" rel="noopener" href="../src-tauri/src/infrastructure/importers">importers</a>, <a target="_blank" rel="noopener" href="../src-tauri/src/infrastructure/agents">CLI adapters</a>, <a target="_blank" rel="noopener" href="../src-tauri/src/application/sessions.rs">session flow</a>, <a target="_blank" rel="noopener" href="../src-tauri/src/application/verification.rs">verification</a>, <a target="_blank" rel="noopener" href="../src-tauri/src/application/orchestrator.rs">batch execution</a> and <a target="_blank" rel="noopener" href="../src-tauri/src/application/god_mode.rs">God Mode</a>. The <a target="_blank" rel="noopener" href="./review-bugs.json">review import</a> identifies findings reproduced with test fixtures and those confirmed by code inspection. Native clipboard, file drop, third-party sign-in, notifications and signed installation depend on the local setup. They were not tested in a packaged app for this review.</p>
+<p>This manual describes the <a target="_blank" rel="noopener" href="../src/presentation/App.tsx">desktop controls</a>, <a target="_blank" rel="noopener" href="../src/presentation/ProjectWorkspace.tsx">conversational project workspace</a>, <a target="_blank" rel="noopener" href="../src/domain/conductorStage.ts">task views</a>, <a target="_blank" rel="noopener" href="../src-tauri/src/infrastructure/importers">importers</a>, <a target="_blank" rel="noopener" href="../src-tauri/src/infrastructure/agents">CLI adapters</a>, <a target="_blank" rel="noopener" href="../src-tauri/src/application/lead.rs">Project Lead orchestration</a>, <a target="_blank" rel="noopener" href="../src-tauri/src/application/sessions.rs">session flow</a>, <a target="_blank" rel="noopener" href="../src-tauri/src/application/verification.rs">verification</a>, <a target="_blank" rel="noopener" href="../src-tauri/src/application/orchestrator.rs">batch execution</a> and <a target="_blank" rel="noopener" href="../src-tauri/src/application/god_mode.rs">God Mode</a>. The <a target="_blank" rel="noopener" href="./review-bugs.json">review import</a> identifies findings reproduced with test fixtures and those confirmed by code inspection. Native clipboard, file drop, third-party sign-in, notifications and signed installation depend on the local setup. They were not tested in a packaged app for this review.</p>
 </section>
 </article>
   <footer></footer>

@@ -154,6 +154,8 @@ describe("conductorStage pure domain helpers", () => {
     expect(filterTasksForScope(tasks, { kind: "god_mode" })).toHaveLength(0);
     expect(isWideScope({ kind: "god_mode" })).toBe(true);
     expect(isWideScope({ kind: "insights" })).toBe(true);
+    expect(isWideScope({ kind: "project", projectId: "kona" })).toBe(true);
+    expect(isWideScope({ kind: "decisions" })).toBe(true);
     expect(isWideScope({ kind: "ready" })).toBe(false);
 
     const { now, done } = splitNowAndDone(tasks);

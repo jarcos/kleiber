@@ -291,6 +291,11 @@ impl LocalConfig {
     pub fn worktrees_dir(&self) -> PathBuf {
         expand_user_path(&self.data_dir).join("worktrees")
     }
+
+    /// Per-project local Markdown memory threads: `~/.kleiber/projects/<project-id>/lead-thread.md`.
+    pub fn projects_dir(&self) -> PathBuf {
+        expand_user_path(&self.data_dir).join("projects")
+    }
 }
 
 #[cfg(test)]
@@ -308,6 +313,7 @@ mod tests {
         assert!(cfg.logs_dir().ends_with("logs"));
         assert!(cfg.ephemeral_mcp_dir().ends_with("tmp-mcp"));
         assert!(cfg.worktrees_dir().ends_with("worktrees"));
+        assert!(cfg.projects_dir().ends_with("projects"));
         assert!(cfg.handoffs_dir().ends_with("handoffs"));
         assert!(cfg.attachments_dir().ends_with("attachments"));
         assert_eq!(cfg.god_mode_max_concurrent, 2);
