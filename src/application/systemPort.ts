@@ -48,6 +48,7 @@ import type {
   AppSettings,
   ProviderReadiness,
   UpdateInfo,
+  McpServerSpec,
 } from "../domain/settings";
 import type {
   TriageSessionRequest,
@@ -76,6 +77,9 @@ export interface SystemPort {
     providers?: ProviderProfile[],
   ): Promise<ModelRecommendation>;
   listProjects(): Promise<Project[]>;
+  /** Adds or replaces one MCP catalog entry and returns the saved catalog. */
+  registerMcpServer(server: McpServerSpec): Promise<McpServerSpec[]>;
+  removeMcpServer(name: string): Promise<McpServerSpec[]>;
   previewConventions(): Promise<ConventionsRefreshReport[]>;
   refreshConventions(projectIds: string[]): Promise<ConventionsRefreshReport[]>;
   registerProject(command: RegisterProjectCommand): Promise<Project>;

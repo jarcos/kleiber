@@ -57,10 +57,11 @@ Each entry in `"mcpCatalog"` is a JSON object with the following fields:
 
 ## Persistence & Registration
 
-You can manage `mcpCatalog` in two supported ways:
+You can manage `mcpCatalog` in three supported ways:
 
-1. **Directly in `~/.kleiber/config.json`** — edit the `"mcpCatalog"` array and restart Kleiber.
-2. **Programmatically via Tauri commands** — `cmd_get_mcp_catalog`, `cmd_register_mcp_server`, `cmd_remove_mcp_server`, and `cmd_save_mcp_catalog` validate entries against domain invariants and save them to `~/.kleiber/config.json`.
+1. **Settings → MCP servers** adds, edits and removes entries. Each change is saved at once.
+2. **Directly in `~/.kleiber/config.json`** — edit the `"mcpCatalog"` array and restart Kleiber.
+3. **Programmatically via Tauri commands** — `cmd_get_mcp_catalog`, `cmd_register_mcp_server`, `cmd_remove_mcp_server`, and `cmd_save_mcp_catalog` validate entries against domain invariants and save them to `~/.kleiber/config.json`.
 
 Registered entries survive Kleiber restarts and config rewrites (including Settings, Appearance, Layout, and God Mode limit saves).
 

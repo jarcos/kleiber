@@ -1,4 +1,5 @@
 import type { ConventionsRefreshReport } from "../domain/conventions";
+import { McpCatalogSection } from "./McpCatalogSection";
 import { ConventionsSection } from "./ConventionsSection";
 import {
   useCallback,
@@ -19,6 +20,7 @@ import {
   type ProviderReadiness,
   type TerminalPermissionMode,
   type UpdateInfo,
+  type McpServerSpec,
 } from "../domain/settings";
 import type { AppearanceSettings, FontFamily } from "../domain/appearance";
 import { AppearanceSection } from "./AppearanceSection";
@@ -68,6 +70,8 @@ interface SettingsModalProps {
   onSubscribeFileDrop: (
     handler: (event: FileDropEvent) => void,
   ) => Promise<() => void>;
+  onRegisterMcpServer: (server: McpServerSpec) => Promise<void>;
+  onRemoveMcpServer: (name: string) => Promise<void>;
   onPreviewConventions: () => Promise<ConventionsRefreshReport[]>;
   onRefreshConventions: (projectIds: string[]) => Promise<ConventionsRefreshReport[]>;
   onClose: () => void;
@@ -77,6 +81,7 @@ const TABS = [
   { id: "general", label: "General" },
   { id: "appearance", label: "Appearance" },
   { id: "providers", label: "Providers" },
+  { id: "mcp", label: "MCP servers" },
   { id: "conventions", label: "Conventions" },
   { id: "updates", label: "Updates" },
 ] as const;
@@ -131,6 +136,8 @@ export function SettingsModal({
   onPtySubscribeData,
   onPtySubscribeExit,
   onSubscribeFileDrop,
+  onRegisterMcpServer,
+  onRemoveMcpServer,
   onPreviewConventions,
   onRefreshConventions,
   onClose,
@@ -769,6 +776,13 @@ export function SettingsModal({
                   })}
                 </div>
               </section>
+            </SettingsPanel>
+            <SettingsPanel id="mcp" active={tab}>
+              <McpCatalogSection
+                servers={settings.mcpCatalog}
+                onRegister={onRegisterMcpServer}
+                onRemove={onRemoveMcpServer}
+              />
             </SettingsPanel>
             <SettingsPanel id="conventions" active={tab}>
               <ConventionsSection onPreview={onPreviewConventions} onRefresh={onRefreshConventions} />

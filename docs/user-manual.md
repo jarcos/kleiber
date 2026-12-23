@@ -212,7 +212,7 @@ Select a task and choose **Conductor** for a live conversation or **Orchestrator
 
 MCP servers supply tools to an agent. When no catalog entry matches, Kleiber selects none. Open the MCP button in the composer and enter comma-separated capabilities such as `design, browser`. Hover over the stage MCP count for selected names. Clear the field when done. The composer reflects requests, while a project may already have automatic selections.
 
-Edit `mcpCatalog` in `~/.kleiber/config.json` while Kleiber is closed and restart. For example, merge this entry into the array after substituting your installed stdio server.
+Manage the catalog in **Settings → MCP servers**. Changes there are saved at once and apply to new sessions. You can also edit `mcpCatalog` in `~/.kleiber/config.json` while Kleiber is closed. This example entry uses a stdio server that you would replace with yours.
 
 ```json
 {

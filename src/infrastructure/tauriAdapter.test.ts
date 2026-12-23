@@ -30,6 +30,22 @@ describe("TauriSystemAdapter", () => {
     expect(await adapter.recommendRouting("light")).toEqual(recommendation);
   });
 
+  it("registers and removes MCP servers over IPC", async () => {
+    const call = vi.fn().mockResolvedValue([]);
+    const adapter = new TauriSystemAdapter(call);
+    const server = {
+      name: "tracker",
+      capabilities: [],
+      estimated_schema_tokens: 0,
+    };
+    await adapter.registerMcpServer(server);
+    await adapter.removeMcpServer("tracker");
+    expect(call.mock.calls).toEqual([
+      ["cmd_register_mcp_server", { server }],
+      ["cmd_remove_mcp_server", { name: "tracker" }],
+    ]);
+  });
+
   it("previews conventions and refreshes only the selected projects over IPC", async () => {
     const call = vi.fn().mockResolvedValue([]);
     const adapter = new TauriSystemAdapter(call);

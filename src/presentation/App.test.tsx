@@ -309,6 +309,8 @@ function createInMemorySystem(
       reason: "Deep task",
     }),
     listProjects: vi.fn().mockImplementation(async () => [...projects]),
+    registerMcpServer: vi.fn().mockImplementation(async (server) => [server]),
+    removeMcpServer: vi.fn().mockResolvedValue([]),
     previewConventions: vi.fn().mockResolvedValue([]),
     refreshConventions: vi.fn().mockResolvedValue([]),
     registerProject: vi.fn().mockImplementation(async (cmd) => {
@@ -1505,6 +1507,37 @@ describe("Kleiber 3-Pane Conductor App", () => {
         ui: expect.objectContaining({ themeMode: "light" }),
       }),
     );
+  });
+
+  it("saves an MCP server from Settings without closing or resetting it", async () => {
+    const system = createInMemorySystem();
+    const user = userEvent.setup();
+    render(<App system={system} />);
+    await user.click(
+      await screen.findByRole("button", { name: /Settings & Subscriptions/ }),
+    );
+    await user.selectOptions(
+      await screen.findByLabelText("Preferred external terminal"),
+      "warp",
+    );
+    await user.click(screen.getByRole("tab", { name: "MCP servers" }));
+    await user.click(screen.getByRole("button", { name: "+ Add server" }));
+    await user.type(screen.getByLabelText("Server name"), "tracker");
+    await user.type(
+      screen.getByLabelText("Capabilities that request it"),
+      "issues",
+    );
+    await user.click(screen.getByRole("button", { name: "Save server" }));
+    expect(await screen.findByText("On request: issues")).toBeInTheDocument();
+    expect(screen.getByLabelText("Preferred external terminal")).toHaveValue(
+      "warp",
+    );
+    await user.click(screen.getByRole("button", { name: "Remove tracker" }));
+    await user.click(screen.getByRole("button", { name: "Confirm removal" }));
+    expect(system.removeMcpServer).toHaveBeenCalledWith("tracker");
+    expect(
+      await screen.findByText("No servers in the catalog."),
+    ).toBeInTheDocument();
   });
 
   it("refreshes conventions through Settings only after a preview", async () => {

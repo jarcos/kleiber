@@ -903,6 +903,12 @@ export function App({ system }: AppProps) {
     });
   }
 
+  function showMcpCatalog(mcpCatalog: AppSettings["mcpCatalog"]) {
+    setSettings((prev) => (prev ? { ...prev, mcpCatalog } : prev));
+    // The selected task's plan may now include or lose a server.
+    setPlanAttempt((n) => n + 1);
+  }
+
   async function saveSettings(next: AppSettings) {
     await runAction(async () => {
       const saved = await system.saveSettings(next);
@@ -1920,6 +1926,12 @@ export function App({ system }: AppProps) {
             onPtySubscribeData={ptySubscribeData}
             onPtySubscribeExit={ptySubscribeExit}
             onSubscribeFileDrop={subscribeFileDrop}
+            onRegisterMcpServer={async (server) =>
+              showMcpCatalog(await system.registerMcpServer(server))
+            }
+            onRemoveMcpServer={async (name) =>
+              showMcpCatalog(await system.removeMcpServer(name))
+            }
             onPreviewConventions={() => system.previewConventions()}
             onRefreshConventions={(ids) => system.refreshConventions(ids)}
             onClose={() => setSettingsOpen(false)}

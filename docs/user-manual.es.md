@@ -210,7 +210,7 @@ Selecciona una tarea y elige **Conductor** para conversar en directo u **Orchest
 
 Los servidores MCP proporcionan herramientas al agente. Si ninguna entrada del catálogo coincide, Kleiber no selecciona ninguna. Abre el botón MCP del cuadro de instrucciones e introduce capacidades separadas por comas, como `design, browser`. Pasa el puntero sobre el recuento MCP del panel derecho para ver los nombres seleccionados. Borra el campo al terminar. El cuadro muestra las peticiones y el proyecto puede tener selecciones automáticas.
 
-Con Kleiber cerrado, edita `mcpCatalog` en `~/.kleiber/config.json` y vuelve a abrir la aplicación. Por ejemplo, añade esta entrada a la lista después de adaptarla al servidor stdio que tengas instalado.
+Gestiona el catálogo en **Settings → MCP servers**. Los cambios se guardan al momento y se aplican a las sesiones nuevas. También puedes editar `mcpCatalog` en `~/.kleiber/config.json` con Kleiber cerrado. Esta entrada de ejemplo usa un servidor stdio que debes sustituir por el tuyo.
 
 ```json
 {

@@ -63,6 +63,7 @@ import type {
   AppSettings,
   ProviderReadiness,
   UpdateInfo,
+  McpServerSpec,
 } from "../domain/settings";
 import type {
   TriageSessionRequest,
@@ -132,6 +133,14 @@ export class TauriSystemAdapter implements SystemPort {
 
   listProjects(): Promise<Project[]> {
     return this.call<Project[]>("cmd_list_projects");
+  }
+
+  registerMcpServer(server: McpServerSpec): Promise<McpServerSpec[]> {
+    return this.call<McpServerSpec[]>("cmd_register_mcp_server", { server });
+  }
+
+  removeMcpServer(name: string): Promise<McpServerSpec[]> {
+    return this.call<McpServerSpec[]>("cmd_remove_mcp_server", { name });
   }
 
   previewConventions(): Promise<ConventionsRefreshReport[]> {

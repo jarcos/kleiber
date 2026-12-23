@@ -49,6 +49,8 @@ function setup() {
       onPtySubscribeData={subscribe}
       onPtySubscribeExit={subscribe}
       onSubscribeFileDrop={subscribe}
+      onRegisterMcpServer={noop}
+      onRemoveMcpServer={noop}
       onPreviewConventions={vi.fn().mockResolvedValue([])}
       onRefreshConventions={vi.fn().mockResolvedValue([])}
       onClose={vi.fn()}
@@ -70,6 +72,7 @@ describe("SettingsModal tabs", () => {
       "General",
       "Appearance",
       "Providers",
+      "MCP servers",
       "Conventions",
       "Updates",
     ]);
@@ -82,6 +85,7 @@ describe("SettingsModal tabs", () => {
   it.each([
     ["Appearance", "Reset to defaults"],
     ["Providers", "+ Connect Provider"],
+    ["MCP servers", "+ Add server"],
     ["Conventions", "Preview refresh"],
     ["Updates", "Check for Updates"],
   ])("shows only the %s section when selected", async (name, control) => {

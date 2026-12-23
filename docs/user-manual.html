@@ -220,7 +220,7 @@ Kleiber</a>
     </svg>
   </div>
   <noscript>Activa JavaScript para navegar en ambos idiomas. Enable JavaScript for bilingual navigation.</noscript>
-<article lang="es" data-source-sha256="73ff9de9f40624866d6ceabc4286f84805efb1123567569291b0c09c5f7edf2b">
+<article lang="es" data-source-sha256="427404a471df4000d2db35bfe05fc50206643bc305d818ab7708eaf800d52a52">
 <section data-slug="first-task"><h2>Tu primera tarea</h2>
 <div class="intro"><p>Esta guía cubre la <strong>versión 0.2.0</strong> para macOS. Kleiber guarda los proyectos, las tareas, los hilos del Project Lead y los registros de sesión en tu Mac. Puedes organizar el trabajo sin usar un agente. Al iniciar uno, su herramienta de línea de comandos (CLI) puede enviar contenido del proyecto al proveedor y modificar archivos según los permisos que le concedas.</p></div>
 <div class="tracker"><strong>Guía paso a paso</strong><span></span><progress max="5" value="0"></progress></div><ol class="steps">
@@ -550,7 +550,7 @@ Kleiber</a>
 </ul>
 <h3>Seleccionar herramientas MCP</h3>
 <p>Los servidores MCP proporcionan herramientas al agente. Si ninguna entrada del catálogo coincide, Kleiber no selecciona ninguna. Abre el botón MCP del cuadro de instrucciones e introduce capacidades separadas por comas, como <code>design, browser</code>. Pasa el puntero sobre el recuento MCP del panel derecho para ver los nombres seleccionados. Borra el campo al terminar. El cuadro muestra las peticiones y el proyecto puede tener selecciones automáticas.</p>
-<p>Con Kleiber cerrado, edita <code>mcpCatalog</code> en <code>~/.kleiber/config.json</code> y vuelve a abrir la aplicación. Por ejemplo, añade esta entrada a la lista después de adaptarla al servidor stdio que tengas instalado.</p>
+<p>Gestiona el catálogo en <strong>Settings → MCP servers</strong>. Los cambios se guardan al momento y se aplican a las sesiones nuevas. También puedes editar <code>mcpCatalog</code> en <code>~/.kleiber/config.json</code> con Kleiber cerrado. Esta entrada de ejemplo usa un servidor stdio que debes sustituir por el tuyo.</p>
 <pre class="json"><code>{
   &quot;name&quot;: &quot;atlas-tracker&quot;,
   &quot;projects&quot;: [&quot;Atlas&quot;],
@@ -780,7 +780,7 @@ pnpm run build</code></pre>
 <p>Este manual describe los <a target="_blank" rel="noopener" href="../src/presentation/App.tsx">controles de escritorio</a>, el <a target="_blank" rel="noopener" href="../src/presentation/ProjectWorkspace.tsx">espacio de trabajo conversacional</a>, las <a target="_blank" rel="noopener" href="../src/domain/conductorStage.ts">vistas de tareas</a>, los <a target="_blank" rel="noopener" href="../src-tauri/src/infrastructure/importers">importadores</a>, los <a target="_blank" rel="noopener" href="../src-tauri/src/infrastructure/agents">adaptadores de CLI</a>, la <a target="_blank" rel="noopener" href="../src-tauri/src/application/lead.rs">orquestación del Project Lead</a>, el <a target="_blank" rel="noopener" href="../src-tauri/src/application/sessions.rs">flujo de sesiones</a>, la <a target="_blank" rel="noopener" href="../src-tauri/src/application/verification.rs">verificación</a>, la <a target="_blank" rel="noopener" href="../src-tauri/src/application/orchestrator.rs">ejecución por lotes</a> y <a target="_blank" rel="noopener" href="../src-tauri/src/application/god_mode.rs">God Mode</a>. El <a target="_blank" rel="noopener" href="./review-bugs.json">archivo de incidencias</a> distingue los casos reproducidos con datos de prueba de los confirmados al inspeccionar el código. El portapapeles nativo, el arrastre de archivos, el acceso a terceros, las notificaciones y la instalación firmada dependen de la configuración local. En esta revisión no se probaron en la aplicación empaquetada.</p>
 </section>
 </article>
-<article lang="en" data-source-sha256="f8153185c3fb04387d9c09c6605f149ed2d772637293ba2385e3c6f4b4d65873">
+<article lang="en" data-source-sha256="06e1c9ae04f0ddd5fc6407433f7a0f4941c0caef648db9b4de3c47a986846ffd">
 <section data-slug="first-task"><h2>First task</h2>
 <div class="intro"><p>For the macOS desktop app in the <strong>0.2.0 source tree</strong>. Kleiber keeps projects, tasks, Project Lead threads and session records on your Mac. You can organize work without an agent. When you launch one, its CLI can send project content to its provider and change files with the permissions you give it.</p></div>
 <div class="tracker"><strong>Step-by-step guide</strong><span></span><progress max="5" value="0"></progress></div><ol class="steps">
@@ -1110,7 +1110,7 @@ pnpm run build</code></pre>
 </ul>
 <h3>Select MCP tools</h3>
 <p>MCP servers supply tools to an agent. When no catalog entry matches, Kleiber selects none. Open the MCP button in the composer and enter comma-separated capabilities such as <code>design, browser</code>. Hover over the stage MCP count for selected names. Clear the field when done. The composer reflects requests, while a project may already have automatic selections.</p>
-<p>Edit <code>mcpCatalog</code> in <code>~/.kleiber/config.json</code> while Kleiber is closed and restart. For example, merge this entry into the array after substituting your installed stdio server.</p>
+<p>Manage the catalog in <strong>Settings → MCP servers</strong>. Changes there are saved at once and apply to new sessions. You can also edit <code>mcpCatalog</code> in <code>~/.kleiber/config.json</code> while Kleiber is closed. This example entry uses a stdio server that you would replace with yours.</p>
 <pre class="json"><code>{
   &quot;name&quot;: &quot;atlas-tracker&quot;,
   &quot;projects&quot;: [&quot;Atlas&quot;],
